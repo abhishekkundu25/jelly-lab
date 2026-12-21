@@ -1,5 +1,5 @@
 import type { MouldId } from "../core/types";
-import { actionIcons, mouldIcons, toolIcons } from "./icons";
+import { actionIcons, gadgetIcons, mouldIcons, toolIcons } from "./icons";
 import "./ui.css";
 
 export type ToolId = "hand" | "poke" | "knife" | "hammer" | "spatula" | "time";
@@ -56,9 +56,26 @@ const TOOLS: readonly { id: ToolId; name: string }[] = [
   { id: "knife", name: "Slice" },
   { id: "hammer", name: "Smash" },
   { id: "spatula", name: "Lift" },
+  { id: "time", name: "Rewind" },
 ];
 
-type Panel = "jelly" | "feel";
+const GADGETS: readonly { id: GadgetId; name: string; keys: readonly string[] }[] = [
+  { id: "hole", name: "Black hole", keys: ["7", "B"] },
+  { id: "grinder", name: "Grinder", keys: ["G"] },
+  { id: "float", name: "Zero gravity", keys: ["Z"] },
+];
+
+const QUALITIES: readonly { id: QualityChoice; name: string }[] = [
+  { id: "auto", name: "Auto" },
+  { id: "high", name: "High" },
+  { id: "medium", name: "Medium" },
+  { id: "low", name: "Low" },
+];
+
+/** The arc around the time stone moves in steps too small to see. */
+const PAST_STEPS = 72;
+
+type Panel = "jelly" | "settings";
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -121,6 +138,7 @@ export function createUi(root: HTMLElement, options: UiOptions, handlers: UiHand
   let slowMotion = initial.slowMotion;
   let muted = initial.muted;
   let hintTimer = 0;
+  let pastStep = -1;
 
   const ui = element("div", { class: "jl" });
 
@@ -155,7 +173,7 @@ export function createUi(root: HTMLElement, options: UiOptions, handlers: UiHand
   }
 
   const jellyToggle = button("Shape and flavour", mouldIcons[initial.mould], null, () => togglePanel("jelly"));
-  const feelToggle = button("Firmness and wobble", actionIcons.feel, null, () => togglePanel("feel"));
+  const settingsToggle = button("Settings", actionIcons.settings, null, () => togglePanel("settings"));
   const resetButton = button("New jelly", actionIcons.reset, "R", () => handlers.onReset());
   const dropButton = button("Drop another", actionIcons.drop, "D", () => handlers.onDrop());
   const slowButton = button("Slow motion", actionIcons.slow, "S", () => {
@@ -207,39 +225,73 @@ export function createUi(root: HTMLElement, options: UiOptions, handlers: UiHand
     },
   );
 
+  const gadgets = element("div", { class: "jl-tray jl-gadgets", role: "group", "aria-label": "Gadgets" });
+  const gadgetButtons = GADGETS.map(({ id, name, keys }) => {
+    const face = element(
+      "span",
+      { class: "jl-face" },
+      element("span", { class: "jl-switch" }, drawing(gadgetIcons[id])),
+      element("span", { class: "jl-name" }, name),
+    );
+    const node = element(
+      "button",
+      { type: "button", class: "jl-key", "aria-pressed": "false", "aria-keyshortcuts": keys.join(" ") },
+      face,
+    );
+    node.addEventListener("click", () => {
+      const on = node.getAttribute("aria-pressed") !== "true";
+      node.setAttribute("aria-pressed", String(on));
+      handlers.onGadget(id, on);
+    });
+    return node;
+  });
+  gadgets.append(...gadgetButtons);
+
+  const quality = radioGroup(
+    "quality",
+    "Graphics",
+    QUALITIES.map(({ id, name }) => ({ id, name, face: element("span", { class: "jl-name" }, name) })),
+    initial.quality,
+    handlers.onQuality,
+  );
+
   const pieces = element("output", { class: "jl-pieces", hidden: "" });
   const bar = element(
     "div",
     { class: "jl-tray jl-bar", role: "group", "aria-label": "Jelly controls" },
-    pieces, jellyToggle, feelToggle, resetButton, dropButton, slowButton, muteButton,
+    pieces, jellyToggle, settingsToggle, resetButton, dropButton, slowButton, muteButton,
   );
   const picker = element("div", { class: "jl-tray jl-panel jl-picker", id: "jl-picker" }, moulds.node, flavours.node);
-  const feel = element(
+  const settings = element(
     "div",
-    { class: "jl-tray jl-panel jl-feel", id: "jl-feel", role: "group", "aria-label": "Firmness and wobble" },
+    { class: "jl-tray jl-panel jl-settings", id: "jl-settings", role: "group", "aria-label": "Settings" },
     slider("Firmness", initial.firmness, handlers.onFirmness),
     slider("Wobble", initial.wobble, handlers.onWobble),
+    element("div", { class: "jl-row" }, element("span", { "aria-hidden": "true" }, "Graphics"), quality.node),
   );
   const hint = element("p", { class: "jl-hint", role: "status" });
   tools.node.classList.add("jl-tray");
+  const past = tools.node.querySelector<SVGElement>(".jl-past")!;
+  past.style.display = "none";
   jellyToggle.setAttribute("aria-controls", picker.id);
-  feelToggle.setAttribute("aria-controls", feel.id);
+  settingsToggle.setAttribute("aria-controls", settings.id);
 
   function showPanel(panel: Panel | null) {
     picker.classList.toggle("is-open", panel === "jelly");
-    feel.classList.toggle("is-open", panel === "feel");
+    settings.classList.toggle("is-open", panel === "settings");
     jellyToggle.setAttribute("aria-expanded", String(panel === "jelly"));
-    feelToggle.setAttribute("aria-expanded", String(panel === "feel"));
+    settingsToggle.setAttribute("aria-expanded", String(panel === "settings"));
   }
 
   function togglePanel(panel: Panel) {
-    const open = (panel === "jelly" ? picker : feel).classList.contains("is-open");
+    const open = (panel === "jelly" ? picker : settings).classList.contains("is-open");
     showPanel(open ? null : panel);
   }
 
   const compact = matchMedia("(max-width: 719px), (max-height: 499px)");
   const shortcuts: Record<string, HTMLElement> = { r: resetButton, d: dropButton, s: slowButton, m: muteButton };
   TOOLS.forEach(({ id }, i) => (shortcuts[i + 1] = tools.inputs.get(id)!));
+  GADGETS.forEach(({ keys }, i) => keys.forEach((key) => (shortcuts[key.toLowerCase()] = gadgetButtons[i]!)));
 
   window.addEventListener(
     "keydown",
@@ -247,7 +299,7 @@ export function createUi(root: HTMLElement, options: UiOptions, handlers: UiHand
       if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || event.defaultPrevented) return;
       if (event.key === "Escape") {
         if (ui.contains(document.activeElement)) {
-          if (feel.contains(document.activeElement)) feelToggle.focus();
+          if (settings.contains(document.activeElement)) settingsToggle.focus();
           else if (compact.matches && picker.contains(document.activeElement)) jellyToggle.focus();
         }
         showPanel(null);
@@ -277,7 +329,7 @@ export function createUi(root: HTMLElement, options: UiOptions, handlers: UiHand
   showFlavour(initial.flavour);
   showToggles();
   showPanel(null);
-  ui.append(tools.node, hint, bar, picker, feel);
+  ui.append(tools.node, gadgets, hint, bar, picker, settings);
   root.append(ui);
 
   return {
@@ -296,7 +348,13 @@ export function createUi(root: HTMLElement, options: UiOptions, handlers: UiHand
       pieces.hidden = count < 2;
       pieces.replaceChildren(element("b", {}, String(count)), element("span", {}, " pieces"));
     },
-    setPast() {},
+    setPast(amount) {
+      const step = Math.round(Math.min(1, Math.max(0, amount)) * PAST_STEPS);
+      if (step === pastStep) return;
+      pastStep = step;
+      past.style.display = step === 0 ? "none" : "";
+      past.style.strokeDasharray = `${(100 * step) / PAST_STEPS} 100`;
+    },
     dispose() {
       listeners.abort();
       clearTimeout(hintTimer);

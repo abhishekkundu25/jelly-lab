@@ -1,4 +1,4 @@
-// ?sounds shows a button for every sound, ?pieces=7 fills the counter, ?hint=text sets the hint.
+// ?sounds shows a button for every sound, ?pieces=7 fills the counter, ?hint=text sets the hint, ?past=0.6 the arc.
 import { createAudio } from "../src/audio";
 import { createUi, type ToolId, type UiHandlers } from "../src/ui";
 
@@ -7,7 +7,6 @@ const audio = createAudio();
 const blob = document.querySelector<HTMLElement>("#blob")!;
 const log = document.querySelector<HTMLElement>("#log")!;
 const calls: string[] = [];
-Object.assign(window, { calls });
 
 const flavours = [
   { id: "strawberry", name: "Strawberry", swatch: "#e0263f" },
@@ -58,6 +57,8 @@ const ui = createUi(document.querySelector("#ui")!, {
 paint("strawberry");
 ui.setHint(query.get("hint") ?? hints.hand);
 ui.setPieces(+(query.get("pieces") ?? 1));
+ui.setPast(+(query.get("past") ?? 0));
+Object.assign(window, { calls, ui });
 
 addEventListener("pointerdown", () => audio.unlock());
 blob.addEventListener("pointerdown", () => (record("blob")(), audio.poke(0.7, 0), ui.setHint(null)));
@@ -87,6 +88,14 @@ if (query.has("sounds")) {
     squish: layer((v) => audio.setSquish(v)),
     slice: layer((v) => audio.setSlice(v)),
     wobble: layer((v) => audio.wobble(v, 1)),
+    rewind: layer((v) => audio.setRewind(Math.min(1, v * 2), 2.8 * v)),
+    resume: () => audio.resume(),
+    hole: layer((v) => audio.setHole(Math.min(1, v * 2), Math.max(0, 2 * v - 1))),
+    gulp: () => audio.gulp(0.6, 0),
+    grinder: layer((v) => audio.setGrinder(Math.min(1, v * 2), Math.max(0, 2 * v - 1))),
+    plop: () => audio.plop(0),
+    "gravity off": () => audio.gravity(true),
+    "gravity back": () => audio.gravity(false),
   };
   const list = document.createElement("div");
   list.id = "sounds";

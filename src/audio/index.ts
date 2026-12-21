@@ -32,8 +32,8 @@ export interface Audio {
   setGrinder(presence: number, load: number): void;
   /** one little cube drops out of the grinder */
   plop(pan: number): void;
-  /** gravity goes off or comes back */
-  gravity(on: boolean): void;
+  /** true when everything starts to float, false when weight comes back */
+  gravity(floating: boolean): void;
 }
 
 export function createAudio(): Audio {
@@ -71,12 +71,12 @@ export function createAudio(): Audio {
     setSquish: (amount) => send((s, t) => s.setSquish(t, amount)),
     setSlice: (amount) => send((s, t) => s.setSlice(t, amount)),
     wobble: (energy, size) => send((s, t) => s.setWobble(t, energy, size)),
-    setRewind() {},
-    resume() {},
-    setHole() {},
-    gulp() {},
-    setGrinder() {},
-    plop() {},
-    gravity() {},
+    setRewind: (power, speed) => send((s, t) => s.setRewind(t, power, speed)),
+    resume: () => send((s, t) => s.resume(t)),
+    setHole: (presence, feeding) => send((s, t) => s.setHole(t, presence, feeding)),
+    gulp: (size, pan) => send((s, t) => s.gulp(t, size, pan)),
+    setGrinder: (presence, load) => send((s, t) => s.setGrinder(t, presence, load)),
+    plop: (pan) => send((s, t) => s.plop(t, pan)),
+    gravity: (floating) => send((s, t) => s.gravity(t, floating)),
   };
 }

@@ -1,5 +1,5 @@
 import {
-  addBubble, addNoise, addThud, between, clamp, createTape, finish, pitchBetween, type Random, type Tape,
+  addBell, addBubble, addNoise, addThud, between, clamp, createTape, finish, pitchBetween, type Random, type Tape,
 } from "./dsp";
 
 export type Samples = Float32Array<ArrayBuffer>;
@@ -242,5 +242,169 @@ export function wobbleLoop(rate: number, random: Random): Samples {
   const level = (t: number) => (0.5 + 0.5 * sway(t)) * (0.8 + 0.2 * swell(t));
   addNoise(tape, 0, seconds, { freq: (t) => 95 + 22 * sway(t), gain: level, resonance: 3 });
   addNoise(tape, 0, seconds, { freq: (t) => 260 + 70 * sway(t), gain: (t) => 0.45 * level(t), resonance: 2 });
+  return finish(tape, 1);
+}
+
+/** Time runs on again: a deep boom that opens the room, and glass ringing above it. */
+export function resumeSound(rate: number, random: Random): Samples {
+  const tape = createTape(rate, 2.4, random);
+  addThud(tape, 0, { freq: 46, gain: 1, attack: 0.008, decay: 0.3, drop: 1.6, dropTime: 0.05, swayRate: 5, sway: 0.03 });
+  addNoise(tape, 0, 1.2, {
+    freq: (t) => 130 + 520 * Math.exp(-t / 0.09), gain: burst(0.006, 0.16, 0.5), resonance: 0.8,
+  });
+  const root = 392 * vary(random, 0.01);
+  for (const [ratio, gain, decay] of [[1, 0.16, 0.5], [1.5, 0.12, 0.42], [2.01, 0.09, 0.34], [2.76, 0.045, 0.22], [4.02, 0.016, 0.12]] as const) {
+    const freq = root * ratio;
+    addBell(tape, 0.015, { freq, gain, attack: 0.02, decay });
+    addBell(tape, 0.03, { freq: freq * 1.004, gain: gain * 0.7, attack: 0.03, decay: decay * 0.9 });
+  }
+  return finish(tape, 1);
+}
+
+/** Sucked in, stretched and swallowed. */
+export function gulpSound(rate: number, random: Random, size: number): Samples {
+  const piece = pieceSize(size);
+  const seconds = 0.13 + 0.17 * piece;
+  const tape = createTape(rate, seconds + 0.6, random);
+  const freq = bodyPitch(size) * vary(random, 0.08);
+  addNoise(tape, 0, seconds + 0.06, {
+    freq: (t) => freq * (2.2 + 6 * Math.pow(Math.max(0, 1 - t / seconds), 1.5)),
+    gain: (t) => (t < seconds ? 0.5 * Math.pow(t / seconds, 1.5) : 0.5 * Math.exp(-(t - seconds) / 0.012)),
+    resonance: 2.6,
+  });
+  for (let t = 0; t < seconds; t += between(random, 0.008, 0.03)) {
+    const sunk = t / seconds;
+    addBubble(tape, t, {
+      freq: freq * between(random, 4, 9) * (1 - 0.55 * sunk), gain: between(random, 0.1, 0.35), ring: 1.3, rise: -0.05,
+    });
+  }
+  addThud(tape, seconds * 0.55, {
+    freq: freq * 0.72, gain: 0.95, attack: 0.03, decay: 0.06 + 0.06 * piece, drop: 1.7, dropTime: 0.05 + 0.05 * piece,
+    swayRate: 9, sway: 0.03,
+  });
+  addBubble(tape, seconds + 0.05, { freq: freq * 2.1, gain: 0.45, ring: 1.1, rise: 0.05 });
+  addWetClick(tape, seconds + 0.055, 0.14, 500, 1100);
+  return finish(tape, 1);
+}
+
+export function plopSound(rate: number, random: Random): Samples {
+  const tape = createTape(rate, 0.2, random);
+  const freq = pitchBetween(random, 330, 640);
+  addBubble(tape, 0, { freq, gain: 1, ring: between(random, 1.3, 1.9), rise: between(random, 0.2, 0.42) });
+  if (random() < 0.45) {
+    addBubble(tape, between(random, 0.03, 0.06), { freq: freq * between(random, 1.25, 1.6), gain: 0.4, ring: 1.3, rise: 0.3 });
+  }
+  addWetClick(tape, 0.002, between(random, 0.08, 0.2));
+  addThud(tape, 0, {
+    freq: between(random, 170, 220), gain: 0.35, attack: 0.004, decay: 0.018, drop: 0.3, swayRate: 12, sway: 0,
+  });
+  return finish(tape, 1);
+}
+
+/** Weight leaves with a rising breath and returns with a falling one that settles. */
+export function gravitySound(rate: number, random: Random, floating: boolean): Samples {
+  const seconds = 1;
+  const tape = createTape(rate, seconds + 0.35, random);
+  const height = (t: number) => (floating ? t / seconds : 1 - t / seconds);
+  addNoise(tape, 0, seconds, {
+    freq: (t) => 170 * Math.pow(4.5, height(t)),
+    gain: (t) => 0.5 * Math.pow(Math.sin(Math.PI * Math.min(1, t / seconds)), 1.5) * (floating ? 1 : 0.5 + t / seconds),
+    resonance: 1.8,
+  });
+  for (const [ratio, gain] of [[1, 0.1], [1.5, 0.06]] as const) {
+    addThud(tape, 0, {
+      freq: (floating ? 260 : 98) * ratio, gain, attack: 0.35, decay: 0.24, drop: floating ? -0.6 : 1.6, dropTime: 0.4, swayRate: 6, sway: 0.01,
+    });
+  }
+  if (!floating) {
+    addThud(tape, seconds * 0.86, { freq: 66, gain: 0.75, attack: 0.025, decay: 0.06, drop: 0.5, swayRate: 8, sway: 0.03 });
+  }
+  return finish(tape, 1);
+}
+
+/** A clock tick played backwards: it swells and is cut off. */
+export function tickSound(rate: number, random: Random): Samples {
+  const tape = createTape(rate, 0.09, random);
+  for (const [freq, gain, ring] of [[520, 0.8, 1.6], [980, 0.6, 2.6], [1630, 0.3, 4]] as const) {
+    addBubble(tape, 0.004, { freq: freq * vary(random, 0.02), gain, ring, rise: 0 });
+  }
+  return finish(tape, 1).reverse();
+}
+
+/** Glass struck over and over, each stroke left to ring. Played backwards it breathes in. */
+export function shimmerLoop(rate: number, random: Random): Samples {
+  const seconds = 4.4;
+  const tape = createTape(rate, seconds, random, true);
+  const chord = [1, 1.5, 2, 2.25, 3, 4];
+  for (let stroke = 0; stroke < 8; stroke++) {
+    const at = (stroke * seconds) / 8;
+    for (const ratio of chord) {
+      if (random() < 0.35) continue;
+      addBell(tape, at + between(random, 0, 0.05), {
+        freq: 261.6 * ratio * vary(random, 0.004), gain: between(random, 0.4, 1) / ratio, attack: 0.012, decay: between(random, 0.16, 0.3),
+      });
+    }
+  }
+  const breath = (t: number) => Math.pow(0.5 + 0.5 * Math.cos((2 * Math.PI * 4 * t) / seconds), 2);
+  addNoise(tape, 0, seconds, { freq: (t) => 420 + 420 * breath(t), gain: (t) => 0.1 + 0.32 * breath(t), resonance: 1.6 });
+  return finish(tape, 1);
+}
+
+export function rumbleLoop(rate: number, random: Random): Samples {
+  const seconds = 5.3;
+  const tape = createTape(rate, seconds, random, true);
+  const heave = drift(random, seconds, [2, 3, 5]);
+  addNoise(tape, 0, seconds, { freq: (t) => 46 + 9 * heave(t), gain: (t) => 0.8 + 0.3 * heave(t), resonance: 2.6 });
+  // Small speakers cannot play the rumble itself, so a little of its overtones goes along.
+  addNoise(tape, 0, seconds, { freq: (t) => 125 + 30 * heave(t), gain: (t) => 0.22 + 0.12 * heave(t), resonance: 2 });
+  return finish(tape, 1);
+}
+
+/** A growl that falls for ever: voices an octave apart sink together, fading in at the top and out at the bottom. */
+export function growlLoop(rate: number, random: Random): Samples {
+  const seconds = 2.6;
+  const tape = createTape(rate, seconds, random, true);
+  const { samples } = tape;
+  const lowest = 42;
+  // Whole cycles per voice, so each one arrives where the voice below it starts.
+  const cycles = Math.round((lowest * seconds) / (2 * Math.LN2));
+  for (let voice = 0; voice < 5; voice++) {
+    for (let i = 0; i < samples.length; i++) {
+      const p = i / samples.length;
+      const phase = 2 * Math.PI * cycles * 2 ** voice * 2 * (1 - 2 ** -p);
+      const height = (voice + 1 - p) / 5;
+      const rattle = 0.8 + 0.2 * Math.sin(2 * Math.PI * 60 * p);
+      samples[i]! += Math.pow(Math.sin(Math.PI * height), 2) * rattle * Math.tanh(1.3 * Math.sin(phase));
+    }
+  }
+  addNoise(tape, 0, seconds, {
+    freq: () => 260, gain: (t) => 0.2 + 0.15 * Math.sin((2 * Math.PI * 60 * t) / seconds), resonance: 1.2,
+  });
+  return finish(tape, 1);
+}
+
+/** An old kitchen motor: hum, brushes and a gear train with one tooth that is worn. */
+export function motorLoop(rate: number, random: Random): Samples {
+  const seconds = 2;
+  const tape = createTape(rate, seconds, random, true);
+  const { samples } = tape;
+  const turns = 11;
+  const teeth = 7;
+  for (let i = 0; i < samples.length; i++) {
+    const p = i / samples.length;
+    const uneven = 1 + 0.12 * Math.sin(2 * Math.PI * turns * p);
+    let hum = 0;
+    for (const [cycles, gain] of [[118, 0.55], [236, 0.4], [354, 0.16], [472, 0.12], [708, 0.05]] as const) {
+      hum += gain * Math.sin(2 * Math.PI * cycles * p + 0.3 * Math.sin(2 * Math.PI * turns * p));
+    }
+    samples[i] = 0.55 * uneven * hum;
+  }
+  addNoise(tape, 0, seconds, { freq: () => 950, gain: () => 0.07, resonance: 1 });
+  for (let tooth = 0; tooth < turns * teeth; tooth++) {
+    const worn = tooth % teeth === 0;
+    addBubble(tape, (tooth * seconds) / (turns * teeth) + between(random, 0, 0.0015), {
+      freq: (worn ? 430 : 720) * vary(random, 0.06), gain: worn ? 0.55 : between(random, 0.16, 0.26), ring: 1.6, rise: 0,
+    });
+  }
   return finish(tape, 1);
 }

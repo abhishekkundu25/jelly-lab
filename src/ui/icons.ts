@@ -1,11 +1,10 @@
 import type { MouldId } from "../core/types";
-import type { ToolId } from "./index";
+import type { GadgetId, ToolId } from "./index";
 
 const icon = (body: string) =>
   `<svg viewBox="0 0 24 24" fill="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 export const toolIcons: Record<ToolId, string> = {
-  time: "",
   hand: icon(
     `<path fill="none" stroke="currentColor" stroke-width="2.7" d="M8.6 12V5.4M11.7 11V3.4M14.8 11V4.2M17.8 12.5V7M8.4 16.8 4.5 12.6"/>
      <path d="M7.25 11h11.9v4.6c0 4-2.5 6.4-6 6.4-2.6 0-4.2-1.1-5.3-3.1L6.3 16z"/>`,
@@ -26,6 +25,27 @@ export const toolIcons: Record<ToolId, string> = {
   spatula: icon(
     `<g transform="rotate(45 12 12)"><path fill-rule="evenodd" d="M8.3-1.5h7.4c1 0 1.7.8 1.6 1.8l-.7 7.9c-.1 1.3-1.2 2.2-2.4 2.2H9.8c-1.2 0-2.3-.9-2.4-2.2L6.7.3c-.1-1 .6-1.8 1.6-1.8zM9 1.3l.3 5.8h1.3V1.3zm3.7 0v5.8H14l.3-5.8z" transform="translate(0 .5)"/>
      <rect x="10.7" y="9.5" width="2.6" height="15.5" rx="1.3"/></g>`,
+  ),
+  time: icon(
+    `<circle class="jl-past" cx="12" cy="12" r="11.4" pathLength="100" fill="none" stroke="currentColor" stroke-width="1.9" transform="matrix(0 -1 -1 0 24 24)"/>
+     <g class="jl-gem"><path d="M8.2 4.6h7.6L19 7.8v8.4l-3.2 3.2H8.2L5 16.2V7.8z"/>
+     <path d="M8.2 4.6h7.6L19 7.8l-3.2 1.4-1.4-1.4H9.6L8.2 9.2 5 7.8zM8.2 13.2l4.8-5.4h1.4l1.4 1.4v.4l-5.9 6.6h-.3l-1.4-1.4z"/>
+     <path d="M5 16.2l3.2-1.4 1.4 1.4h4.8l1.4-1.4 3.2 1.4-3.2 3.2H8.2z"/></g>`,
+  ),
+};
+
+export const gadgetIcons: Record<GadgetId, string> = {
+  hole: icon(
+    `<circle cx="12" cy="12" r="4.6"/>
+     <path fill="none" stroke="currentColor" stroke-width="2.5" d="M4.5 13.5C3.3 7.3 8.5 3.2 13.6 4.2c2.3.4 4.2 1.5 6.4 1M19.5 10.5c1.2 6.2-4 10.3-9.1 9.3-2.3-.4-4.2-1.5-6.4-1"/>`,
+  ),
+  grinder: icon(
+    `<path d="M4 2.5h12c.8 0 1.2.8.8 1.5L14.3 8H5.7L3.2 4c-.4-.7 0-1.5.8-1.5zM5.5 9.5h9c.8 0 1.5.7 1.5 1.5v4c0 .8-.7 1.5-1.5 1.5h-2V20h2.3a1.2 1.2 0 0 1 0 2.4H5.2a1.2 1.2 0 0 1 0-2.4h2.3v-3.5h-2C4.7 16.5 4 15.8 4 15v-4c0-.8.7-1.5 1.5-1.5z"/>
+     <path fill="none" stroke="currentColor" stroke-width="2.2" d="M17 13h3.5V7.5"/><circle cx="20.5" cy="6.3" r="2.1"/>`,
+  ),
+  float: icon(
+    `<path transform="rotate(-16 12 9)" d="M8.7 2.5h6.6c.8 0 1.5.5 1.7 1.3l1.9 8c.3 1.1-.5 2.2-1.7 2.2H6.8c-1.2 0-2-1.1-1.7-2.2l1.9-8c.2-.8.9-1.3 1.7-1.3z"/>
+     <path fill="none" stroke="currentColor" stroke-width="2.2" d="M7.5 20.8h9"/>`,
   ),
 };
 
@@ -58,13 +78,13 @@ const line = (d: string) => `<path fill="none" stroke="currentColor" stroke-widt
 const speaker = `<path d="M3 9.7c0-.6.4-1 1-1h3.3l4.3-3.8c.6-.5 1.4-.1 1.4.7v12.8c0 .8-.8 1.2-1.4.7l-4.3-3.8H4c-.6 0-1-.4-1-1z"/>`;
 
 export const actionIcons = {
-  feel: icon(
+  settings: icon(
     `${line("M3.5 8h5M15.5 8h5M3.5 16h9M19.5 16h1")}<circle cx="12" cy="8" r="2.9"/><circle cx="16" cy="16" r="2.9"/>`,
   ),
   reset: icon(`${line("M5.3 8.2A7.7 7.7 0 1 1 4.3 12.8")}<path d="M3.5 3.7c0-.7.8-1 1.3-.6l5.1 4.6c.6.5.2 1.4-.5 1.4H4.3c-.4 0-.8-.3-.8-.8z"/>`),
   drop: icon(
     `${line("M18 2.5v7M14.5 6h7")}
-     <path d="M6.6 8.5h5.6c.5 2 2.30 3.50 4.50 3.500h.2l1.80 7.1c.30 1.200-.5 2.300-1.70 2.300H4.4c-1.20 0-2-1.100-1.700-2.300L5 9.7c.2-.7.800-1.20 1.600-1.200z"/>`,
+     <path d="M6.6 8.5h5.6c.5 2 2.3 3.5 4.5 3.5h.2l1.8 7.1c.3 1.2-.5 2.3-1.7 2.3H4.4c-1.2 0-2-1.1-1.7-2.3L5 9.7c.2-.7.8-1.2 1.6-1.2z"/>`,
   ),
   slow: icon(
     `<path fill-rule="evenodd" d="M9.3 3.7a6.9 6.9 0 1 1 0 13.8 6.9 6.9 0 0 1 0-13.8zM9.3 14.6a4 4 0 1 0-4-4h1.9a2.1 2.1 0 1 1 2.1 2.1z"/>
