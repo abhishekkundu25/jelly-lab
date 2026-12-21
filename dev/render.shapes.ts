@@ -183,7 +183,7 @@ function addCap(out: Mesh, loop: Vec3[], plane: Plane, side: 1 | -1): void {
   let triangles = earcut(flat);
   const points = [...loop];
   const kind = plane.roughness > 0 ? 2 : 1;
-  for (let round = 0; round < 6; round++) {
+  for (let round = 0; round < (kind === 2 ? 5 : 1); round++) {
     const middle = new Map<string, number>();
     const halve = (a: number, b: number) => {
       if (Math.hypot(...sub(points[a]!, points[b]!)) < 0.07) return -1;

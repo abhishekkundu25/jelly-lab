@@ -20,7 +20,8 @@ import backdropFragment from "./shaders/backdrop.frag.glsl?raw";
 import copyFragment from "./shaders/copy.frag.glsl?raw";
 import bloomDownFragment from "./shaders/bloomdown.frag.glsl?raw";
 import bloomUpFragment from "./shaders/bloomup.frag.glsl?raw";
-import lensChunk from "./shaders/lens.glsl?raw";
+import mirrorBlurFragment from "./shaders/mirrorblur.frag.glsl?raw";
+import focusFragment from "./shaders/focus.frag.glsl?raw";
 import lensFragment from "./shaders/lens.frag.glsl?raw";
 import gradeFragment from "./shaders/grade.frag.glsl?raw";
 import antialiasFragment from "./shaders/antialias.frag.glsl?raw";
@@ -113,11 +114,12 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     uClip: { value: new THREE.Vector2(camera.near, camera.far) },
     uFocusZ: { value: 7 },
     uFocusShift: { value: 0 },
-    uAperture: { value: 0.03 },
+    uAperture: { value: 0.022 },
     uViewProjection: { value: new THREE.Matrix4() },
     uOpaqueDepth: { value: null as THREE.Texture | null },
     uFrontNormal: { value: null as THREE.Texture | null },
     uMirror: { value: null as THREE.Texture | null },
+    uMirrorSoft: { value: null as THREE.Texture | null },
     uTargetSize: { value: new THREE.Vector2() },
     uAspect: { value: 1 },
   } satisfies Uniforms;
@@ -144,18 +146,25 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   bloomUp.material.blending = THREE.CustomBlending;
   bloomUp.material.blendSrc = THREE.OneFactor;
   bloomUp.material.blendDst = THREE.OneFactor;
-  const lens = new ScreenPass(`${lensChunk}\n${lensFragment}`, { ...shared, uSource: { value: null } });
+  const mirrorBlur = new ScreenPass(mirrorBlurFragment, { uSource: { value: null } });
+  const focusPass = new ScreenPass(focusFragment, { ...shared, uSource: { value: null } });
+  const lens = new ScreenPass(lensFragment, { uSource: { value: null } });
   const grade = new ScreenPass(gradeFragment, { ...shared, uSource: { value: null }, uSoft: { value: null }, uBloom: { value: null } });
   const antialias = new ScreenPass(antialiasFragment, { uSource: { value: null } });
 
   const opaque = floatTarget(1, 1, { depthBuffer: true, depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) });
   const behind = floatTarget(1, 1, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   const mirror = floatTarget(1, 1, { depthBuffer: true });
+  const mirrorSoft = floatTarget(1, 1);
+  const focused = floatTarget(1, 1);
   const soft = floatTarget(1, 1);
   const graded = floatTarget(1, 1);
   const bloom = Array.from({ length: BLOOM_LEVELS }, () => floatTarget(1, 1));
   shared.uOpaqueDepth.value = opaque.depthTexture;
   shared.uMirror.value = mirror.texture;
+  shared.uMirrorSoft.value = mirrorSoft.texture;
+  mirrorBlur.uniforms.uSource!.value = mirror.texture;
+  lens.uniforms.uSource!.value = focused.texture;
 
   let lastPicture = floatTarget(1, 1);
   const layers: Layer[] = Array.from({ length: LAYERS }, (_, i) => ({
@@ -202,7 +211,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
     for (const target of [opaque, graded, lastPicture, layers[0]!.front, layers[0]!.color]) target.setSize(w, h);
     for (const target of [behind, ...layers.map((l) => l.back), ...layers.slice(1).flatMap((l) => [l.front, l.color])]) target.setSize(iw, ih);
-    for (const target of [mirror, soft]) target.setSize(hw, hh);
+    for (const target of [mirror, focused, soft]) target.setSize(hw, hh);
+    mirrorSoft.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
     bloom.forEach((target, i) => target.setSize(Math.max(1, w >> (i + 1)), Math.max(1, h >> (i + 1))));
   }
 
@@ -262,6 +272,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       draw(tools.scene, mirror);
       tools.scene.scale.y = 1;
     }
+    mirrorBlur.draw(renderer, mirrorSoft);
     clear(renderer, opaque, 1);
     backdrop.draw(renderer, opaque);
     draw(table, opaque);
@@ -295,7 +306,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   function develop(): void {
     const picture = layers[0]!.color.texture;
-    lens.uniforms.uSource!.value = picture;
+    focusPass.uniforms.uSource!.value = picture;
+    focusPass.draw(renderer, focused);
     lens.draw(renderer, soft);
     bloom.forEach((target, i) => {
       bloomDown.uniforms.uSource!.value = i === 0 ? picture : bloom[i - 1]!.texture;
@@ -374,8 +386,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       tableMesh.geometry.dispose();
       tableMesh.material.dispose();
       for (const material of [mirrorMaterial, firstFront, nextFront, nextBack]) material.dispose();
-      for (const pass of [backdrop, copy, bloomDown, bloomUp, lens, grade, antialias, ...layers.map((l) => l.shade)]) pass.dispose();
-      for (const target of [opaque, lastPicture, behind, mirror, soft, graded, stone, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.color])]) target.dispose();
+      for (const pass of [backdrop, copy, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.map((l) => l.shade)]) pass.dispose();
+      for (const target of [opaque, lastPicture, behind, mirror, mirrorSoft, focused, soft, graded, stone, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.color])]) target.dispose();
       nothing.dispose();
       tools.dispose();
       lights.dispose();

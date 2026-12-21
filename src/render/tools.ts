@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Vec3 } from "../core/types";
 
 export type ToolVisual =
@@ -55,9 +54,9 @@ function brushedTexture(): THREE.CanvasTexture {
 
 /** Straight cutting edge on y = 0 from x = -0.5 to 0.5, spine curving down to the tip at +x. */
 function bladeGeometry(length: number): THREE.BufferGeometry {
-  const COLUMNS = 72, ROWS = 14;
+  const COLUMNS = 72, ROWS = 20;
   const height = 0.62, thickness = 0.026;
-  const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
+  const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
   for (const side of [1, -1]) {
     const base = positions.length / 3;
     for (let c = 0; c <= COLUMNS; c++) {
@@ -70,6 +69,10 @@ function bladeGeometry(length: number): THREE.BufferGeometry {
         const bevel = Math.min(1, y / 0.05);
         const half = 0.5 * thickness * (0.12 * bevel + 0.88 * Math.min(1, y / 0.42)) * (1 - 0.5 * drop);
         positions.push((u - 0.5) * length, y, side * half);
+        // The faces are ground slightly hollow. Real geometry this thin would reflect as one flat tone.
+        const lean = y < 0.05 ? -0.42 : -0.26 + 0.3 * Math.min(1, y / 0.55);
+        const norm = Math.hypot(lean, 1);
+        normals.push(0, lean / norm, side / norm);
         uvs.push(u * length, y);
       }
     }
@@ -89,8 +92,8 @@ function bladeGeometry(length: number): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   geometry.setIndex(indices);
-  geometry.computeVertexNormals();
   return geometry;
 }
 
@@ -163,7 +166,7 @@ export class Tools {
     const walnut = woodTexture("#4a2e1d", "#170b05");
     const brushed = brushedTexture();
     this.textures.push(beech, walnut, brushed);
-    const polished = new THREE.MeshPhysicalMaterial({ color: 0xd6d8da, metalness: 1, roughness: 0.17, roughnessMap: brushed, bumpMap: brushed, bumpScale: 0.12, side: THREE.DoubleSide });
+    const polished = new THREE.MeshPhysicalMaterial({ color: 0xd6d8da, metalness: 1, roughness: 0.17, roughnessMap: brushed, bumpMap: brushed, bumpScale: 0.35 });
     const steel = new THREE.MeshPhysicalMaterial({ color: 0xcfd1d3, metalness: 1, roughness: 0.24 });
     const dark = new THREE.MeshPhysicalMaterial({ map: walnut, roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.3 });
     const pale = new THREE.MeshPhysicalMaterial({ map: beech, roughness: 0.55, clearcoat: 0.12, clearcoatRoughness: 0.4 });
@@ -236,7 +239,7 @@ export class Tools {
     if (length === this.bladeLength) return;
     this.bladeLength = length;
     this.blade.geometry.dispose();
-    this.blade.geometry = mergeVertices(bladeGeometry(length));
+    this.blade.geometry = bladeGeometry(length);
     this.knifeHandle.position.x = -length / 2;
   }
 

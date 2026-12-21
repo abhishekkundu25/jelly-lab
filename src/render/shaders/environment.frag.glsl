@@ -29,7 +29,7 @@ vec3 floorBelow(vec3 d) {
 void main() {
   vec3 d = normalize(faceDirection(vUv, uFace));
   float up = d.y;
-  vec3 wall = mix(vec3(0.56, 0.50, 0.43), vec3(0.76, 0.72, 0.66), smoothstep(-0.05, 0.55, up));
+  vec3 wall = mix(vec3(0.84, 0.735, 0.61), vec3(0.86, 0.82, 0.76), smoothstep(-0.05, 0.55, up));
   vec3 color = mix(wall, vec3(0.86, 0.865, 0.87), smoothstep(0.5, 0.8, up));
 
   vec3 wallNormal = normalize(vec3(uToKey.x, 0.0, uToKey.z));
@@ -37,7 +37,7 @@ void main() {
   float facing = dot(d, wallNormal);
 
   color *= 0.78 + 0.22 * smoothstep(-0.9, 0.9, -facing);
-  color *= 1.0 - 0.3 * exp(-pow((up - 0.02) / 0.16, 2.0));
+  color *= 1.0 - 0.26 * exp(-pow((up - 0.02) / 0.16, 2.0));
 
   if (facing > 0.05) {
     vec2 p = vec2(dot(d, wallRight), d.y) / facing;
@@ -55,7 +55,9 @@ void main() {
     color = mix(color, vec3(9.0, 8.7, 8.2), box(p, vec2(0.3, 0.95), vec2(0.42, 0.5), 0.05));
   }
 
-  vec3 below = uTableBelow ? vec3(0.74, 0.72, 0.69) : floorBelow(d);
+  // Steel only reads as steel when it has something dark to mirror.
+  if (uTableBelow) color *= 1.0 - 0.8 * exp(-pow((up - 0.1) / 0.17, 2.0));
+  vec3 below = uTableBelow ? vec3(0.62, 0.60, 0.57) : floorBelow(d);
   color = mix(below, color, smoothstep(-0.2, -0.02, up));
   outColor = vec4(color, 1.0);
 }

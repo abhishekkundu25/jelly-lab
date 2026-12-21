@@ -155,22 +155,30 @@ function loop(now: number): void {
 }
 
 const vertexCount = actors.reduce((sum, a) => sum + a.body.shape.surface.kind.length, 0);
-/** Renders `count` frames as fast as possible and waits for the GPU after each one. */
-function bench(count: number) {
+/** Median time per frame: on the CPU, on the GPU by timer query, and wall time with a forced sync. */
+async function bench(count: number) {
   const gl = canvas.getContext("webgl2")!;
+  const timer = gl.getExtension("EXT_disjoint_timer_query_webgl2");
   const pixel = new Uint8Array(4);
-  const samples: number[] = [], cpu: number[] = [];
+  const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+  const cpu: number[] = [], wall: number[] = [], gpu: number[] = [];
   for (let i = 0; i < count; i++) {
     actors.forEach((_, id) => stage.updateBody(id));
-    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    sync();
+    const query = gl.createQuery();
+    if (timer) gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
     const start = performance.now();
     stage.render(1 / 60);
     cpu.push(performance.now() - start);
-    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-    samples.push(performance.now() - start);
+    if (timer) gl.endQuery(timer.TIME_ELAPSED_EXT);
+    sync();
+    wall.push(performance.now() - start);
+    if (!timer) continue;
+    while (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) await new Promise((done) => setTimeout(done));
+    gpu.push(gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6);
   }
-  const middle = (list: number[]) => list.sort((a, b) => a - b)[list.length >> 1]!;
-  return { median: middle(samples), cpu: middle(cpu), worst: samples.at(-1), vertices: vertexCount, bodies: actors.length };
+  const median = (list: number[]) => list.sort((a, b) => a - b)[list.length >> 1];
+  return { gpu: median(gpu), wall: median(wall), cpu: median(cpu), vertices: vertexCount, bodies: actors.length };
 }
 Object.assign(window, { bench, stage });
 

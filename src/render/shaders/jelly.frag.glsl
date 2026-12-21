@@ -59,18 +59,10 @@ struct Hit {
   bool table;
 };
 
-// A ray well behind a thin tool has passed it on the way, so only the space just behind counts.
-bool behindTool(float z, vec2 uv) {
-  float depth = z - opaqueZ(uv);
-  return depth > 0.0 && depth < 0.22;
-}
-
 bool insideJelly(vec3 p, out vec2 uv, out float z) {
   uv = project(p);
   z = zOf(p);
-  return z < textureLod(uBackNormal, uv, 0.0).w
-    && z > textureLod(uFrontNormal, uv, 0.0).w - 0.009
-    && !behindTool(z, uv);
+  return z < textureLod(uBackNormal, uv, 0.0).w && z > textureLod(uFrontNormal, uv, 0.0).w - 0.009;
 }
 
 Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
@@ -83,15 +75,24 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
   float low = 0.0, high = reach;
   vec2 uv;
   float z;
+  // The ray meets a tool where it goes from in front of the opaque depth to behind it.
+  // A ray that starts behind a thin tool must not count as touching it.
+  bool ahead = zOf(origin) - opaqueZ(project(origin)) < 0.005;
+  bool crossed = false;
   for (int i = 1; i <= steps; i++) {
     float t = reach * float(i) / float(steps);
-    if (!insideJelly(origin + dir * t, uv, z)) { high = t; hit.table = false; break; }
+    bool inside = insideJelly(origin + dir * t, uv, z);
+    float depth = z - opaqueZ(uv);
+    crossed = ahead && depth > 0.0 && depth < 0.7;
+    if (!inside || crossed) { high = t; hit.table = false; break; }
+    ahead = depth <= 0.0;
     low = t;
   }
   if (!hit.table)
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
       float middle = 0.5 * (low + high);
-      if (insideJelly(origin + dir * middle, uv, z)) low = middle; else high = middle;
+      bool inside = insideJelly(origin + dir * middle, uv, z);
+      if (inside && !(crossed && z > opaqueZ(uv))) low = middle; else high = middle;
     }
   hit.distance = high;
   hit.point = origin + dir * high;
@@ -100,7 +101,7 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
   z = zOf(hit.point);
   vec4 back = textureLod(uBackNormal, uv, 0.0);
   vec4 front = textureLod(uFrontNormal, uv, 0.0);
-  hit.solid = !hit.table && behindTool(z + 0.02, uv);
+  hit.solid = !hit.table && crossed && abs(z - opaqueZ(uv)) < 0.06;
   bool throughBack = back.w > -50.0 && abs(z - back.w) <= abs(z - front.w);
   vec3 n = throughBack ? back.xyz : front.xyz;
   hit.rest = throughBack ? textureLod(uBackRest, uv, 0.0).xyz : textureLod(uFrontRest, uv, 0.0).xyz;
