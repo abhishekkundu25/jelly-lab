@@ -10,7 +10,7 @@ const ROUNDS = 4;
 /** Milliseconds of cutting per frame. The jelly squashes meanwhile and bursts when all cuts are done. */
 const CUT_BUDGET = 7;
 const SMALLEST = 0.05;
-const BURST = 12;
+const BURST = 7;
 
 export function createMallet({ lab, view, audio, stage }: Bench): Tool {
   const target = new THREE.Vector3();
