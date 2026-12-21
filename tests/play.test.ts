@@ -43,7 +43,6 @@ class Play {
       tool.drag(pixels(at));
       this.frame(tool, at);
     }
-    this.wait(0.1, tool, to);
     if (!hold) tool.lift();
     return tool;
   }
@@ -109,4 +108,12 @@ test("the halves of a cut pudding stand apart", () => {
     expect(gap).toBeGreaterThan(0.07);
     expect(gap).toBeLessThan(0.25);
   }
+});
+
+test("a quick swipe through the jelly leaves nothing joined", () => {
+  const play = new Play("cube");
+  const knife = play.swipe(createKnife, [40, -230], [40, 260], 0.25);
+  play.wait(2, knife);
+  expect(play.pieces).toHaveLength(2);
+  expect(play.lab.physics.weldCount).toBe(0);
 });
