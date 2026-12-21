@@ -24,18 +24,38 @@ vec3 stoneAlbedo(vec2 xz, float bias) {
   return fine * (0.60 + 0.2 * broad);
 }
 
-// xyz: absorbance left by the juice, w: wetness
-vec4 filmAt(vec2 xz, float edge) {
-  vec4 film = textureLod(uWetMap, xz / (2.0 * WET_HALF) + 0.5, 1.5);
-  film.w = smoothstep(0.32, 0.55, film.w + (edge - 0.5) * 0.22);
+// xyz: absorbance left by the juice, w: how moist the stone is.
+// Four taps give a cubic B-spline, which hides the texels of the film map.
+vec4 filmAt(vec2 xz) {
+  vec2 size = vec2(textureSize(uWetMap, 0));
+  vec2 p = (xz / (2.0 * WET_HALF) + 0.5) * size - 0.5;
+  vec2 f = fract(p);
+  p -= f;
+  vec2 g = 1.0 - f;
+  vec2 w0 = g * g * g / 6.0;
+  vec2 w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+  vec2 w3 = f * f * f / 6.0;
+  vec2 low = w0 + w1;
+  vec2 high = 1.0 - low;
+  vec2 a = (p - 0.5 + w1 / low) / size;
+  vec2 b = (p + 1.5 + w3 / high) / size;
+  vec4 film =
+    low.y * (low.x * textureLod(uWetMap, a, 0.0) + high.x * textureLod(uWetMap, vec2(b.x, a.y), 0.0)) +
+    high.y * (low.x * textureLod(uWetMap, vec2(a.x, b.y), 0.0) + high.x * textureLod(uWetMap, b, 0.0));
+  float ragged = textureLod(uStone, xz / 2.3, 3.0).a + 0.5 * textureLod(uStone, xz.yx / 0.9, 3.0).a - 0.75;
+  film.w = smoothstep(0.1, 1.0, film.w + ragged * 0.5 * film.w * (1.0 - film.w) * 4.0);
   return film;
 }
 
-vec3 tableDiffuse(vec2 xz, float bias, float keyLod) {
-  vec4 film = filmAt(xz, 0.5);
+vec3 litStone(vec2 xz, vec4 film, float bias, float keyLod) {
   vec3 albedo = stoneAlbedo(xz, bias);
-  albedo = mix(albedo, pow(albedo, vec3(1.35)) * exp(-0.35 * film.rgb), film.w);
+  albedo = albedo * mix(vec3(1.0), 0.95 * exp(-0.07 * film.rgb), film.w);
   return albedo * (KEY * keyAt(xz, keyLod) + FILL * ambientAt(xz));
+}
+
+// The table as seen through jelly, where the grain of the film does not show.
+vec3 tableDiffuse(vec2 xz, float bias, float keyLod) {
+  return litStone(xz, textureLod(uWetMap, xz / (2.0 * WET_HALF) + 0.5, 0.0), bias, keyLod);
 }
 
 // What a ray that leaves the jelly or bounces off it sees when nothing else is in the way.
