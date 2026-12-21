@@ -25,7 +25,7 @@ Drag the table to turn the camera. With the knife, use the right mouse button in
 
 `R` starts over, `D` drops another jelly on top, `S` turns on slow motion, and `M` mutes the sound.
 
-Pick a new flavour before you drop another jelly to mix colours. The sliders set how firm the jelly is and how long it wobbles.
+A flavour applies to the newest jelly, so drop another one and then pick a flavour to mix colours. The sliders set how firm the jelly is and how long it wobbles.
 
 ## Work on it
 
