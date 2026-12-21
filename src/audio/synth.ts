@@ -1,6 +1,7 @@
 import { clamp, type Random } from "./dsp";
 import {
-  impactSound, knifeTapSound, partSound, pokeSound, releaseSound, sliceLoop, smashSound, squishLoop, tearSound,
+  gravitySound, growlLoop, gulpSound, impactSound, knifeTapSound, motorLoop, partSound, plopSound, pokeSound,
+  releaseSound, resumeSound, rumbleLoop, shimmerLoop, sliceLoop, smashSound, squishLoop, tearSound, tickSound,
   wobbleLoop, type Samples,
 } from "./sounds";
 
@@ -16,6 +17,13 @@ export interface Synth {
   setSquish(time: number, amount: number): void;
   setSlice(time: number, amount: number): void;
   setWobble(time: number, energy: number, size: number): void;
+  setRewind(time: number, power: number, speed: number): void;
+  resume(time: number): void;
+  setHole(time: number, presence: number, feeding: number): void;
+  gulp(time: number, size: number, pan: number): void;
+  setGrinder(time: number, presence: number, load: number): void;
+  plop(time: number, pan: number): void;
+  gravity(time: number, floating: boolean): void;
 }
 
 /** Nothing here reaches past 6 kHz, so a low rate halves the work. The browser resamples on playback. */
@@ -25,6 +33,10 @@ export interface Loops {
   squish: Samples;
   slice: Samples;
   wobble: Samples;
+  shimmer: Samples;
+  rumble: Samples;
+  growl: Samples;
+  motor: Samples;
 }
 
 /** Takes tens of milliseconds, so render these before the first touch. */
@@ -32,13 +44,20 @@ export const renderLoops = (random: Random = Math.random): Loops => ({
   squish: squishLoop(RATE, random),
   slice: sliceLoop(RATE, random),
   wobble: wobbleLoop(RATE, random),
+  shimmer: shimmerLoop(RATE, random),
+  rumble: rumbleLoop(RATE, random),
+  growl: growlLoop(RATE, random),
+  motor: motorLoop(RATE, random),
 });
 
 const MAX_VOICES = 12;
 const MIN_IMPACT_SPEED = 0.2;
 
 /** Seconds before the same event may sound again. */
-const MIN_GAP = { impact: 0.06, poke: 0.07, release: 0.08, tear: 0.12, part: 0.12, smash: 0.15, knifeTap: 0.12 };
+const MIN_GAP = {
+  impact: 0.06, poke: 0.07, release: 0.08, tear: 0.12, part: 0.12, smash: 0.15, knifeTap: 0.12,
+  resume: 0.3, gulp: 0.09, plop: 0.045, gravity: 0.3, tick: 0.05,
+};
 type EventName = keyof typeof MIN_GAP;
 
 /** Dry signal with a short, dark tail: a small room with soft furnishings, heard from very close. */
@@ -143,6 +162,14 @@ export function createSynth(
   const squish = createLayer(loops.squish, 2400);
   const slice = createLayer(loops.slice, 2000);
   const wobble = createLayer(loops.wobble, 600);
+  const shimmerBack = createLayer(loops.shimmer.slice().reverse(), 2200);
+  const shimmerOn = createLayer(loops.shimmer, 2200);
+  const rumble = createLayer(loops.rumble, 400);
+  const growl = createLayer(loops.growl, 900);
+  const motor = createLayer(loops.motor, 2200);
+  const mash = createLayer(loops.squish, 1800);
+
+  let clock = { time: 0, hand: 0 };
 
   return {
     impact(time, speed, size, pan) {
@@ -183,6 +210,46 @@ export function createSynth(
     setWobble(time, energy, size) {
       const e = clamp(energy, 0, 1);
       wobble(time, 0.05 * Math.pow(e, 1.5), 0.6 + 0.4 * e, clamp(Math.pow(clamp(size, 0.03, 1), -0.2), 1, 1.8));
+    },
+    setRewind(time, power, speed) {
+      const p = clamp(power, 0, 1);
+      const pace = Math.min(6, Math.abs(speed));
+      const level = 0.2 * Math.pow(p, 1.4) * (0.45 + 0.55 * Math.min(1, pace));
+      const pitch = 0.62 * Math.pow(2, 0.42 * Math.min(pace, 3.5));
+      const brightness = 0.35 + 0.65 * Math.min(1, pace / 2.5);
+      shimmerBack(time, speed >= 0 ? level : 0, brightness, pitch);
+      shimmerOn(time, speed < 0 ? level : 0, brightness, pitch);
+
+      const passed = Math.min(0.1, time - clock.time);
+      const hand = clock.hand + passed * Math.min(15, 4.2 * pace) * (p > 0.15 ? 1 : 0);
+      if (Math.floor(hand) > Math.floor(clock.hand)) {
+        play("tick", time, 0.1 * p * (Math.floor(hand) % 2 ? 1 : 0.7), 0, () => tickSound(RATE, random));
+      }
+      clock = { time, hand };
+    },
+    resume(time) {
+      play("resume", time, 0.56, 0, () => resumeSound(RATE, random));
+    },
+    setHole(time, presence, feeding) {
+      const p = clamp(presence, 0, 1);
+      const f = clamp(feeding, 0, 1) * p;
+      rumble(time, 0.13 * p + 0.07 * f, 0.6 + 0.4 * f, 0.9 + 0.2 * f);
+      growl(time, 0.15 * Math.pow(f, 1.2), 0.4 + 0.6 * f, 0.85 + 0.25 * f);
+    },
+    gulp(time, size, pan) {
+      play("gulp", time, 0.28 + 0.14 * Math.sqrt(clamp(size, 0, 1)), pan, () => gulpSound(RATE, random, size));
+    },
+    setGrinder(time, presence, load) {
+      const p = clamp(presence, 0, 1);
+      const l = clamp(load, 0, 1) * p;
+      motor(time, 0.075 * p * (1 + 0.5 * l), 0.35 + 0.35 * p + 0.3 * l, (0.35 + 0.65 * p) * (1 - 0.3 * l));
+      mash(time, 0.17 * Math.pow(l, 1.2), 0.5 + 0.5 * l, 0.72 + 0.12 * l);
+    },
+    plop(time, pan) {
+      play("plop", time, 0.15 + 0.05 * random(), pan, () => plopSound(RATE, random));
+    },
+    gravity(time, floating) {
+      play("gravity", time, 0.22, 0, () => gravitySound(RATE, random, floating));
     },
   };
 }

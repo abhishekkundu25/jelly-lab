@@ -16,6 +16,11 @@ const oneShots: Record<string, (random: () => number, amount: number) => Float32
   part: (random, amount) => sounds.partSound(RATE, random, amount),
   smash: (random, amount) => sounds.smashSound(RATE, random, amount),
   knifeTap: (random) => sounds.knifeTapSound(RATE, random),
+  resume: (random) => sounds.resumeSound(RATE, random),
+  gulp: (random, amount) => sounds.gulpSound(RATE, random, amount),
+  plop: (random) => sounds.plopSound(RATE, random),
+  gravity: (random, amount) => sounds.gravitySound(RATE, random, amount > 0.5),
+  tick: (random) => sounds.tickSound(RATE, random),
 };
 
 const largest = (samples: Float32Array) => samples.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
@@ -37,7 +42,10 @@ describe("one-shot sounds", () => {
 });
 
 describe("loops", () => {
-  it.each([["squish", sounds.squishLoop], ["slice", sounds.sliceLoop], ["wobble", sounds.wobbleLoop]])(
+  it.each([
+    ["squish", sounds.squishLoop], ["slice", sounds.sliceLoop], ["wobble", sounds.wobbleLoop],
+    ["shimmer", sounds.shimmerLoop], ["rumble", sounds.rumbleLoop], ["growl", sounds.growlLoop], ["motor", sounds.motorLoop],
+  ])(
     "%s joins its end to its start without a click",
     (_, render) => {
       const samples = render(RATE, seeded(4242));

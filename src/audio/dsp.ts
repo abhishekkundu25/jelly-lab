@@ -49,20 +49,50 @@ export function addBubble(
   }
 }
 
+/** A glassy partial: a pure tone that rings out. */
+export function addBell(
+  tape: Tape,
+  at: number,
+  { freq, gain, attack, decay }: { freq: number; gain: number; attack: number; decay: number },
+) {
+  const { rate } = tape;
+  const start = Math.floor(at * rate);
+  const length = Math.ceil((attack + decay * 6) * rate);
+  const fall = Math.exp(-1 / (decay * rate));
+  let level = gain;
+  for (let i = 0; i < length; i++) {
+    const t = i / rate;
+    const onset = t < attack ? 0.5 - 0.5 * Math.cos((Math.PI * t) / attack) : 1;
+    mix(tape, start + i, level * onset * Math.sin(2 * Math.PI * freq * t));
+    level *= fall;
+  }
+}
+
 /** The body of a soft mass: a low tone that starts sharp, sinks, then sways in pitch and level. */
 export function addThud(
   tape: Tape,
   at: number,
-  thud: { freq: number; gain: number; attack: number; decay: number; drop: number; swayRate: number; sway: number },
+  thud: {
+    freq: number;
+    gain: number;
+    attack: number;
+    decay: number;
+    /** How far above `freq` it starts, and the seconds it takes to sink. */
+    drop: number;
+    dropTime?: number;
+    swayRate: number;
+    sway: number;
+  },
 ) {
   const { rate, samples } = tape;
+  const { dropTime = 0.022 } = thud;
   const start = Math.floor(at * rate);
   const length = Math.min(samples.length - start, Math.ceil(thud.decay * 7 * rate));
   let phase = 0;
   for (let i = 0; i < length; i++) {
     const t = i / rate;
     const swing = Math.sin(2 * Math.PI * thud.swayRate * t);
-    phase += (2 * Math.PI * thud.freq * (1 + thud.drop * Math.exp(-t / 0.022) + thud.sway * swing)) / rate;
+    phase += (2 * Math.PI * thud.freq * (1 + thud.drop * Math.exp(-t / dropTime) + thud.sway * swing)) / rate;
     const onset = t < thud.attack ? 0.5 - 0.5 * Math.cos((Math.PI * t) / thud.attack) : 1;
     const level = onset * Math.exp(-t / thud.decay) * (1 + 2.5 * thud.sway * swing);
     // Driving the sine adds the overtones that small speakers need to suggest the low note.
