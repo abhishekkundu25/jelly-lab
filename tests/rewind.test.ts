@@ -28,7 +28,7 @@ function smash(lab: Lab, count: number): void {
     const angle = 2.4 * seed;
     lab.cut(id, { origin: [x, y, z], normal: [Math.cos(angle), 0, Math.sin(angle)], roughness: 0.05, seed }, false);
   }
-  lab.physics.blast([0, 0.2, 0], 1.6, 9);
+  for (const id of lab.pieces.keys()) lab.push(id, lab.centre(id).setY(0).normalize().multiplyScalar(5).setY(3));
 }
 
 test("rewinding puts a smashed jelly together again, and it goes on living", () => {

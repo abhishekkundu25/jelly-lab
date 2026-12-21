@@ -169,6 +169,20 @@ const scenarios = {
     await page.waitForTimeout(1200);
     await shot();
   },
+  async rewind({ page, shot }) {
+    await page.keyboard.press("4");
+    await page.mouse.click(cx, cy - 120);
+    await page.waitForTimeout(1400);
+    await shot();
+    await page.keyboard.press("6");
+    await page.mouse.move(cx + 140, cy - 120);
+    await page.mouse.down();
+    for (let i = 0; i < 4; i++) await page.waitForTimeout(280), await shot();
+    await page.waitForTimeout(600);
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    await shot();
+  },
   async stack({ page, shot }) {
     await page.keyboard.press("d");
     await page.waitForTimeout(500);
