@@ -1,0 +1,433 @@
+import type {
+  BodyShape, BodyState, CutResult, ImpactEvent, Material, Physics, SurfaceHit, TearEvent, ToolCollider, Vec3,
+} from "../core/types.ts";
+import { Against, Body } from "./body.ts";
+import { boxesMeet, Contacts } from "./contacts.ts";
+import { relax, solveCells } from "./elasticity.ts";
+import { Grabs } from "./grabs.ts";
+import { clamp, DEFAULT_GRAVITY, DEFAULT_MATERIAL, stiffnessOf, type Stiffness } from "./material.ts";
+import { Pool } from "./pool.ts";
+import { raycast } from "./raycast.ts";
+import { updateContactPoints, updateGradients } from "./surface.ts";
+import { findTear, TEAR_COOLDOWN, updateStretch } from "./tearing.ts";
+import { Welds } from "./welds.ts";
+
+export { DEFAULT_GRAVITY, DEFAULT_MATERIAL } from "./material.ts";
+
+const SUBSTEP = 1 / 720;
+const MAX_STEP = 1 / 30;
+/** Contacts are searched again after this many substeps, or twice as many when nothing moves fast. */
+const SPAN = 6;
+const SLOW = 3;
+const MAX_SPEED = 45;
+
+/**
+ * A body whose nodes all stay within this distance for this long counts as resting. The distance
+ * grows with every second without real motion, so that nothing trembles in a contact forever.
+ */
+const STILL_DISTANCE = 0.004;
+const STILL_GROWTH = 0.004;
+const SLEEP_AFTER = 0.4;
+const CALM_SPEED = 0.8;
+
+/** Pieces beyond this distance from the centre of the table are pushed back. */
+const EDGE = 6.2;
+const EDGE_PULL = 160;
+
+/** Jelly that is pushed, not pulled, stretches around the finger without coming apart. */
+const PRESSED_STRENGTH = 1.5;
+const PRESSED_FOR = 0.15;
+
+/** Share of a landing's speed that nearby resting jelly feels through the table. */
+const THUMP = 0.06;
+
+export function createPhysics(): Physics {
+  return new World();
+}
+
+class World implements Physics {
+  readonly bodies = new Map<number, Body>();
+  /** The same bodies in pool order. */
+  private list: Body[] = [];
+  readonly material: Material = { ...DEFAULT_MATERIAL };
+  gravity = DEFAULT_GRAVITY;
+  tools: readonly ToolCollider[] = [];
+
+  private readonly pool = new Pool();
+  private readonly contacts = new Contacts(this.pool);
+  private readonly welds = new Welds();
+  private readonly grabs = new Grabs();
+  private readonly stiffness: Stiffness = { shear: 0, bulk: 0, viscosity: 0, slow: 0 };
+  private tears: TearEvent[] = [];
+  private nextId = 1;
+  private leftover = 0;
+  private lastSettings = "";
+  /** Pairs that touch or are welded, from the latest contact search. */
+  private links: [Body, Body][] = [];
+
+  get weldCount(): number {
+    return this.welds.count;
+  }
+
+  addBody(shape: BodyShape, offset: Vec3, velocity: Vec3 = [0, 0, 0]): BodyState {
+    const body = new Body(this.nextId++, shape);
+    const { nodeRest } = shape.lattice;
+    for (let i = 0; i < nodeRest.length; i++) {
+      body.position[i] = nodeRest[i] + clamp(offset[i % 3], -50, 50, 0);
+      body.velocity[i] = clamp(velocity[i % 3], -MAX_SPEED, MAX_SPEED, 0);
+    }
+    this.bodies.set(body.id, body);
+    this.layOut([body]);
+    return body;
+  }
+
+  removeBody(id: number): void {
+    const body = this.bodies.get(id);
+    if (!body) return;
+    this.wakeAround(body);
+    this.bodies.delete(id);
+    this.welds.removeBody(body);
+    this.grabs.removeBody(body);
+    this.layOut([]);
+  }
+
+  clear(): void {
+    this.bodies.clear();
+    this.welds.clear();
+    this.grabs.clear();
+    this.tears = [];
+    this.contacts.impacts.length = 0;
+    this.layOut([]);
+  }
+
+  splitBody(id: number, result: CutResult, welded: boolean): BodyState[] {
+    const source = this.bodies.get(id);
+    if (!source) return [];
+    this.wakeAround(source);
+    const { x, v } = this.pool;
+    const first = 3 * source.firstNode;
+    const copies: [Body, number][][] = Array.from({ length: source.nodeCount }, () => []);
+    const pieces = result.pieces.map(({ shape, sourceNode }) => {
+      const piece = new Body(this.nextId++, shape);
+      piece.sinceTouch.set(source.sinceTouch);
+      piece.sinceImpact = source.sinceImpact;
+      piece.tearCooldown = TEAR_COOLDOWN;
+      for (let i = 0; i < piece.nodeCount; i++) {
+        const from = first + 3 * sourceNode[i];
+        for (let k = 0; k < 3; k++) {
+          piece.position[3 * i + k] = x[from + k];
+          piece.velocity[3 * i + k] = v[from + k];
+        }
+        copies[sourceNode[i]].push([piece, i]);
+      }
+      return piece;
+    });
+    this.bodies.delete(id);
+    for (const piece of pieces) this.bodies.set(piece.id, piece);
+    const copiesOf = (node: number) => copies[node];
+    this.welds.carryOver(source, copiesOf);
+    this.grabs.carryOver(source, copiesOf);
+    if (welded) this.welds.addCut(pieces, result);
+    this.layOut(pieces);
+    for (const piece of pieces) relax(this.pool, piece.firstCell, piece.firstCell + piece.cellCount);
+    return pieces;
+  }
+
+  releaseWelds(predicate: (x: number, y: number, z: number) => boolean): number {
+    const { x } = this.pool;
+    return this.breakWelds((node) => predicate(x[node * 3], x[node * 3 + 1], x[node * 3 + 2]));
+  }
+
+  raycast(origin: Vec3, direction: Vec3): SurfaceHit | null {
+    return raycast(this.pool, this.list, origin, direction);
+  }
+
+  grab(bodyId: number, point: Vec3, radius: number): number {
+    const body = this.bodies.get(bodyId);
+    if (!body || !point.every(Number.isFinite)) return 0;
+    this.wakeAround(body);
+    return this.grabs.grab(this.pool, body, point, clamp(radius, 0, 10, 0));
+  }
+
+  moveGrab(grabId: number, target: Vec3): void {
+    this.grabs.move(grabId, target);
+  }
+
+  releaseGrab(grabId: number): void {
+    this.grabs.release(grabId);
+  }
+
+  impulse(center: Vec3, radius: number, velocity: Vec3): void {
+    this.kick(center, radius, (fade, _dx, _dy, _dz, v, o) => {
+      v[o] += fade * velocity[0];
+      v[o + 1] += fade * velocity[1];
+      v[o + 2] += fade * velocity[2];
+    });
+  }
+
+  blast(center: Vec3, radius: number, speed: number): void {
+    this.kick(center, radius, (fade, dx, dy, dz, v, o) => {
+      const s = (fade * speed) / Math.max(1e-6, Math.hypot(dx, dy, dz));
+      v[o] += s * dx;
+      v[o + 1] += s * dy;
+      v[o + 2] += s * dz;
+    });
+  }
+
+  step(dt: number): void {
+    if (!(dt > 0)) return;
+    this.leftover += Math.min(dt, MAX_STEP);
+    const count = Math.floor(this.leftover / SUBSTEP + 1e-6);
+    this.leftover = Math.max(0, this.leftover - count * SUBSTEP);
+    if (count === 0) return;
+
+    const settings = `${this.gravity} ${this.material.firmness} ${this.material.damping}`;
+    if (settings !== this.lastSettings) for (const body of this.list) body.wake();
+    this.lastSettings = settings;
+    stiffnessOf(this.material, this.stiffness);
+    const heard = this.contacts.impacts.length;
+
+    const span = this.list.every((body) => body.topSpeed < SLOW) ? 2 * SPAN : SPAN;
+    for (let done = 0; done < count; done += span) {
+      const batch = Math.min(span, count - done);
+      this.updateMotion(batch * SUBSTEP);
+      this.contacts.detect(this.list, this.tools, batch * SUBSTEP, (count - done) * SUBSTEP);
+      this.wakeTouched();
+      for (let i = 0; i < batch; i++) this.substep((count - done - i) * SUBSTEP);
+    }
+    this.finish(count * SUBSTEP, heard);
+  }
+
+  drainTears(): TearEvent[] {
+    return this.tears.splice(0);
+  }
+
+  drainImpacts(): ImpactEvent[] {
+    return this.contacts.impacts.splice(0);
+  }
+
+  private substep(remaining: number): void {
+    const { pool, stiffness } = this;
+    const { x, prev, v, invMass } = pool;
+    const dt = SUBSTEP;
+    const fall = clamp(this.gravity, -1000, 1000, 0) * dt;
+    for (const body of this.list) {
+      if (body.asleep) continue;
+      for (let i = body.firstNode; i < body.firstNode + body.nodeCount; i++) {
+        const o = i * 3;
+        prev[o] = x[o];
+        prev[o + 1] = x[o + 1];
+        prev[o + 2] = x[o + 2];
+        if (invMass[i] === 0) continue;
+        x[o] += v[o] * dt;
+        x[o + 1] += (v[o + 1] - fall) * dt;
+        x[o + 2] += v[o + 2] * dt;
+      }
+    }
+    this.grabs.solve(pool, dt, remaining, stiffness.shear, this.gravity);
+    for (const body of this.list) {
+      if (body.asleep) continue;
+      solveCells(pool, body.firstCell, body.firstCell + body.cellCount, body.shape.lattice.cellSize, stiffness, dt);
+    }
+    this.welds.solve(pool);
+    this.contacts.solve(dt, remaining - dt);
+    this.welds.solve(pool);
+    for (const body of this.list) {
+      if (body.asleep) continue;
+      for (let o = 3 * body.firstNode; o < 3 * (body.firstNode + body.nodeCount); o++) v[o] = (x[o] - prev[o]) / dt;
+    }
+  }
+
+  /** Refreshes what contact search needs, and applies the limits on speed and place. */
+  private updateMotion(span: number): void {
+    const { pool } = this;
+    for (const body of this.list) {
+      if (body.asleep) continue;
+      this.limitMotion(body, span);
+      updateGradients(pool, body);
+      updateContactPoints(pool, body);
+    }
+  }
+
+  private limitMotion(body: Body, span: number): void {
+    const { x, v } = this.pool;
+    let top = 0;
+    for (let o = 3 * body.firstNode; o < 3 * (body.firstNode + body.nodeCount); o += 3) {
+      const radius = Math.hypot(x[o], x[o + 2]);
+      if (radius > EDGE) {
+        const nx = x[o] / radius, nz = x[o + 2] / radius;
+        const outward = Math.max(0, v[o] * nx + v[o + 2] * nz);
+        const push = EDGE_PULL * (radius - EDGE) * span + outward * Math.min(1, 12 * span);
+        v[o] -= push * nx;
+        v[o + 2] -= push * nz;
+      }
+      let square = v[o] * v[o] + v[o + 1] * v[o + 1] + v[o + 2] * v[o + 2];
+      if (!Number.isFinite(square + x[o] + x[o + 1] + x[o + 2])) {
+        this.restore(body);
+        return;
+      }
+      if (square > MAX_SPEED * MAX_SPEED) {
+        const s = MAX_SPEED / Math.sqrt(square);
+        v[o] *= s;
+        v[o + 1] *= s;
+        v[o + 2] *= s;
+        square = MAX_SPEED * MAX_SPEED;
+      }
+      if (square > top) top = square;
+    }
+    body.topSpeed = Math.sqrt(top);
+  }
+
+  /** Last resort: puts the undeformed body back where it was last seen. */
+  private restore(body: Body): void {
+    const { x, v } = this.pool;
+    const rest = body.shape.lattice.nodeRest;
+    const spot = [0, 1, 2].map((k) => clamp((body.low[k] + body.high[k]) / 2, k === 1 ? 0 : -EDGE, EDGE, 0));
+    for (let i = 0; i < rest.length; i++) {
+      x[3 * body.firstNode + i] = rest[i] + spot[i % 3];
+      v[3 * body.firstNode + i] = 0;
+    }
+    body.topSpeed = 0;
+  }
+
+  private finish(elapsed: number, heard: number): void {
+    const { pool, material } = this;
+    const limit = clamp(material.tearStretch, 1.05, 100, DEFAULT_MATERIAL.tearStretch);
+    this.updateMotion(SPAN * SUBSTEP);
+    for (const body of this.list) {
+      for (let k = 0; k < 3; k++) body.sinceTouch[k] += elapsed;
+      body.sinceImpact += elapsed;
+      if (body.asleep) continue;
+      updateStretch(pool, body, elapsed);
+      body.tearCooldown = Math.max(0, body.tearCooldown - elapsed);
+      if (body.tearCooldown === 0) {
+        const pressed = !body.held && body.sinceTouch[Against.Tool] < PRESSED_FOR;
+        const tear = findTear(pool, body, pressed ? limit * PRESSED_STRENGTH : limit);
+        if (tear) {
+          this.tears.push(tear);
+          body.tearCooldown = TEAR_COOLDOWN;
+        }
+      }
+      const first = 3 * body.firstNode;
+      for (let i = 0; i < 3 * body.nodeCount; i++) {
+        body.position[i] = pool.x[first + i];
+        body.velocity[i] = pool.v[first + i];
+      }
+    }
+    // A half-cut body has a notch, where real jelly gives way well before an intact one would.
+    const weldLimit = 1 + 0.6 * (limit - 1);
+    if (this.welds.count > 0) this.breakWelds((a, b) => Math.max(pool.nodeStretch[a], pool.nodeStretch[b]) > weldLimit);
+    for (const impact of this.contacts.impacts.slice(heard)) if (impact.against === "table") this.thump(impact);
+    this.settle(elapsed);
+  }
+
+  /** Bodies fall asleep together with everything they touch, once all of it has been quiet for a while. */
+  private settle(elapsed: number): void {
+    for (const body of this.list) {
+      if (body.asleep) continue;
+      body.calmTime = body.topSpeed < CALM_SPEED ? body.calmTime + elapsed : 0;
+      const still = !body.held && body.sinceTouch[Against.Tool] > 2 * elapsed && !this.hasMoved(body);
+      body.quietTime = still ? body.quietTime + elapsed : 0;
+      if (!still) body.stillPosition.set(body.position);
+    }
+    for (const body of this.list) {
+      if (body.asleep || body.quietTime < SLEEP_AFTER) continue;
+      const group = this.touching(body);
+      if (!group.every((b) => b.asleep || b.quietTime >= SLEEP_AFTER)) continue;
+      for (const member of group) {
+        member.asleep = true;
+        member.topSpeed = 0;
+        member.velocity.fill(0);
+        this.pool.v.fill(0, 3 * member.firstNode, 3 * (member.firstNode + member.nodeCount));
+      }
+    }
+  }
+
+    private hasMoved({ position, stillPosition, calmTime }: Body): boolean {
+    const limit = STILL_DISTANCE + STILL_GROWTH * Math.min(4, calmTime);
+    for (let i = 0; i < position.length; i++) if (Math.abs(position[i] - stillPosition[i]) > limit) return true;
+    return false;
+  }
+
+  private wakeTouched(): void {
+    this.links.length = 0;
+    const add = (a: Body, b: Body) => void this.links.push([a, b]);
+    this.contacts.forEachLink(add);
+    this.welds.forEachLink(add);
+    for (const [a, b] of this.links) {
+      if (a.asleep && b.quietTime === 0) a.wake();
+      if (b.asleep && a.quietTime === 0) b.wake();
+    }
+  }
+
+  private touching(body: Body): Body[] {
+    const group = [body];
+    for (const member of group) {
+      for (const [a, b] of this.links) {
+        if (a === member && !group.includes(b)) group.push(b);
+        if (b === member && !group.includes(a)) group.push(a);
+      }
+    }
+    return group;
+  }
+
+  /** Wakes the body and its neighbours. Bodies further along are woken by the motion of these. */
+  private wakeAround(body: Body): void {
+    for (const other of this.list) if (boxesMeet(body, other, 0.1)) other.wake();
+  }
+
+  private thump(impact: ImpactEvent): void {
+    const { v, x } = this.pool;
+    const source = this.bodies.get(impact.bodyId);
+    if (!source) return;
+    for (const body of this.list) {
+      if (body === source || body.low[1] > 0.05) continue;
+      const distance = Math.hypot((body.low[0] + body.high[0]) / 2 - impact.point[0], (body.low[2] + body.high[2]) / 2 - impact.point[2]);
+      const speed = (THUMP * impact.speed * Math.min(1, source.mass)) / (1 + 0.3 * distance);
+      if (speed < 0.1) continue;
+      this.wakeAround(body);
+      const height = Math.max(0.1, body.high[1]);
+      for (let o = 3 * body.firstNode; o < 3 * (body.firstNode + body.nodeCount); o += 3) v[o + 1] += (speed * Math.max(0, x[o + 1])) / height;
+    }
+  }
+
+  private kick(
+    center: Vec3, radius: number, push: (fade: number, dx: number, dy: number, dz: number, v: Float64Array, o: number) => void,
+  ): void {
+    if (!center.every(Number.isFinite)) return;
+    const { x, v } = this.pool;
+    for (const body of this.list) {
+      const reach = Math.max(radius, 1.2 * body.shape.lattice.cellSize);
+      let hit = false;
+      for (let o = 3 * body.firstNode; o < 3 * (body.firstNode + body.nodeCount); o += 3) {
+        const dx = x[o] - center[0], dy = x[o + 1] - center[1], dz = x[o + 2] - center[2];
+        const t = (dx * dx + dy * dy + dz * dz) / (reach * reach);
+        if (!(t < 1)) continue;
+        push((1 - t) ** 2, dx, dy, dz, v, o);
+        hit = true;
+      }
+      if (hit) this.wakeAround(body);
+    }
+  }
+
+  private breakWelds(breaks: (nodeA: number, nodeB: number) => boolean): number {
+    const broken = this.welds.release(breaks, (a, b) => {
+      if (a.asleep) a.wake();
+      if (b.asleep) b.wake();
+    });
+    if (broken > 0) this.welds.rebuild(this.pool, this.list);
+    return broken;
+  }
+
+  private layOut(added: Body[]): void {
+    this.list = [...this.bodies.values()];
+    this.pool.rebuild(this.list, new Set(added));
+    this.contacts.clear();
+    this.links.length = 0;
+    this.welds.rebuild(this.pool, this.list);
+    for (const body of this.list) {
+      updateGradients(this.pool, body);
+      updateContactPoints(this.pool, body);
+    }
+  }
+}
