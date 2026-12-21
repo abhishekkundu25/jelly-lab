@@ -1,0 +1,242 @@
+import * as THREE from "three";
+import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+import type { Vec3 } from "../core/types";
+
+export type ToolVisual =
+  | { type: "none" }
+  | { type: "finger"; position: Vec3; radius: number; pressed: boolean }
+  | { type: "knife"; edge: Vec3; along: Vec3; normal: Vec3; length: number }
+  | { type: "hammer"; position: Vec3; swing: number }
+  | { type: "spatula"; position: Vec3; yaw: number };
+
+const UP = new THREE.Vector3(0, 1, 0);
+
+function woodTexture(light: string, dark: string): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 1024;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = light;
+  context.fillRect(0, 0, 256, 1024);
+  context.strokeStyle = dark;
+  for (let i = 0; i < 150; i++) {
+    const x = Math.random() * 256;
+    const bend = 10 * (Math.random() - 0.5);
+    context.globalAlpha = 0.05 + 0.16 * Math.random();
+    context.lineWidth = 0.6 + 2.4 * Math.random();
+    context.beginPath();
+    context.moveTo(x, -10);
+    context.bezierCurveTo(x + bend, 340, x - bend, 680, x + bend * 0.5, 1034);
+    context.stroke();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+function brushedTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 512;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#808080";
+  context.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 2600; i++) {
+    const shade = 90 + 90 * Math.random();
+    context.fillStyle = `rgba(${shade},${shade},${shade},0.22)`;
+    context.fillRect(Math.random() * 512, 0, 0.6 + Math.random(), 512);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+/** Straight cutting edge on y = 0 from x = -0.5 to 0.5, spine curving down to the tip at +x. */
+function bladeGeometry(length: number): THREE.BufferGeometry {
+  const COLUMNS = 72, ROWS = 14;
+  const height = 0.62, thickness = 0.026;
+  const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
+  for (const side of [1, -1]) {
+    const base = positions.length / 3;
+    for (let c = 0; c <= COLUMNS; c++) {
+      const u = c / COLUMNS;
+      const drop = Math.max(0, (u - 0.62) / 0.38);
+      const top = height * (1 - 0.06 * u) * Math.sqrt(Math.max(1 - drop ** 2.4, 0.0004));
+      for (let r = 0; r <= ROWS; r++) {
+        const v = (r / ROWS) ** 1.6;
+        const y = v * top;
+        const bevel = Math.min(1, y / 0.05);
+        const half = 0.5 * thickness * (0.12 * bevel + 0.88 * Math.min(1, y / 0.42)) * (1 - 0.5 * drop);
+        positions.push((u - 0.5) * length, y, side * half);
+        uvs.push(u * length, y);
+      }
+    }
+    for (let c = 0; c < COLUMNS; c++) {
+      for (let r = 0; r < ROWS; r++) {
+        const a = base + c * (ROWS + 1) + r, b = a + ROWS + 1;
+        if (side > 0) indices.push(a, b, a + 1, b, b + 1, a + 1);
+        else indices.push(a, a + 1, b, b, a + 1, b + 1);
+      }
+    }
+  }
+  const back = (COLUMNS + 1) * (ROWS + 1);
+  for (let c = 0; c < COLUMNS; c++) {
+    const a = c * (ROWS + 1) + ROWS, b = a + ROWS + 1;
+    indices.push(a, b, a + back, b, b + back, a + back);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** Tapered bar with rounded cross-section, along +y from 0 to `length`. */
+function grip(length: number, width: number, depth: number, swell: number): THREE.BufferGeometry {
+  const geometry = new THREE.CapsuleGeometry(0.5, 1, 14, 32, 24);
+  const p = geometry.attributes.position!;
+  for (let i = 0; i < p.count; i++) {
+    const t = (p.getY(i) + 1) / 2;
+    const cap = Math.min(1, Math.min(t, 1 - t) * 11);
+    const x = p.getX(i), z = p.getZ(i);
+    const r = Math.hypot(x, z) || 1;
+    const round = Math.sqrt(1 - (1 - cap) ** 2);
+    const shape = round * (1 + swell * Math.sin(Math.PI * t) - 0.12 * t);
+    p.setXYZ(i, (x / r) * 0.5 * width * shape * (r > 1e-3 ? 1 : 0), t * length, (z / r) * 0.5 * depth * shape * (r > 1e-3 ? 1 : 0));
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function plateGeometry(): THREE.BufferGeometry {
+  const w = 0.42, l = 0.62, r = 0.12;
+  const shape = new THREE.Shape();
+  shape.moveTo(-w + r, l);
+  shape.lineTo(w - r, l);
+  shape.quadraticCurveTo(w, l, w, l - r);
+  shape.lineTo(w * 0.86, -l + 0.2);
+  shape.quadraticCurveTo(w * 0.8, -l, 0.14, -l - 0.05);
+  shape.lineTo(-0.14, -l - 0.05);
+  shape.quadraticCurveTo(-w * 0.8, -l, -w * 0.86, -l + 0.2);
+  shape.lineTo(-w, l - r);
+  shape.quadraticCurveTo(-w, l, -w + r, l);
+  for (const x of [-0.17, 0, 0.17]) {
+    const slot = new THREE.Path();
+    slot.absarc(x, 0.3, 0.032, 0, Math.PI, false);
+    slot.absarc(x, -0.25, 0.032, Math.PI, 2 * Math.PI, false);
+    shape.holes.push(slot);
+  }
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: 0.012, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 16 });
+  geometry.rotateX(-Math.PI / 2);
+  return geometry;
+}
+
+export class Tools {
+  readonly scene = new THREE.Scene();
+  private readonly finger = new THREE.Group();
+  private readonly fingertip: THREE.Mesh;
+  private readonly knife = new THREE.Group();
+  private readonly blade: THREE.Mesh;
+  private readonly knifeHandle = new THREE.Group();
+  private readonly hammer = new THREE.Group();
+  private readonly spatula = new THREE.Group();
+  private bladeLength = 0;
+  private readonly textures: THREE.Texture[] = [];
+
+  constructor(environment: THREE.Texture) {
+    this.scene.environment = environment;
+    const beech = woodTexture("#d3a772", "#7d4d22");
+    const walnut = woodTexture("#4a2e1d", "#170b05");
+    const brushed = brushedTexture();
+    this.textures.push(beech, walnut, brushed);
+    const polished = new THREE.MeshPhysicalMaterial({ color: 0xd6d8da, metalness: 1, roughness: 0.17, roughnessMap: brushed, bumpMap: brushed, bumpScale: 0.12, side: THREE.DoubleSide });
+    const steel = new THREE.MeshPhysicalMaterial({ color: 0xcfd1d3, metalness: 1, roughness: 0.24 });
+    const dark = new THREE.MeshPhysicalMaterial({ map: walnut, roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.3 });
+    const pale = new THREE.MeshPhysicalMaterial({ map: beech, roughness: 0.55, clearcoat: 0.12, clearcoatRoughness: 0.4 });
+    const silicone = new THREE.MeshPhysicalMaterial({ color: 0xe9c6b4, roughness: 0.46, sheen: 0.6, sheenRoughness: 0.5, sheenColor: 0xffe6d8, clearcoat: 0.15, clearcoatRoughness: 0.45 });
+    const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material, parent: THREE.Object3D) => {
+      const object = new THREE.Mesh(geometry, material);
+      parent.add(object);
+      return object;
+    };
+
+    this.fingertip = mesh(new THREE.SphereGeometry(1, 48, 32), silicone, this.finger);
+    const cuff = new THREE.LatheGeometry([[0.0, 0.0], [0.985, 0.1], [0.93, 0.6], [0.8, 1.2], [0.72, 1.55], [0.66, 1.62], [0, 1.62]].map(([x, y]) => new THREE.Vector2(x, y)), 48);
+    mesh(cuff, silicone, this.finger);
+    mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.22, 40).translate(0, 1.7, 0), steel, this.finger);
+    mesh(grip(11, 1.15, 1.15, 0.12).translate(0, 1.75, 0), pale, this.finger);
+
+    this.blade = mesh(new THREE.BufferGeometry(), polished, this.knife);
+    this.knife.add(this.knifeHandle);
+    mesh(new THREE.BoxGeometry(0.12, 0.3, 0.075).translate(-0.05, 0.44, 0), steel, this.knifeHandle);
+    mesh(grip(1.55, 0.27, 0.16, 0.1).rotateZ(Math.PI / 2).translate(-0.09, 0.44, 0), dark, this.knifeHandle);
+    for (const x of [-0.4, -0.8, -1.2]) {
+      mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.172, 20).rotateX(Math.PI / 2).translate(x, 0.44, 0), steel, this.knifeHandle);
+    }
+
+    const head = new THREE.LatheGeometry([[0, 0], [0.33, 0], [0.365, 0.015], [0.38, 0.05], [0.395, 0.45], [0.38, 0.85], [0.365, 0.885], [0.33, 0.9], [0, 0.9]].map(([x, y]) => new THREE.Vector2(x, y)), 56);
+    mesh(head, pale, this.hammer);
+    mesh(grip(3.4, 0.2, 0.16, 0.15).rotateX(Math.PI / 2).translate(0, 0.45, -0.46), pale, this.hammer);
+
+    mesh(plateGeometry(), polished, this.spatula);
+    const neck = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.012, 0.55), new THREE.Vector3(0, 0.03, 0.8), new THREE.Vector3(0, 0.3, 1.08), new THREE.Vector3(0, 0.75, 1.5)]);
+    mesh(new THREE.TubeGeometry(neck, 32, 0.035, 12), steel, this.spatula);
+    mesh(grip(1.9, 0.2, 0.15, 0.12).rotateX(0.82).translate(0, 0.7, 1.45), dark, this.spatula);
+    this.scene.add(this.finger, this.knife, this.hammer, this.spatula);
+    this.set({ type: "none" });
+  }
+
+  set(tool: ToolVisual): void {
+    this.scene.visible = tool.type !== "none";
+    this.finger.visible = tool.type === "finger";
+    this.knife.visible = tool.type === "knife";
+    this.hammer.visible = tool.type === "hammer";
+    this.spatula.visible = tool.type === "spatula";
+    if (tool.type === "finger") {
+      this.finger.position.set(...tool.position);
+      this.finger.scale.setScalar(tool.radius);
+      this.finger.rotation.set(0.32, 0, -0.3);
+      this.fingertip.scale.set(tool.pressed ? 1.04 : 1, tool.pressed ? 0.95 : 1, tool.pressed ? 1.04 : 1);
+    } else if (tool.type === "knife") {
+      this.setBlade(tool.length);
+      const along = new THREE.Vector3(...tool.along);
+      const normal = new THREE.Vector3(...tool.normal);
+      const rise = new THREE.Vector3().crossVectors(normal, along);
+      if (rise.y < 0) {
+        rise.negate();
+        normal.negate();
+      }
+      this.knife.matrixAutoUpdate = false;
+      this.knife.matrix.makeBasis(along, rise, normal).setPosition(...tool.edge);
+    } else if (tool.type === "hammer") {
+      const lift = 1 - tool.swing;
+      this.hammer.rotation.order = "YXZ";
+      this.hammer.rotation.set(-0.95 * lift, 0.65, 0);
+      this.hammer.position.set(...tool.position).addScaledVector(UP, 1.7 * lift);
+    } else if (tool.type === "spatula") {
+      this.spatula.position.set(...tool.position);
+      this.spatula.rotation.y = tool.yaw;
+    }
+  }
+
+  private setBlade(length: number): void {
+    if (length === this.bladeLength) return;
+    this.bladeLength = length;
+    this.blade.geometry.dispose();
+    this.blade.geometry = mergeVertices(bladeGeometry(length));
+    this.knifeHandle.position.x = -length / 2;
+  }
+
+  dispose(): void {
+    this.scene.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      object.geometry.dispose();
+      (object.material as THREE.Material).dispose();
+    });
+    for (const texture of this.textures) texture.dispose();
+  }
+}

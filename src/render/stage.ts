@@ -1,0 +1,379 @@
+import * as THREE from "three";
+import type { BodyShape, DeformedSurface, Vec3 } from "../core/types";
+import { Debris } from "./debris";
+import { bakeStone, createRoom, TO_KEY } from "./environment";
+import { FLAVOURS, flavourIndex, type Flavour } from "./flavours";
+import { jellyGeometry } from "./jellyGeometry";
+import { LightMaps, type Bounds } from "./lightmaps";
+import { clear, floatTarget, ScreenPass, shader, type Uniforms } from "./passes";
+import { Seams } from "./seams";
+import { Tools, type ToolVisual } from "./tools";
+import tableChunk from "./shaders/table.glsl?raw";
+import tableVertex from "./shaders/table.vert.glsl?raw";
+import tableFragment from "./shaders/table.frag.glsl?raw";
+import mirrorVertex from "./shaders/mirror.vert.glsl?raw";
+import mirrorFragment from "./shaders/mirror.frag.glsl?raw";
+import surfaceVertex from "./shaders/surface.vert.glsl?raw";
+import surfaceFragment from "./shaders/surface.frag.glsl?raw";
+import jellyFragment from "./shaders/jelly.frag.glsl?raw";
+import backdropFragment from "./shaders/backdrop.frag.glsl?raw";
+import copyFragment from "./shaders/copy.frag.glsl?raw";
+import bloomDownFragment from "./shaders/bloomdown.frag.glsl?raw";
+import bloomUpFragment from "./shaders/bloomup.frag.glsl?raw";
+import lensChunk from "./shaders/lens.glsl?raw";
+import lensFragment from "./shaders/lens.frag.glsl?raw";
+import gradeFragment from "./shaders/grade.frag.glsl?raw";
+import antialiasFragment from "./shaders/antialias.frag.glsl?raw";
+
+export interface Stage {
+  readonly camera: THREE.PerspectiveCamera;
+  resize(width: number, height: number, pixelRatio: number): void;
+  addBody(id: number, shape: BodyShape, surface: DeformedSurface, flavour: Flavour): void;
+  /** surface buffers changed; upload them */
+  updateBody(id: number): void;
+  removeBody(id: number): void;
+  setTool(tool: ToolVisual): void;
+  /** small jelly crumbs and juice drops, purely visual */
+  splash(point: Vec3, direction: Vec3, amount: number, flavour: Flavour): void;
+  /** clears wet marks and crumbs */
+  clearDebris(): void;
+  render(dt: number): void;
+  dispose(): void;
+}
+
+/** Jelly interfaces peeled along the view ray: front and back of the nearest run, then the next ones. */
+const LAYERS = 3;
+const BLOOM_LEVELS = 5;
+const NOTHING_IN_FRONT = 100;
+const VERTICAL_FOV = 28;
+/** At the default distance this much table must fit across, whatever the aspect. */
+const MIN_HORIZONTAL_TANGENT = 0.225;
+
+interface Body {
+  mesh: THREE.Mesh;
+  position: Float32Array;
+  bounds: THREE.Box3;
+}
+
+interface Layer {
+  front: THREE.WebGLRenderTarget;
+  back: THREE.WebGLRenderTarget;
+  /** This layer shaded over everything behind it. */
+  color: THREE.WebGLRenderTarget;
+  shade: ScreenPass;
+}
+
+function tableGeometry(): THREE.BufferGeometry {
+  const profile = [[0, 0], [8.94, 0], [8.98, -0.015], [9, -0.05], [9, -0.35], [8.96, -0.39], [0, -0.39]];
+  return new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)).reverse(), 160);
+}
+
+export function createStage(canvas: HTMLCanvasElement): Stage {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, powerPreference: "high-performance" });
+  renderer.autoClear = false;
+  const camera = new THREE.PerspectiveCamera(VERTICAL_FOV, 1, 0.2, 60);
+  camera.position.set(0, 2.75, 6.5);
+  camera.lookAt(0, 0.55, 0);
+
+  const room = createRoom(renderer);
+  const stone = bakeStone(renderer);
+  const lights = new LightMaps(renderer);
+  const tools = new Tools(room.prefiltered.texture);
+  const debris = new Debris();
+  const seams = new Seams();
+  const bodies = new Map<number, Body>();
+  const jelly = new THREE.Scene();
+  jelly.matrixWorldAutoUpdate = false;
+  jelly.add(debris.mesh);
+
+  const nothing = new THREE.DataTexture(new Float32Array([0, 0, 0, NOTHING_IN_FRONT]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
+  nothing.needsUpdate = true;
+
+  const vectors = (pick: (f: Flavour) => readonly number[]) => FLAVOURS.map((f) => new THREE.Vector3(...(pick(f) as [number, number, number])));
+  const shared = {
+    uStone: { value: stone.texture },
+    uKeyMap: { value: lights.key.texture },
+    uAmbientMap: { value: lights.ambient.texture },
+    uWetMap: { value: lights.wet.texture },
+    uEnvironment: { value: room.cube.texture },
+    uSoftEnvironment: { value: room.soft.texture },
+    uRegion: { value: lights.region },
+    uLightNear: { value: lights.near.texture },
+    uLightDepth: { value: lights.depth.texture },
+    uToKey: { value: TO_KEY },
+    uAbsorb: { value: vectors((f) => f.absorb) },
+    uScatter: { value: vectors((f) => f.scatter) },
+    uTexture: { value: FLAVOURS.map((f) => new THREE.Vector4(f.haze, f.bubbles, f.anisotropy, 0)) },
+    uEye: { value: new THREE.Vector3() },
+    uForward: { value: new THREE.Vector3() },
+    uRayX: { value: new THREE.Vector3() },
+    uRayY: { value: new THREE.Vector3() },
+    uClip: { value: new THREE.Vector2(camera.near, camera.far) },
+    uFocusZ: { value: 7 },
+    uFocusShift: { value: 0 },
+    uAperture: { value: 0.03 },
+    uViewProjection: { value: new THREE.Matrix4() },
+    uOpaqueDepth: { value: null as THREE.Texture | null },
+    uFrontNormal: { value: null as THREE.Texture | null },
+    uMirror: { value: null as THREE.Texture | null },
+    uTargetSize: { value: new THREE.Vector2() },
+    uAspect: { value: 1 },
+  } satisfies Uniforms;
+
+  const table = new THREE.Scene();
+  const tableMesh = new THREE.Mesh(tableGeometry(), shader({
+    vertex: tableVertex, fragment: `${tableChunk}\n${tableFragment}`, uniforms: shared,
+  }));
+  table.add(tableMesh);
+  const mirrorMaterial = shader({
+    vertex: mirrorVertex, fragment: `${tableChunk}\n${mirrorFragment}`, uniforms: shared, side: THREE.BackSide,
+  });
+  const peelUniforms = { ...shared, uTargetSize: { value: new THREE.Vector2() }, uPrevious: { value: null as THREE.Texture | null } };
+  const surface = (defines: Record<string, number>, side: THREE.Side) =>
+    shader({ vertex: surfaceVertex, fragment: surfaceFragment, uniforms: peelUniforms, defines, side });
+  const firstFront = surface({ FRONT: 1 }, THREE.FrontSide);
+  const nextFront = surface({ FRONT: 1, BEHIND: 1 }, THREE.FrontSide);
+  const nextBack = surface({ BEHIND: 1 }, THREE.BackSide);
+
+  const backdrop = new ScreenPass(backdropFragment, shared);
+  const copy = new ScreenPass(copyFragment, { uSource: { value: null } });
+  const bloomDown = new ScreenPass(bloomDownFragment, { uSource: { value: null }, uFirst: { value: false } });
+  const bloomUp = new ScreenPass(bloomUpFragment, { uSource: { value: null } });
+  bloomUp.material.blending = THREE.CustomBlending;
+  bloomUp.material.blendSrc = THREE.OneFactor;
+  bloomUp.material.blendDst = THREE.OneFactor;
+  const lens = new ScreenPass(`${lensChunk}\n${lensFragment}`, { ...shared, uSource: { value: null } });
+  const grade = new ScreenPass(gradeFragment, { ...shared, uSource: { value: null }, uSoft: { value: null }, uBloom: { value: null } });
+  const antialias = new ScreenPass(antialiasFragment, { uSource: { value: null } });
+
+  const opaque = floatTarget(1, 1, { depthBuffer: true, depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) });
+  const behind = floatTarget(1, 1, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+  const mirror = floatTarget(1, 1, { depthBuffer: true });
+  const soft = floatTarget(1, 1);
+  const graded = floatTarget(1, 1);
+  const bloom = Array.from({ length: BLOOM_LEVELS }, () => floatTarget(1, 1));
+  shared.uOpaqueDepth.value = opaque.depthTexture;
+  shared.uMirror.value = mirror.texture;
+
+  const layers: Layer[] = Array.from({ length: LAYERS }, (_, i) => ({
+    front: floatTarget(1, 1, { depthBuffer: true, count: 2 }),
+    back: floatTarget(1, 1, { depthBuffer: true, count: 2 }),
+    color: floatTarget(1, 1, i === 0 ? {} : { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }),
+    shade: new ScreenPass(`${tableChunk}\n${jellyFragment}`, {
+      ...shared,
+      uFrontNormal: { value: null }, uFrontRest: { value: null }, uBackNormal: { value: null }, uBackRest: { value: null },
+      uNextFront: { value: nothing }, uScene: { value: null },
+    }),
+  }));
+  layers.forEach((layer, i) => {
+    const u = layer.shade.uniforms;
+    u.uFrontNormal!.value = layer.front.textures[0];
+    u.uFrontRest!.value = layer.front.textures[1];
+    u.uBackNormal!.value = layer.back.textures[0];
+    u.uBackRest!.value = layer.back.textures[1];
+    const next = layers[i + 1];
+    u.uScene!.value = (next ? next.color : behind).texture;
+  });
+  shared.uFrontNormal.value = layers[0]!.front.textures[0]!;
+
+  let bodiesMoved = true;
+  let focus: number | null = null;
+
+  function resize(width: number, height: number, pixelRatio: number): void {
+    renderer.setPixelRatio(1);
+    const w = Math.max(1, Math.round(width * pixelRatio));
+    const h = Math.max(1, Math.round(height * pixelRatio));
+    renderer.setSize(w, h, false);
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+    camera.aspect = w / h;
+    const tangent = Math.max(Math.tan(THREE.MathUtils.degToRad(VERTICAL_FOV / 2)), MIN_HORIZONTAL_TANGENT / camera.aspect);
+    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(tangent));
+    camera.updateProjectionMatrix();
+    shared.uTargetSize.value.set(w, h);
+    shared.uAspect.value = w / h;
+
+    const innerScale = pixelRatio >= 1.5 ? 0.5 : 1;
+    const iw = Math.ceil(w * innerScale), ih = Math.ceil(h * innerScale);
+    const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
+    for (const target of [opaque, graded, layers[0]!.front, layers[0]!.color]) target.setSize(w, h);
+    for (const target of [behind, ...layers.map((l) => l.back), ...layers.slice(1).flatMap((l) => [l.front, l.color])]) target.setSize(iw, ih);
+    for (const target of [mirror, soft]) target.setSize(hw, hh);
+    bloom.forEach((target, i) => target.setSize(Math.max(1, w >> (i + 1)), Math.max(1, h >> (i + 1))));
+  }
+
+  function draw(scene: THREE.Scene, target: THREE.WebGLRenderTarget, override: THREE.Material | null = null): void {
+    renderer.setRenderTarget(target);
+    scene.overrideMaterial = override;
+    renderer.render(scene, camera);
+    scene.overrideMaterial = null;
+  }
+
+  function measure(body: Body): void {
+    const { position, bounds } = body;
+    bounds.makeEmpty();
+    const { min, max } = bounds;
+    const stride = 3 * Math.max(1, Math.floor(position.length / 3 / 1500));
+    for (let i = 0; i < position.length; i += stride) {
+      const x = position[i]!, y = position[i + 1]!, z = position[i + 2]!;
+      if (x < min.x) min.x = x;
+      if (x > max.x) max.x = x;
+      if (y < min.y) min.y = y;
+      if (y > max.y) max.y = y;
+      if (z < min.z) min.z = z;
+      if (z > max.z) max.z = z;
+    }
+  }
+
+  function sceneBounds(): Bounds {
+    const all = new THREE.Box3();
+    for (const body of bodies.values()) all.union(body.bounds);
+    if (all.isEmpty()) all.set(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(1, 1, 1));
+    return all;
+  }
+
+  function updateCamera(bounds: Bounds): void {
+    camera.updateMatrixWorld();
+    const { uEye, uForward, uRayX, uRayY, uViewProjection, uFocusZ, uFocusShift } = shared;
+    uEye.value.setFromMatrixPosition(camera.matrixWorld);
+    camera.getWorldDirection(uForward.value);
+    const tangent = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    uRayX.value.setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(tangent * camera.aspect);
+    uRayY.value.setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(tangent);
+    uViewProjection.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+
+    const centre = bounds.min.clone().add(bounds.max).multiplyScalar(0.5);
+    const size = Math.min(bounds.max.clone().sub(bounds.min).length(), 3);
+    uFocusZ.value = Math.max(centre.sub(uEye.value).dot(uForward.value), 1);
+    const wanted = uFocusZ.value - 0.22 * size;
+    focus = focus === null ? wanted : focus + (wanted - focus) * 0.12;
+    uFocusShift.value = focus - uFocusZ.value;
+  }
+
+  function drawOpaque(): void {
+    clear(renderer, mirror, 0);
+    draw(jelly, mirror, mirrorMaterial);
+    if (tools.scene.visible) {
+      tools.scene.scale.y = -1;
+      draw(tools.scene, mirror);
+      tools.scene.scale.y = 1;
+    }
+    clear(renderer, opaque, 1);
+    backdrop.draw(renderer, opaque);
+    draw(table, opaque);
+    if (tools.scene.visible) draw(tools.scene, opaque);
+  }
+
+  function peel(target: THREE.WebGLRenderTarget, previous: THREE.WebGLRenderTarget | null, material: THREE.Material, empty: number): void {
+    clear(renderer, target, empty);
+    peelUniforms.uPrevious.value = previous ? previous.textures[0]! : null;
+    peelUniforms.uTargetSize.value.set(target.width, target.height);
+    draw(jelly, target, material);
+  }
+
+  function drawJelly(): void {
+    let previous: THREE.WebGLRenderTarget | null = null;
+    for (const layer of layers) {
+      peel(layer.front, previous, previous ? nextFront : firstFront, NOTHING_IN_FRONT);
+      peel(layer.back, layer.front, nextBack, -NOTHING_IN_FRONT);
+      previous = layer.back;
+    }
+    copy.uniforms.uSource!.value = opaque.texture;
+    copy.draw(renderer, behind);
+    for (let i = LAYERS - 1; i >= 0; i--) {
+      const layer = layers[i]!;
+      if (i === 0) layer.shade.uniforms.uNextFront!.value = layers[1]!.front.textures[0];
+      layer.shade.draw(renderer, layer.color);
+    }
+  }
+
+  function develop(): void {
+    const picture = layers[0]!.color.texture;
+    lens.uniforms.uSource!.value = picture;
+    lens.draw(renderer, soft);
+    bloom.forEach((target, i) => {
+      bloomDown.uniforms.uSource!.value = i === 0 ? picture : bloom[i - 1]!.texture;
+      bloomDown.uniforms.uFirst!.value = i === 0;
+      bloomDown.draw(renderer, target);
+    });
+    for (let i = BLOOM_LEVELS - 1; i > 0; i--) {
+      bloomUp.uniforms.uSource!.value = bloom[i]!.texture;
+      bloomUp.draw(renderer, bloom[i - 1]!);
+    }
+    grade.uniforms.uSource!.value = picture;
+    grade.uniforms.uSoft!.value = soft.texture;
+    grade.uniforms.uBloom!.value = bloom[0]!.texture;
+    grade.draw(renderer, graded);
+    antialias.uniforms.uSource!.value = graded.texture;
+    antialias.draw(renderer, null);
+  }
+
+  return {
+    camera,
+    resize,
+    addBody(id, shape, deformed, flavour) {
+      this.removeBody(id);
+      const index = flavourIndex(flavour);
+      const { rest, kind, indices } = shape.surface;
+      const code = Float32Array.from(kind, (k) => index * 4 + k);
+      const gap = seams.add(id, shape, deformed);
+      const mesh = new THREE.Mesh(jellyGeometry(deformed.position, deformed.normal, rest, code, gap, indices));
+      mesh.frustumCulled = false;
+      jelly.add(mesh);
+      const body = { mesh, position: deformed.position, bounds: new THREE.Box3() };
+      measure(body);
+      bodies.set(id, body);
+      bodiesMoved = true;
+    },
+    updateBody(id) {
+      const body = bodies.get(id);
+      if (!body) return;
+      body.mesh.geometry.attributes.position!.needsUpdate = true;
+      body.mesh.geometry.attributes.normal!.needsUpdate = true;
+      measure(body);
+      bodiesMoved = true;
+    },
+    removeBody(id) {
+      const body = bodies.get(id);
+      if (!body) return;
+      jelly.remove(body.mesh);
+      body.mesh.geometry.dispose();
+      bodies.delete(id);
+      seams.remove(id);
+      bodiesMoved = true;
+    },
+    setTool: (tool) => tools.set(tool),
+    splash: (point, direction, amount, flavour) => debris.spawn(point, direction, amount, flavourIndex(flavour)),
+    clearDebris() {
+      debris.clear();
+      lights.clearWet();
+    },
+    render(dt) {
+      debris.update(Math.min(dt, 0.05));
+      if (bodiesMoved) {
+        seams.update();
+        for (const body of bodies.values()) body.mesh.geometry.attributes.gap!.needsUpdate = true;
+        bodiesMoved = false;
+      }
+      const bounds = sceneBounds();
+      updateCamera(bounds);
+      lights.update(jelly, tools.scene, bounds);
+      drawOpaque();
+      drawJelly();
+      develop();
+    },
+    dispose() {
+      for (const body of bodies.values()) body.mesh.geometry.dispose();
+      debris.mesh.geometry.dispose();
+      tableMesh.geometry.dispose();
+      tableMesh.material.dispose();
+      for (const material of [mirrorMaterial, firstFront, nextFront, nextBack]) material.dispose();
+      for (const pass of [backdrop, copy, bloomDown, bloomUp, lens, grade, antialias, ...layers.map((l) => l.shade)]) pass.dispose();
+      for (const target of [opaque, behind, mirror, soft, graded, stone, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.color])]) target.dispose();
+      nothing.dispose();
+      tools.dispose();
+      lights.dispose();
+      renderer.dispose();
+    },
+  };
+}
