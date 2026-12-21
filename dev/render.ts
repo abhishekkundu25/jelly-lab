@@ -70,6 +70,10 @@ const scenes: Record<string, () => void> = {
     add(left, [-0.35, 0, 0], 0.5);
     add(right, [0.75, 0, 0.1], -0.7);
   },
+  face() {
+    const [right] = split(whole(), across(0.1, 0, number("rough", 0.025)));
+    add(right, [-0.3, 0, 0], 1.1);
+  },
   seam() {
     const [right, left] = split(whole(), across(0.1, number("yaw", 0.35)));
     const hinge = (side: number) => (p: Vec3): Vec3 => {

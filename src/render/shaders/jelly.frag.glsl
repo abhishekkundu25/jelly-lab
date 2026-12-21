@@ -114,17 +114,18 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
   hit.rest = throughBack ? textureLod(uBackRest, uv, 0.0).xyz : textureLod(uFrontRest, uv, 0.0).xyz;
   // Where the depth jumps the ray left through a wall seen edge-on. No texel holds its normal, so
   // blend what surrounds it, or single texels would flicker between unrelated directions.
-  if (min(abs(z - back.w), abs(z - front.w)) > 0.012 && !hit.table) {
+  float miss = min(abs(z - back.w), abs(z - front.w));
+  if (miss > 0.004 && !hit.table) {
     vec2 texel = 1.0 / vec2(textureSize(uBackNormal, 0));
-    n = vec3(0.0);
-    for (int i = 0; i < 10; i++) {
+    vec3 around = vec3(0.0);
+    for (int i = 0; i < 12; i++) {
       float a = float(i) * 2.399963;
-      vec2 q = uv + vec2(cos(a), sin(a)) * sqrt(float(i) + 0.5) * 2.6 * texel;
+      vec2 q = uv + vec2(cos(a), sin(a)) * sqrt(float(i) + 0.5) * 3.2 * texel;
       vec4 b = textureLod(uBackNormal, q, 0.0);
       vec4 f = textureLod(uFrontNormal, q, 0.0);
-      n += b.xyz / (0.05 + abs(b.w - z)) + f.xyz / (0.05 + abs(f.w - z));
+      around += b.xyz / (0.05 + abs(b.w - z)) + f.xyz / (0.05 + abs(f.w - z));
     }
-    n = normalize(n + 1e-4);
+    n = mix(n, normalize(around + 1e-4), smoothstep(0.004, 0.02, miss));
   }
   float len = length(n);
   hit.normal = len > 0.2 ? n / len : dir;
@@ -184,7 +185,7 @@ vec3 microNormal(vec3 n, vec3 rest, int kind, vec3 view) {
     scale *= 2.3;
     amount *= 0.62;
   }
-  return normalize(n - 0.55 * (side * bump.x + up * bump.y));
+  return normalize(n - 0.8 * (side * bump.x + up * bump.y));
 }
 
 // Light that reaches a point inside, on its way to being scattered towards the eye.
@@ -306,6 +307,15 @@ void main() {
   vec3 reflection = reflectance > 0.045
     ? traceOutside(point + smoothNormal * 0.01, mirrored, 0.0, gloss)
     : surroundings(point, mirrored, gloss);
+
+  if (kind == 2) {
+    // Crumbled facets that catch the window.
+    vec3 grain = frontRest.xyz * 42.0 + 0.8 * noise3(frontRest.xyz * 23.0);
+    vec3 facet = hash33(floor(grain));
+    vec3 tilted = normalize(normal + (facet - 0.5) * 1.7);
+    float shape = 1.0 - smoothstep(0.5, 1.0, length((fract(grain) - 0.3 - 0.4 * facet.yzx) * (2.0 + 5.0 * facet.zxy)));
+    reflection += shape * max(textureLod(uEnvironment, reflect(view, tilted), 1.0).rgb - 4.0, 0.0) * 1.5;
+  }
 
   vec3 inward = refract(view, normal, 1.0 / IOR);
   float straight = max(texture(uBackNormal, vUv).w - front.w, 0.0);
