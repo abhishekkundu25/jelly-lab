@@ -1,1 +1,189 @@
-console.log("jelly-lab");
+import "./style.css";
+import { Lab, vec3 } from "./app/lab";
+import { createFinger } from "./app/finger";
+import { createHand } from "./app/hand";
+import { createKnife } from "./app/knife";
+import { createMallet } from "./app/mallet";
+import { createSpatula } from "./app/spatula";
+import type { Bench, Pointer, Tool } from "./app/tool";
+import { View } from "./app/view";
+import { createAudio } from "./audio";
+import type { MouldId } from "./core/types";
+import { createStage, FLAVOURS, type Flavour } from "./render";
+import { createUi, type ToolId } from "./ui";
+
+const MOULDS: readonly { id: MouldId; name: string }[] = [
+  { id: "pudding", name: "Pudding" },
+  { id: "cube", name: "Cube" },
+  { id: "ring", name: "Ring" },
+  { id: "heart", name: "Heart" },
+  { id: "star", name: "Star" },
+  { id: "dome", name: "Dome" },
+  { id: "bear", name: "Bear" },
+];
+const SLOW = 0.18;
+const LONGEST_FRAME = 1 / 30;
+
+const canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
+const stage = createStage(canvas);
+const view = new View(stage.camera, canvas);
+const audio = createAudio();
+const lab = new Lab(stage, audio, view);
+const bench: Bench = { lab, view, stage, audio };
+
+const tools: Record<ToolId, Tool> = {
+  hand: createHand(bench),
+  poke: createFinger(bench),
+  knife: createKnife(bench),
+  hammer: createMallet(bench),
+  spatula: createSpatula(bench),
+};
+
+let toolId: ToolId = "hand";
+let mould: MouldId = "pudding";
+let flavour: Flavour = FLAVOURS[0]!;
+let slowMotion = false;
+
+const dampingFor = (wobble: number) => 0.7 * (1 - wobble) ** 1.5;
+const firmnessFor = (v: number) => 0.1 + 0.9 * v;
+const initial = { tool: toolId, flavour: flavour.id, mould, firmness: 0.35, wobble: 0.5, slowMotion, muted: false };
+lab.physics.material.firmness = firmnessFor(initial.firmness);
+lab.physics.material.damping = dampingFor(initial.wobble);
+
+const ui = createUi(document.querySelector<HTMLElement>("#ui")!, { flavours: FLAVOURS, moulds: MOULDS, initial }, {
+  onTool(id) {
+    tools[toolId].lift();
+    toolId = id;
+    showHint();
+  },
+  onFlavour(id) {
+    flavour = FLAVOURS.find((f) => f.id === id)!;
+    lab.recolour(flavour);
+  },
+  onMould(id) {
+    mould = id;
+    startOver();
+  },
+  onFirmness: (v) => void (lab.physics.material.firmness = firmnessFor(v)),
+  onWobble: (v) => void (lab.physics.material.damping = dampingFor(v)),
+  onSlowMotion: (on) => void (slowMotion = on),
+  onMuted: (muted) => audio.setMuted(muted),
+  onReset: startOver,
+  onDrop: () => lab.drop(mould, flavour),
+});
+
+function startOver(): void {
+  tools[toolId].lift();
+  lab.reset(mould, flavour);
+}
+
+function showHint(): void {
+  const tool = tools[toolId];
+  ui.setHint(tool.learned ? null : tool.hint);
+}
+
+/** Pointers on the canvas. One works the tool or orbits; two orbit and zoom. */
+const pointers = new Map<number, Pointer>();
+let hover: Pointer | null = null;
+let working: number | null = null;
+
+function spread(): { x: number; y: number; gap: number } {
+  const [a, b] = [...pointers.values()] as [Pointer, Pointer];
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, gap: Math.hypot(a.x - b.x, a.y - b.y) };
+}
+
+for (const type of ["pointerdown", "pointerup", "keydown"]) addEventListener(type, () => audio.unlock(), { capture: true });
+
+canvas.addEventListener("pointerdown", (event) => {
+  canvas.setPointerCapture(event.pointerId);
+  const at = { x: event.clientX, y: event.clientY };
+  pointers.set(event.pointerId, at);
+  if (pointers.size === 2 && working !== null) {
+    tools[toolId].lift();
+    working = null;
+  } else if (pointers.size === 1 && event.button === 0) {
+    hover = { ...at };
+    if (tools[toolId].press(at)) working = event.pointerId;
+  }
+});
+
+canvas.addEventListener("pointermove", (event) => {
+  const known = pointers.get(event.pointerId);
+  if (!known) {
+    hover = event.pointerType === "mouse" || event.pointerType === "pen" ? { x: event.clientX, y: event.clientY } : null;
+    return;
+  }
+  if (working === event.pointerId) {
+    for (const step of event.getCoalescedEvents().length ? event.getCoalescedEvents() : [event]) {
+      known.x = step.clientX;
+      known.y = step.clientY;
+      tools[toolId].drag(known);
+    }
+    hover = { ...known };
+    return;
+  }
+  const before = pointers.size === 2 ? spread() : null;
+  const dx = event.clientX - known.x, dy = event.clientY - known.y;
+  known.x = event.clientX;
+  known.y = event.clientY;
+  if (before) {
+    const after = spread();
+    view.orbit(after.x - before.x, after.y - before.y);
+    if (after.gap > 0) view.zoom(before.gap / after.gap);
+  } else {
+    view.orbit(dx, dy);
+    hover = null;
+  }
+});
+
+function release(event: PointerEvent): void {
+  pointers.delete(event.pointerId);
+  if (working === event.pointerId) {
+    tools[toolId].lift();
+    working = null;
+  }
+  hover = event.type === "pointerup" && event.pointerType === "mouse" ? { x: event.clientX, y: event.clientY } : null;
+}
+canvas.addEventListener("pointerup", release);
+canvas.addEventListener("pointercancel", release);
+canvas.addEventListener("pointerleave", () => {
+  if (pointers.size === 0) hover = null;
+});
+canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+canvas.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  view.zoom(Math.exp(event.deltaY * 0.0012));
+}, { passive: false });
+
+const fit = () => stage.resize(innerWidth, innerHeight, devicePixelRatio);
+addEventListener("resize", fit);
+fit();
+
+let last = performance.now();
+let pieceCount = 0;
+function frame(now: number): void {
+  requestAnimationFrame(frame);
+  const real = Math.min(LONGEST_FRAME, Math.max(0, (now - last) / 1000));
+  last = now;
+  const dt = real * (slowMotion ? SLOW : 1);
+  if (pointers.size === 0) view.follow(lab.middle, real);
+  view.update(real);
+  const tool = tools[toolId];
+  tool.update(dt, hover);
+  lab.physics.tools = tool.colliders;
+  lab.step(dt, tool.slice === 0);
+  stage.setTool(tool.visual);
+  audio.setSquish(tool.squish);
+  audio.setSlice(tool.slice);
+  audio.wobble(lab.energy, 0.6);
+  if (tool.learned) ui.setHint(null);
+  if (pieceCount !== lab.pieces.size) ui.setPieces((pieceCount = lab.pieces.size));
+  canvas.style.cursor = tool.visual.type === "none" ? (working === null ? "grab" : "grabbing") : "none";
+  stage.render(dt);
+}
+
+lab.reset(mould, flavour);
+showHint();
+requestAnimationFrame(frame);
+
+if (import.meta.env.DEV) Object.assign(window, { lab, view, vec3 });

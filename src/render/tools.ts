@@ -4,7 +4,8 @@ import type { Vec3 } from "../core/types";
 export type ToolVisual =
   | { type: "none" }
   | { type: "finger"; position: Vec3; radius: number; pressed: boolean }
-  | { type: "knife"; edge: Vec3; along: Vec3; normal: Vec3; length: number }
+  /** `edge` is the middle of the cutting edge, the handle extends along -along, and `rise` points from edge to spine. */
+  | { type: "knife"; edge: Vec3; along: Vec3; rise: Vec3; length: number }
   | { type: "hammer"; position: Vec3; swing: number }
   | { type: "spatula"; position: Vec3; yaw: number };
 
@@ -252,19 +253,15 @@ export class Tools {
     } else if (tool.type === "knife") {
       this.setBlade(tool.length);
       const along = new THREE.Vector3(...tool.along);
-      const normal = new THREE.Vector3(...tool.normal);
-      const rise = new THREE.Vector3().crossVectors(normal, along);
-      if (rise.y < 0) {
-        rise.negate();
-        normal.negate();
-      }
+      const rise = new THREE.Vector3(...tool.rise);
+      const normal = new THREE.Vector3().crossVectors(along, rise);
       this.knife.matrixAutoUpdate = false;
       this.knife.matrix.makeBasis(along, rise, normal).setPosition(...tool.edge);
     } else if (tool.type === "hammer") {
       const lift = 1 - tool.swing;
       this.hammer.rotation.order = "YXZ";
       this.hammer.rotation.set(-0.95 * lift, 0.65, 0);
-      this.hammer.position.set(...tool.position).addScaledVector(UP, 1.7 * lift);
+      this.hammer.position.set(...tool.position).addScaledVector(UP, 0.75 * lift);
     } else if (tool.type === "spatula") {
       this.spatula.position.set(...tool.position);
       this.spatula.rotation.y = tool.yaw;
