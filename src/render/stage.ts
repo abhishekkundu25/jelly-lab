@@ -48,6 +48,8 @@ const BLOOM_LEVELS = 5;
 const NOTHING_IN_FRONT = 100;
 /** Below this the browser scales the canvas down, which smooths glossy edges. */
 const MIN_PIXEL_RATIO = 1.5;
+/** Jelly that fills the screen costs about 2 ms per million pixels on an M6. */
+const MAX_PIXELS = 4.2e6;
 const VERTICAL_FOV = 28;
 /** At the default distance this much table must fit across, whatever the aspect. */
 const MIN_HORIZONTAL_TANGENT = 0.225;
@@ -122,6 +124,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     uMirrorSoft: { value: null as THREE.Texture | null },
     uTargetSize: { value: new THREE.Vector2() },
     uAspect: { value: 1 },
+    uToolPresent: { value: false },
   } satisfies Uniforms;
 
   const table = new THREE.Scene();
@@ -192,7 +195,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   let focus: number | null = null;
 
   function resize(width: number, height: number, wantedRatio: number): void {
-    const pixelRatio = Math.max(wantedRatio, MIN_PIXEL_RATIO);
+    const pixelRatio = Math.min(Math.max(wantedRatio, MIN_PIXEL_RATIO), Math.sqrt(MAX_PIXELS / (width * height)));
     renderer.setPixelRatio(1);
     const w = Math.max(1, Math.round(width * pixelRatio));
     const h = Math.max(1, Math.round(height * pixelRatio));
@@ -326,11 +329,21 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     antialias.draw(renderer, null);
   }
 
+  function removeBody(id: number): void {
+    const body = bodies.get(id);
+    if (!body) return;
+    jelly.remove(body.mesh);
+    body.mesh.geometry.dispose();
+    bodies.delete(id);
+    seams.remove(id);
+    bodiesMoved = true;
+  }
+
   return {
     camera,
     resize,
     addBody(id, shape, deformed, flavour) {
-      this.removeBody(id);
+      removeBody(id);
       const index = flavourIndex(flavour);
       const { rest, kind, indices } = shape.surface;
       const code = Float32Array.from(kind, (k) => index * 4 + k);
@@ -351,15 +364,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       measure(body);
       bodiesMoved = true;
     },
-    removeBody(id) {
-      const body = bodies.get(id);
-      if (!body) return;
-      jelly.remove(body.mesh);
-      body.mesh.geometry.dispose();
-      bodies.delete(id);
-      seams.remove(id);
-      bodiesMoved = true;
-    },
+    removeBody,
     setTool: (tool) => tools.set(tool),
     splash: (point, direction, amount, flavour) => debris.spawn(point, direction, amount, flavourIndex(flavour)),
     clearDebris() {
@@ -374,6 +379,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
         bodiesMoved = false;
       }
       const bounds = sceneBounds();
+      shared.uToolPresent.value = tools.scene.visible;
       updateCamera(bounds);
       lights.update(jelly, tools.scene, bounds);
       drawOpaque();

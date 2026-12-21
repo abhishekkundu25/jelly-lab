@@ -21,6 +21,7 @@ uniform vec3 uRayY;
 uniform vec2 uClip;
 uniform float uFocusZ;
 uniform vec3 uToKey;
+uniform bool uToolPresent;
 uniform vec3 uAbsorb[FLAVOURS];
 uniform vec3 uScatter[FLAVOURS];
 uniform vec4 uTexture[FLAVOURS]; // haze, bubbles, anisotropy, unused
@@ -42,6 +43,7 @@ vec2 project(vec3 p) {
 float zOf(vec3 p) { return dot(p - uEye, uForward) - uFocusZ; }
 
 float opaqueZ(vec2 uv) {
+  if (!uToolPresent) return 90.0;
   float d = textureLod(uOpaqueDepth, uv, 0.0).r * 2.0 - 1.0;
   return 2.0 * uClip.x * uClip.y / (uClip.y + uClip.x - d * (uClip.y - uClip.x)) - uFocusZ;
 }
@@ -134,6 +136,9 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
 // otherwise table and room.
 vec3 traceOutside(vec3 origin, vec3 dir, float blur, float roomBlur) {
   float t = 0.06;
+  // Only a ray that was in front of a neighbour can hit its face. This also keeps a thin slice from
+  // seeing itself, which would darken with every frame.
+  bool ahead = zOf(origin) < textureLod(uFrontNormal, project(origin), 0.0).w + 0.02;
   for (int i = 0; i < 8; i++) {
     vec3 p = origin + dir * t;
     if (p.y < 0.0) break;
@@ -147,7 +152,9 @@ vec3 traceOutside(vec3 origin, vec3 dir, float blur, float roomBlur) {
     float thick = 0.25 + t * 0.6;
     if (z > surface && z - surface < thick && !isTable) return textureLod(uScene, uv, blur + t * blur).rgb;
     float beside = textureLod(uFrontNormal, uv, 0.0).w;
-    if (t > 0.1 && z > beside + 0.02 && z - beside < thick) return min(textureLod(uPicture, uv, 0.0).rgb, vec3(6.0));
+    bool passed = z > beside + 0.02;
+    if (ahead && passed && z - beside < thick) return min(textureLod(uPicture, uv, 0.0).rgb, vec3(6.0));
+    ahead = !passed;
     t *= 1.5;
   }
   return surroundings(origin, dir, roomBlur);
@@ -296,16 +303,18 @@ void main() {
   float gloss = kind == 2 ? 1.2 : kind == 1 ? 0.0 : 0.6;
   float turn = 2.0 * max(length(dFdx(front.xyz)), length(dFdy(front.xyz)));
   gloss = max(gloss, log2(max(turn, 1e-5) * 650.0));
-  vec3 reflection = traceOutside(point + smoothNormal * 0.01, mirrored, 0.0, gloss);
+  vec3 reflection = reflectance > 0.045
+    ? traceOutside(point + smoothNormal * 0.01, mirrored, 0.0, gloss)
+    : surroundings(point, mirrored, gloss);
 
   vec3 inward = refract(view, normal, 1.0 / IOR);
   float straight = max(texture(uBackNormal, vUv).w - front.w, 0.0);
   float reach = clamp(straight * 1.8 + 0.25, 0.25, 3.6);
-  Hit hit = traceInside(point - smoothNormal * 0.004, inward, reach, 14);
+  Hit hit = traceInside(point - smoothNormal * 0.004, inward, reach, 12);
 
   float jitter = 0.35 + 0.3 * interleavedNoise(gl_FragCoord.xy);
   vec3 extinction = medium.absorb + medium.scatter * 0.6;
-  vec3 scattered = scatterAlong(point, inward, hit.distance, medium, 9, jitter);
+  vec3 scattered = scatterAlong(point, inward, hit.distance, medium, 6, jitter);
   vec3 through = exp(-extinction * hit.distance);
   float blur = haze * (0.6 + 1.6 * hit.distance);
 
@@ -323,7 +332,7 @@ void main() {
     if (inner < 0.995) beyond = (1.0 - inner) * traceOutside(hit.point, leaving, blur, blur * 1.5 + 0.5);
     if (inner > 0.04) {
       vec3 bounced = reflect(inward, exitNormal);
-      Hit second = traceInside(hit.point - exitNormal * 0.01, bounced, 2.4, 9);
+      Hit second = traceInside(hit.point - exitNormal * 0.01, bounced, 2.4, 8);
       vec3 far;
       if (second.solid) far = textureLod(uScene, project(second.point), blur + 1.0).rgb;
       else if (second.table) far = tableDiffuse(second.point.xz, blur + 1.0, blur);
@@ -333,7 +342,7 @@ void main() {
         far = min(surroundings(second.point, out2, blur * 1.5 + 1.5), vec3(9.0));
       }
       vec3 lost = exp(-extinction * second.distance);
-      beyond += inner * (far * lost + scatterAlong(hit.point, bounced, second.distance, medium, 4, jitter));
+      beyond += inner * (far * lost + scatterAlong(hit.point, bounced, second.distance, medium, 3, jitter));
     }
   }
 
