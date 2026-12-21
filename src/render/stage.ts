@@ -3,6 +3,7 @@ import type { BodyShape, DeformedSurface, Vec3 } from "../core/types";
 import { Debris } from "./debris";
 import { bakeStone, createRoom, TO_KEY } from "./environment";
 import { FLAVOURS, flavourIndex, type Flavour } from "./flavours";
+import { Hole, type HoleVisual } from "./hole";
 import { jellyGeometry } from "./jellyGeometry";
 import { LightMaps, type Bounds } from "./lightmaps";
 import { clear, floatTarget, ScreenPass, shader, type Uniforms } from "./passes";
@@ -25,15 +26,6 @@ import focusFragment from "./shaders/focus.frag.glsl?raw";
 import lensFragment from "./shaders/lens.frag.glsl?raw";
 import gradeFragment from "./shaders/grade.frag.glsl?raw";
 import antialiasFragment from "./shaders/antialias.frag.glsl?raw";
-
-/** Everything about the black hole that shows. */
-export interface HoleVisual {
-  center: Vec3;
-  /** Radius of the black disc. 0.3 when fully open, less while it opens and closes. */
-  radius: number;
-  /** 0 to 1, how much it is swallowing right now. The disc of hot matter flares. */
-  feeding: number;
-}
 
 export interface GrinderVisual {
   /** Middle of its foot, see GRINDER in core. */
@@ -166,6 +158,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     uTargetSize: { value: new THREE.Vector2() },
     uAspect: { value: 1 },
     uToolPresent: { value: false },
+    uGlowAt: { value: [new THREE.Vector3()] },
+    uGlow: { value: [new THREE.Color(0)] },
   } satisfies Uniforms;
 
   const table = new THREE.Scene();
@@ -235,6 +229,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     }
   });
   shared.uFrontNormal.value = layers[0]!.front.textures[0]!;
+
+  const hole = new Hole(shared);
 
   let bodiesMoved = true;
   let focus: number | null = null;
@@ -310,6 +306,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     const wanted = uFocusZ.value - 0.22 * size;
     focus = focus === null ? wanted : focus + (wanted - focus) * 0.12;
     uFocusShift.value = focus - uFocusZ.value;
+  }
+
+  function updateGlow(): void {
+    if (hole.visual) shared.uGlowAt.value[0]!.set(...hole.visual.center);
+    hole.glow(shared.uGlow.value[0]!);
   }
 
   function drawOpaque(): void {
@@ -410,7 +411,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     },
     removeBody,
     setTool: (tool) => tools.set(tool),
-    setHole() {},
+    setHole: (visual) => void (hole.visual = visual),
     setGrinder() {},
     setStone() {},
     setQuality() {},
@@ -430,10 +431,12 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       const bounds = sceneBounds();
       shared.uToolPresent.value = tools.scene.visible;
       updateCamera(bounds);
+      updateGlow();
       lights.update(jelly, tools.scene, bounds, dt);
       shared.uWetMap.value = lights.wet.texture;
       drawOpaque();
       drawJelly();
+      hole.draw(renderer, layers[0]!.color, dt);
       develop();
     },
     dispose() {
@@ -446,6 +449,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       for (const target of [opaque, lastPicture, behind, mirror, mirrorSoft, focused, soft, graded, stone, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.color])]) target.dispose();
       nothing.dispose();
       nothingBehind.dispose();
+      hole.dispose();
       tools.dispose();
       lights.dispose();
       renderer.dispose();

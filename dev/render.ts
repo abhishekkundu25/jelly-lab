@@ -1,4 +1,5 @@
-// Render bench. Parameters: scene, flavour, t (freezes time), tool, az, el, dist, look, open, splash, dpr, bench.
+// Render bench. Parameters: scene, flavour, t (freezes time), tool, az, el, dist, look, open, splash, dpr, bench,
+// hole (radius), feeding, hx, hy, hz, clock (seconds of animation before a frozen picture).
 import type { Vec3 } from "../src/core/types";
 import { createStage, FLAVOURS, type ToolVisual } from "../src/render";
 import { deform, pudding, ring, split, toBody, type Mesh, type StandIn } from "./render.shapes";
@@ -139,6 +140,11 @@ if (splashAmount > 0) {
   for (let i = 0; i < 240; i++) stage.render(1 / 60);
 }
 
+function showGadgets(): void {
+  const radius = number("hole", 0);
+  stage.setHole(radius > 0 ? { center: [number("hx", 1.75), number("hy", 1.25), number("hz", 0.2)], radius, feeding: number("feeding", 0) } : null);
+}
+
 const frozen = query.has("t") && !query.has("bench");
 function frame(t: number, dt: number): void {
   if (!frozen) {
@@ -148,6 +154,7 @@ function frame(t: number, dt: number): void {
     });
   }
   stage.setTool(tool(t));
+  showGadgets();
   stage.render(dt);
 }
 
@@ -168,6 +175,7 @@ async function bench(count: number) {
   const cpu: number[] = [], wall: number[] = [], gpu: number[] = [];
   for (let i = 0; i < count; i++) {
     actors.forEach((_, id) => stage.updateBody(id));
+    showGadgets();
     sync();
     const query = gl.createQuery();
     if (timer) gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
@@ -187,6 +195,6 @@ async function bench(count: number) {
 Object.assign(window, { bench, stage });
 
 if (frozen) {
-  frame(number("t", 0), 1 / 60);
+  frame(number("t", 0), number("clock", 1 / 60));
   frame(number("t", 0), 1 / 60);
 } else requestAnimationFrame(loop);

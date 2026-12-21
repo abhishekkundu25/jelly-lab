@@ -3,6 +3,9 @@ import common from "./shaders/common.glsl?raw";
 import fullscreenVertex from "./shaders/fullscreen.vert.glsl?raw";
 import { FLAVOURS } from "./flavours";
 
+/** Number of small lights in table.glsl. */
+const GLOWS = 1;
+
 export type Uniforms = Record<string, THREE.IUniform>;
 
 interface ShaderOptions extends Omit<THREE.ShaderMaterialParameters, "vertexShader" | "fragmentShader" | "uniforms"> {
@@ -17,7 +20,7 @@ export function shader({ vertex, fragment, uniforms, defines, ...rest }: ShaderO
     vertexShader: vertex,
     fragmentShader: `${common}\n${fragment}`,
     uniforms,
-    defines: { FLAVOURS: FLAVOURS.length, ...defines },
+    defines: { FLAVOURS: FLAVOURS.length, GLOWS, ...defines },
     blending: THREE.NoBlending,
     ...rest,
   });

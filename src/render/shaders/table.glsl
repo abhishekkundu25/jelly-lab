@@ -5,6 +5,9 @@ uniform sampler2D uWetMap;
 uniform samplerCube uEnvironment;
 uniform samplerCube uSoftEnvironment;
 uniform vec3 uRegion;
+// Small lights: the hot disc of the black hole.
+uniform vec3 uGlowAt[GLOWS];
+uniform vec3 uGlow[GLOWS];
 
 const vec3 KEY = 0.80 * vec3(1.0, 0.965, 0.905);
 const vec3 FILL = 0.25 * vec3(0.96, 1.0, 1.06);
@@ -47,10 +50,20 @@ vec4 filmAt(vec2 xz) {
   return film;
 }
 
+vec3 glowOn(vec3 p, vec3 n) {
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < GLOWS; i++) {
+    vec3 to = uGlowAt[i] - p;
+    float far = dot(to, to) + 0.05;
+    sum += uGlow[i] * max(dot(to, n), 0.0) / (far * sqrt(far));
+  }
+  return sum;
+}
+
 vec3 litStone(vec2 xz, vec4 film, float bias, float keyLod) {
   vec3 albedo = stoneAlbedo(xz, bias);
   albedo = albedo * mix(vec3(1.0), 0.95 * exp(-0.07 * film.rgb), film.w);
-  return albedo * (KEY * keyAt(xz, keyLod) + FILL * ambientAt(xz));
+  return albedo * (KEY * keyAt(xz, keyLod) + FILL * ambientAt(xz) + glowOn(vec3(xz.x, 0.0, xz.y), vec3(0.0, 1.0, 0.0)));
 }
 
 // The table as seen through jelly, where the grain of the film does not show.
