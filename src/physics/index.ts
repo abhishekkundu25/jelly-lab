@@ -225,8 +225,10 @@ class World implements Physics {
     const span = this.list.every((body) => body.topSpeed < SLOW) ? 2 * SPAN : SPAN;
     for (let done = 0; done < count; done += span) {
       const batch = Math.min(span, count - done);
-      if (done > 0) this.updateMotion(batch * SUBSTEP);
-      else {
+      if (done > 0) {
+        this.updateMotion(batch * SUBSTEP);
+        this.contacts.detectFastPairs(this.list, batch * SUBSTEP, count * SUBSTEP);
+      } else {
         // The contact points are still those from the end of the last step, but the app may have pushed something.
         for (const body of this.list) if (!body.asleep) this.limitMotion(body, batch * SUBSTEP);
         this.contacts.detectPairs(this.list, count * SUBSTEP);

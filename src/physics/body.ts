@@ -7,6 +7,9 @@ const MIN_NODE_MASS = 0.05;
 const CONTACT_SPACING = 0.12;
 /** The same for the points that are tested against other bodies, which cost far more. */
 const SPARSE_SPACING = 1.25;
+/** Bodies with at least this many cells are heavy and few, so they get closer points. Fewer let them sink into each other. */
+const LARGE = 200;
+const LARGE_SPARSE_SPACING = 0.7;
 
 export const Against = { Table: 0, Jelly: 1, Tool: 2 } as const;
 
@@ -21,6 +24,8 @@ export class Body implements BodyState {
   readonly cellCount: number;
   readonly vertexCount: number;
   readonly mass: number;
+  /** Heavy enough to press through a contact, like a whole jelly or half of one. */
+  readonly large: boolean;
   readonly nodeMass: Float64Array;
   readonly cellVolume: Float64Array;
   /** Surface vertices used as contact points. The first `sparseContacts` of them are well spread. */
@@ -108,6 +113,7 @@ export class Body implements BodyState {
     [this.cellTriangleStart, this.cellTriangles] = group(
       triangleCount, this.cellCount, (t) => embedding.cell[corners[t * 3]], (t) => t,
     );
+    this.large = this.cellCount >= LARGE;
     [this.contacts, this.sparseContacts] = pickContacts(shape, this.cellCount, this.vertexCount);
     this.contactArea = measureContacts(shape, this.contacts, this.cellCount);
     this.startGrip = new Float64Array(this.contacts.length);
@@ -177,6 +183,7 @@ function pickContacts(shape: BodyShape, cellCount: number, vertexCount: number):
   const { rest, restNormal } = shape.surface;
   const [start, vertices] = group(vertexCount, cellCount, (v) => cell[v], (v) => v);
   const { cellSize } = shape.lattice;
+  const spacing = cellCount >= LARGE ? LARGE_SPARSE_SPACING : SPARSE_SPACING;
   const taken = new Set<number>(), takenSparse = new Set<number>();
   const sparse: number[] = [], dense: number[] = [];
   const chosen: number[] = [];
@@ -202,7 +209,7 @@ function pickContacts(shape: BodyShape, cellCount: number, vertexCount: number):
     const solid = shape.lattice.fill[c] >= MIN_FILL;
     for (const v of chosen) {
       if (!claim(taken, v, CONTACT_SPACING * cellSize)) continue;
-      (solid && claim(takenSparse, v, SPARSE_SPACING * cellSize) ? sparse : dense).push(v);
+      (solid && claim(takenSparse, v, spacing * cellSize) ? sparse : dense).push(v);
     }
   }
   return [Uint32Array.from([...sparse, ...dense]), sparse.length];

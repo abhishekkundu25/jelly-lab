@@ -76,6 +76,28 @@ function cutFace({ state, surface }: Piece, top: number): THREE.Vector3 {
   return sum.divideScalar(count);
 }
 
+describe("dropping", () => {
+  test.each(["pudding", "cube", "ring", "heart", "star", "dome", "bear"] as MouldId[])("a second %s lands on the first", (mould) => {
+    const play = new Play(mould);
+    const flavour = Object.values(FLAVOURS)[0]!;
+    const height = (piece: Piece) => piece.surface.position.reduce((top, y, i) => (i % 3 === 1 ? Math.max(top, y) : top), 0);
+    const alone = height(play.pieces[0]!);
+    let deepest = 1;
+    for (let round = 0; round < 4; round++) {
+      play.lab.reset(mould, flavour);
+      play.wait(1.5);
+      play.lab.drop(mould, flavour);
+      for (let i = 0; i < 40; i++) {
+        play.wait(FRAME);
+        const [a, b] = [...play.lab.pieces.keys()].map((id) => play.lab.centre(id));
+        // Two solid jellies of this size can never have their centres this close.
+        deepest = Math.min(deepest, a!.distanceTo(b!) / alone);
+      }
+    }
+    expect(deepest).toBeGreaterThan(0.35);
+  });
+});
+
 describe("pulling", () => {
   test.each(["pudding", "cube", "star"] as const)("a slow pull lifts the whole %s", (mould) => {
     const play = new Play(mould);

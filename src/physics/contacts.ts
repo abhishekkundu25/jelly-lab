@@ -14,6 +14,11 @@ const TABLE_RECOVERY = 6, JELLY_RECOVERY = 1.5, TOOL_RECOVERY = 12;
 
 /** Share of an overlap between two bodies that is undone per substep. Less than all of it keeps piles calm. */
 const JELLY_GIVE = 0.2;
+/**
+ * Share of the motion into each other that every contact of a large body stops per substep, on top of its
+ * budget. Without it the weight above a contact pushes through. Rubble comes to rest sooner without.
+ */
+const PRESS = 0.3;
 
 /** Search radius for body against body. A hash cell is twice as wide, so eight cells cover it. */
 const REACH = 0.1;
@@ -372,7 +377,31 @@ export class Contacts {
       near.set(b, [...(near.get(b) ?? []), a]);
     }
     if (near.size > 0) this.searchPairs(span);
+    this.updateLinks();
+  }
 
+  /**
+   * Searches again, within a frame, between bodies so fast that they could cross the whole search
+   * radius in the `frame` seconds until the next `detectPairs`. Without this they fall through each other.
+   */
+  detectFastPairs(bodies: readonly Body[], span: number, frame: number): void {
+    const { near } = this;
+    near.clear();
+    for (let i = 0; i < bodies.length; i++) {
+      for (let j = i + 1; j < bodies.length; j++) {
+        const a = bodies[i], b = bodies[j];
+        if (relativeSpeed(a, b) * frame < REACH || !boxesMeet(a, b, reachOf(a, b, span))) continue;
+        near.set(a, [...(near.get(a) ?? []), b]);
+        near.set(b, [...(near.get(b) ?? []), a]);
+      }
+    }
+    if (near.size === 0) return;
+    this.keepPairs((a, b) => !near.get(a)?.includes(b));
+    this.searchPairs(span);
+    this.updateLinks();
+  }
+
+  private updateLinks(): void {
     this.links.clear();
     for (let i = 0; i < this.pairCount; i++) link(this.links, this.pairA[i], this.pairB[i]);
   }
@@ -642,7 +671,7 @@ export class Contacts {
       this.blend(prev, pairCells[2 * i + 1], pairWeights, 16 * i + 8, before);
       normal += before[0] * nx + before[1] * ny + before[2] * nz;
       const overlap = Math.max(0, -gap);
-      const depth = Math.min(overlap, this.pairSpeed[i] * dt + Math.min(JELLY_RECOVERY * dt, JELLY_GIVE * overlap));
+      const depth = Math.min(overlap, Math.max(this.pairSpeed[i] * dt, bodyA.large || bodyB.large ? -PRESS * normal : 0) + Math.min(JELLY_RECOVERY * dt, JELLY_GIVE * overlap));
       this.pairSpeed[i] = Math.max(0, this.pairSpeed[i] - depth / dt);
       load[slot] += (depth - load[slot]) * LOAD_BLEND;
       let sx = a[0] - b[0] - pairAnchor[3 * i], sy = a[1] - b[1] - pairAnchor[3 * i + 1], sz = a[2] - b[2] - pairAnchor[3 * i + 2];
