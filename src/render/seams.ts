@@ -4,6 +4,8 @@ import type { BodyShape, DeformedSurface } from "../core/types";
 const REST_TOLERANCE = 0.035;
 const CELL = REST_TOLERANCE * 2;
 const OPEN = 1;
+/** Faces further apart than this in the world are open, whatever their rest positions. */
+const REACH = 0.12;
 
 interface Face {
   shape: BodyShape;
@@ -48,9 +50,12 @@ export class Seams {
       partnerRestDistance: new Float32Array(vertices.length),
     };
     if (vertices.length > 0) {
+      const box = worldBox(face);
       for (const other of this.faces.values()) {
-        match(face, other);
-        match(other, face);
+        const otherBox = worldBox(other);
+        if (box.some((low, i) => i < 3 && (low > otherBox[i + 3]! + REACH || otherBox[i]! > box[i + 3]! + REACH))) continue;
+        match(face, other, otherBox);
+        match(other, face, box);
       }
       this.faces.set(id, face);
     }
@@ -91,20 +96,35 @@ export class Seams {
   }
 }
 
-function match(face: Face, other: Face): void {
+/** Lowest and highest corner of the cut and torn faces. */
+function worldBox({ vertices, surface: { position } }: Face): number[] {
+  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (const v of vertices) {
+    for (let axis = 0; axis < 3; axis++) {
+      const at = position[3 * v + axis]!;
+      if (at < box[axis]!) box[axis] = at;
+      if (at > box[axis + 3]!) box[axis + 3] = at;
+    }
+  }
+  return box;
+}
+
+function match(face: Face, other: Face, otherBox: readonly number[]): void {
   const { rest, restNormal } = face.shape.surface;
   const { rest: otherRest, restNormal: otherNormal } = other.shape.surface;
   const p = face.surface.position;
   const q = other.surface.position;
   for (let i = 0; i < face.vertices.length; i++) {
     const v = 3 * face.vertices[i]!;
+    const px = p[v]!, py = p[v + 1]!, pz = p[v + 2]!;
+    if (px < otherBox[0]! - REACH || px > otherBox[3]! + REACH || py < otherBox[1]! - REACH || py > otherBox[4]! + REACH || pz < otherBox[2]! - REACH || pz > otherBox[5]! + REACH) continue;
     const x = rest[v]!, y = rest[v + 1]!, z = rest[v + 2]!;
     const cx = Math.round(x / CELL), cy = Math.round(y / CELL), cz = Math.round(z / CELL);
     let best = Infinity;
     if (face.partner[i]) {
       const w = 3 * face.partnerVertex[i]!;
       const known = face.partner[i]!.surface.position;
-      best = face.partnerRestDistance[i]! + Math.hypot(known[w]! - p[v]!, known[w + 1]! - p[v + 1]!, known[w + 2]! - p[v + 2]!);
+      best = face.partnerRestDistance[i]! + length(known[w]! - p[v]!, known[w + 1]! - p[v + 1]!, known[w + 2]! - p[v + 2]!);
     }
     for (let corner = 0; corner < 8; corner++) {
       const cell = other.cells.get(cellKey(cx - (corner & 1), cy - ((corner >> 1) & 1), cz - (corner >> 2)));
@@ -113,9 +133,9 @@ function match(face: Face, other: Face): void {
         const w = 3 * other.vertices[j]!;
         const facing = restNormal[v]! * otherNormal[w]! + restNormal[v + 1]! * otherNormal[w + 1]! + restNormal[v + 2]! * otherNormal[w + 2]!;
         if (facing > -0.5) continue;
-        const restDistance = Math.hypot(otherRest[w]! - x, otherRest[w + 1]! - y, otherRest[w + 2]! - z);
+        const restDistance = length(otherRest[w]! - x, otherRest[w + 1]! - y, otherRest[w + 2]! - z);
         if (restDistance > REST_TOLERANCE) continue;
-        const score = restDistance + Math.hypot(q[w]! - p[v]!, q[w + 1]! - p[v + 1]!, q[w + 2]! - p[v + 2]!);
+        const score = restDistance + length(q[w]! - p[v]!, q[w + 1]! - p[v + 1]!, q[w + 2]! - p[v + 2]!);
         if (score >= best) continue;
         best = score;
         face.partner[i] = other;
@@ -124,4 +144,9 @@ function match(face: Face, other: Face): void {
       }
     }
   }
+}
+
+/** Math.hypot is several times slower, and this runs for every pair of nearby vertices. */
+function length(x: number, y: number, z: number): number {
+  return Math.sqrt(x * x + y * y + z * z);
 }
