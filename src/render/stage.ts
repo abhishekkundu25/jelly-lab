@@ -4,6 +4,7 @@ import { Debris } from "./debris";
 import { bakeStone, createRoom, TO_KEY } from "./environment";
 import { FLAVOURS, flavourIndex, type Flavour } from "./flavours";
 import { Hole, type HoleVisual } from "./hole";
+import type { GrinderVisual } from "./grinder";
 import { jellyGeometry } from "./jellyGeometry";
 import { LightMaps, type Bounds } from "./lightmaps";
 import { clear, floatTarget, ScreenPass, shader, type Uniforms } from "./passes";
@@ -27,17 +28,6 @@ import focusFragment from "./shaders/focus.frag.glsl?raw";
 import lensFragment from "./shaders/lens.frag.glsl?raw";
 import gradeFragment from "./shaders/grade.frag.glsl?raw";
 import antialiasFragment from "./shaders/antialias.frag.glsl?raw";
-
-export interface GrinderVisual {
-  /** Middle of its foot, see GRINDER in core. */
-  position: Vec3;
-  /** Angle of the rollers in radians. */
-  turn: number;
-  /** 0 to 1, how hard it is working. It shakes. */
-  load: number;
-  /** 0 = gone, 1 = in place. */
-  presence: number;
-}
 
 /** From best looking to fastest. */
 export type Quality = "high" | "medium" | "low";
@@ -99,6 +89,9 @@ function tableGeometry(): THREE.BufferGeometry {
 export function createStage(canvas: HTMLCanvasElement): Stage {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, powerPreference: "high-performance" });
   renderer.autoClear = false;
+  /** The grinder rises out of the table. */
+  const aboveTable = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.001);
+  renderer.clippingPlanes = [aboveTable];
   const camera = new THREE.PerspectiveCamera(VERTICAL_FOV, 1, 0.2, 60);
   camera.position.set(0, 2.75, 6.5);
   camera.lookAt(0, 0.55, 0);
@@ -229,6 +222,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   let bodiesMoved = true;
   let focus: number | null = null;
+  let grinder: GrinderVisual | null = null;
 
   function resize(width: number, height: number, wantedRatio: number): void {
     const pixelRatio = Math.min(Math.max(wantedRatio, MIN_PIXEL_RATIO), Math.sqrt(MAX_PIXELS / (width * height)));
@@ -308,6 +302,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     if (stone.visual) shared.uGlowAt.value[1]!.set(...stone.visual.position);
     hole.glow(shared.uGlow.value[0]!);
     stone.glow(shared.uGlow.value[1]!);
+    tools.lights.forEach((light, i) => {
+      light.position.copy(shared.uGlowAt.value[i]!);
+      light.color.copy(shared.uGlow.value[i]!);
+      light.intensity = Math.PI;
+    });
     shared.uPower.value = stone.power;
     shared.uPull.value.set(jellyCentre.x, jellyCentre.z, (-(stone.visual?.turn ?? 0) * 0.075) % 1, stone.power);
   }
@@ -315,16 +314,18 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   function drawOpaque(): void {
     clear(renderer, mirror, 0);
     draw(jelly, mirror, mirrorMaterial);
-    if (tools.scene.visible) {
+    if (tools.present) {
       tools.scene.scale.y = -1;
+      aboveTable.normal.y = -1;
       draw(tools.scene, mirror);
+      aboveTable.normal.y = 1;
       tools.scene.scale.y = 1;
     }
     mirrorBlur.draw(renderer, mirrorSoft);
     clear(renderer, opaque, 1);
     backdrop.draw(renderer, opaque);
     draw(table, opaque);
-    if (tools.scene.visible) draw(tools.scene, opaque);
+    if (tools.present) draw(tools.scene, opaque);
   }
 
   function peel(target: THREE.WebGLRenderTarget, previous: THREE.WebGLRenderTarget | null, material: THREE.Material, empty: number): void {
@@ -411,7 +412,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     removeBody,
     setTool: (tool) => tools.set(tool),
     setHole: (visual) => void (hole.visual = visual),
-    setGrinder() {},
+    setGrinder: (visual) => void (grinder = visual),
     setStone: (visual) => void (stone.visual = visual),
     setQuality() {},
     splash: (point, direction, amount, flavour) => debris.spawn(point, direction, amount, flavourIndex(flavour)),
@@ -422,17 +423,20 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     rewindDebris() {},
     render(dt) {
       debris.update(Math.min(dt, 0.05));
+      tools.grinder.set(grinder, dt);
       if (bodiesMoved) {
         seams.update();
         for (const body of bodies.values()) body.mesh.geometry.attributes.gap!.needsUpdate = true;
         bodiesMoved = false;
       }
       const bounds = sceneBounds();
-      shared.uToolPresent.value = tools.scene.visible;
+      shared.uToolPresent.value = tools.present;
       updateCamera(bounds);
       const jellyCentre = bounds.min.clone().add(bounds.max).multiplyScalar(0.5);
       updateGlow(jellyCentre);
-      lights.update(jelly, tools.scene, bounds, dt);
+      const lit = new THREE.Box3(bounds.min, bounds.max);
+      tools.grinder.extend(lit);
+      lights.update(jelly, tools.scene, lit, dt);
       shared.uWetMap.value = lights.wet.texture;
       drawOpaque();
       drawJelly();
