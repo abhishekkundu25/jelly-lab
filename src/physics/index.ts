@@ -18,7 +18,7 @@ const SUBSTEP = 1 / 720;
 const MAX_STEP = 1 / 30;
 /** Contacts are searched again after this many substeps, or twice as many when nothing moves fast. */
 const SPAN = 6;
-const SLOW = 3;
+const SLOW = 6;
 const MAX_SPEED = 45;
 
 /**
@@ -58,6 +58,9 @@ class World implements Physics {
   private readonly welds = new Welds();
   private readonly grabs = new Grabs();
   private readonly stiffness: Stiffness = { shear: 0, bulk: 0, viscosity: 0, slow: 0 };
+  /** Bodies that are not in the pool yet. */
+  private readonly fresh = new Set<Body>();
+  private stale = false;
   private tears: TearEvent[] = [];
   private nextId = 1;
   private leftover = 0;
@@ -77,18 +80,20 @@ class World implements Physics {
       body.velocity[i] = clamp(velocity[i % 3], -MAX_SPEED, MAX_SPEED, 0);
     }
     this.bodies.set(body.id, body);
-    this.layOut([body]);
+    this.fresh.add(body);
+    this.stale = true;
     return body;
   }
 
   removeBody(id: number): void {
     const body = this.bodies.get(id);
     if (!body) return;
+    this.layOut();
     this.wakeAround(body);
     this.bodies.delete(id);
     this.welds.removeBody(body);
     this.grabs.removeBody(body);
-    this.layOut([]);
+    this.stale = true;
   }
 
   clear(): void {
@@ -97,12 +102,14 @@ class World implements Physics {
     this.grabs.clear();
     this.tears = [];
     this.contacts.impacts.length = 0;
-    this.layOut([]);
+    this.fresh.clear();
+    this.stale = true;
   }
 
   splitBody(id: number, result: CutResult, welded: boolean): BodyState[] {
     const source = this.bodies.get(id);
     if (!source) return [];
+    if (this.fresh.has(source)) this.layOut();
     this.wakeAround(source);
     const { x, v } = this.pool;
     const first = 3 * source.firstNode;
@@ -123,28 +130,33 @@ class World implements Physics {
       return piece;
     });
     this.bodies.delete(id);
-    for (const piece of pieces) this.bodies.set(piece.id, piece);
+    for (const piece of pieces) {
+      this.bodies.set(piece.id, piece);
+      this.fresh.add(piece);
+    }
+    this.stale = true;
     const copiesOf = (node: number) => copies[node];
     this.welds.carryOver(source, copiesOf);
     this.grabs.carryOver(source, copiesOf);
     if (welded) this.welds.addCut(pieces, result);
-    this.layOut(pieces);
-    for (const piece of pieces) relax(this.pool, piece.firstCell, piece.firstCell + piece.cellCount);
     return pieces;
   }
 
   releaseWelds(predicate: (x: number, y: number, z: number) => boolean): number {
+    this.layOut();
     const { x } = this.pool;
     return this.breakWelds((node) => predicate(x[node * 3], x[node * 3 + 1], x[node * 3 + 2]));
   }
 
   raycast(origin: Vec3, direction: Vec3): SurfaceHit | null {
+    this.layOut();
     return raycast(this.pool, this.list, origin, direction);
   }
 
   grab(bodyId: number, point: Vec3, radius: number): number {
     const body = this.bodies.get(bodyId);
     if (!body || !point.every(Number.isFinite)) return 0;
+    this.layOut();
     this.wakeAround(body);
     return this.grabs.grab(this.pool, body, point, clamp(radius, 0, 10, 0));
   }
@@ -180,6 +192,7 @@ class World implements Physics {
     const count = Math.floor(this.leftover / SUBSTEP + 1e-6);
     this.leftover = Math.max(0, this.leftover - count * SUBSTEP);
     if (count === 0) return;
+    this.layOut();
 
     const settings = `${this.gravity} ${this.material.firmness} ${this.material.damping}`;
     if (settings !== this.lastSettings) for (const body of this.list) body.wake();
@@ -402,6 +415,7 @@ class World implements Physics {
     center: Vec3, radius: number, push: (fade: number, dx: number, dy: number, dz: number, v: Float64Array, o: number) => void,
   ): void {
     if (!center.every(Number.isFinite)) return;
+    this.layOut();
     const { x, v } = this.pool;
     for (const body of this.list) {
       const reach = Math.max(radius, 1.2 * body.shape.lattice.cellSize);
@@ -426,15 +440,22 @@ class World implements Physics {
     return broken;
   }
 
-  private layOut(added: Body[]): void {
+  /** Brings the pool in line with the bodies. Deferred, so that one stroke through many bodies pays once. */
+  private layOut(): void {
+    if (!this.stale) return;
+    this.stale = false;
+    const { pool, fresh } = this;
     this.list = [...this.bodies.values()];
-    this.pool.rebuild(this.list, new Set(added));
+    pool.rebuild(this.list, fresh);
     this.contacts.clear();
     this.links.length = 0;
-    this.welds.rebuild(this.pool, this.list);
+    this.welds.rebuild(pool, this.list);
     for (const body of this.list) {
-      updateGradients(this.pool, body);
-      updateContactPoints(this.pool, body);
+      updateGradients(pool, body);
+      updateContactPoints(pool, body);
     }
+    // A cut happens in a deformed body, whose slow strain is unknown per piece. Settled is the best guess.
+    for (const piece of fresh) relax(pool, piece.firstCell, piece.firstCell + piece.cellCount);
+    fresh.clear();
   }
 }

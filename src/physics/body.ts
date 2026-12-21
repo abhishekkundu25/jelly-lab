@@ -6,7 +6,7 @@ const MIN_NODE_MASS = 0.05;
 /** Contact points closer than this share of a cell, with the same facing, are merged. */
 const CONTACT_SPACING = 0.12;
 /** The same for the points that are tested against other bodies, which cost far more. */
-const SPARSE_SPACING = 0.5;
+const SPARSE_SPACING = 0.7;
 
 export const Against = { Table: 0, Jelly: 1, Tool: 2 } as const;
 
@@ -149,7 +149,7 @@ const TILTED = FACES.flatMap((face) => {
   const seen = new Map(CORNERS.map((c) => c.map((s, k) => face[k] || 0.2 * s)).map((d) => [d.join(), d]));
   return [...seen.values()];
 });
-const DIRECTIONS = [...CORNERS, ...FACES, ...TILTED];
+const DIRECTIONS = Float64Array.from([...CORNERS, ...FACES, ...TILTED].flat());
 /** A further vertex is added only if it reaches this much further out, as a share of a cell. */
 const REACH_GAIN = 0.02;
 
@@ -163,17 +163,19 @@ function pickContacts(shape: BodyShape, cellCount: number, vertexCount: number):
   const sparse: number[] = [], dense: number[] = [];
   const chosen: number[] = [];
   for (let c = 0; c < cellCount; c++) {
+    if (start[c] === start[c + 1]) continue;
     chosen.length = 0;
-    for (const [dx, dy, dz] of DIRECTIONS) {
-      const reach = (v: number) => dx * uvw[v * 3] + dy * uvw[v * 3 + 1] + dz * uvw[v * 3 + 2];
+    for (let d = 0; d < DIRECTIONS.length; d += 3) {
+      const dx = DIRECTIONS[d], dy = DIRECTIONS[d + 1], dz = DIRECTIONS[d + 2];
       let best = -1;
       let bestReach = -Infinity;
-      for (const v of chosen) bestReach = Math.max(bestReach, reach(v) + REACH_GAIN);
+      for (const v of chosen) bestReach = Math.max(bestReach, dx * uvw[v * 3] + dy * uvw[v * 3 + 1] + dz * uvw[v * 3 + 2] + REACH_GAIN);
       for (let i = start[c]; i < start[c + 1]; i++) {
-        const r = reach(vertices[i]);
-        if (r > bestReach) {
-          bestReach = r;
-          best = vertices[i];
+        const v = vertices[i];
+        const reach = dx * uvw[v * 3] + dy * uvw[v * 3 + 1] + dz * uvw[v * 3 + 2];
+        if (reach > bestReach) {
+          bestReach = reach;
+          best = v;
         }
       }
       if (best >= 0) chosen.push(best);

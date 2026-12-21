@@ -13,8 +13,12 @@ const TABLE_RECOVERY = 6, JELLY_RECOVERY = 1.5, TOOL_RECOVERY = 12;
 /** Share of an overlap between two bodies that is undone per substep. Less than all of it keeps piles calm. */
 const JELLY_GIVE = 0.2;
 
-/** Search radius for body against body, also the edge of a hash cell. */
-const REACH = 0.15;
+/** Search radius for body against body. A hash cell is twice as wide, so eight cells cover it. */
+const REACH = 0.1;
+const HASH_CELL = 2 * REACH;
+/** While everything is slower than this, contacts between bodies are searched again only at this interval. */
+const CALM_SPEED = 0.6;
+const CALM_INTERVAL = 0.045;
 const HASH_SIZE = 1 << 14;
 /** Two squared distances closer than this belong to the same closest point. */
 const SAME_POINT = 1e-9;
@@ -53,6 +57,8 @@ export class Contacts {
    */
   private pairSpeed = new Float64Array(1024);
   private pairCount = 0;
+  /** Seconds since bodies were last tested against each other. */
+  private pairAge = Infinity;
 
   private toolContact = new Uint32Array(1024);
   /** Slab face as axis * 2 + (outward sign is positive ? 1 : 0). */
@@ -82,10 +88,16 @@ export class Contacts {
     this.pool = pool;
   }
 
+  /** Forgets all contacts. Must run after any change of the pool layout. */
   clear(): void {
-    this.tableCount = this.pairCount = this.toolCount = 0;
-    this.tableBody.length = this.pairA.length = this.pairB.length = this.toolBody.length = this.toolOf.length = 0;
-    this.near.clear();
+    this.clearSingles();
+    this.pairCount = this.pairA.length = this.pairB.length = 0;
+    this.pairAge = Infinity;
+  }
+
+  private clearSingles(): void {
+    this.tableCount = this.toolCount = 0;
+    this.tableBody.length = this.toolBody.length = this.toolOf.length = 0;
   }
 
   /**
@@ -93,12 +105,18 @@ export class Contacts {
    * until the tools reach the pose the app gave them.
    */
   detect(bodies: readonly Body[], tools: readonly ToolCollider[], span: number, ahead: number): void {
-    this.clear();
+    this.clearSingles();
     this.stamp++;
     for (const body of bodies) {
       if (!body.asleep) this.detectTable(body, span);
       for (const tool of tools) this.detectTool(body, tool, span, ahead);
     }
+    let fastest = 0;
+    for (const body of bodies) fastest = Math.max(fastest, body.topSpeed);
+    this.pairAge += span;
+    if (fastest < CALM_SPEED && this.pairAge < CALM_INTERVAL) return;
+    this.pairAge = 0;
+    this.pairCount = this.pairA.length = this.pairB.length = 0;
     this.detectPairs(bodies, span);
   }
 
@@ -263,6 +281,7 @@ export class Contacts {
 
   private detectPairs(bodies: readonly Body[], span: number): void {
     const { near, pool } = this;
+    near.clear();
     for (const a of bodies) {
       for (const b of bodies) {
         if (a.id >= b.id || (a.asleep && b.asleep) || !boxesMeet(a, b, REACH)) continue;
@@ -284,7 +303,7 @@ export class Contacts {
       for (let i = 0; i < body.sparseContacts; i++) {
         const v = 3 * (body.firstContact + i);
         if (!others.some((other) => inBox(other, p[v], p[v + 1], p[v + 2]))) continue;
-        const key = hash(Math.floor(p[v] / REACH), Math.floor(p[v + 1] / REACH), Math.floor(p[v + 2] / REACH), body.id);
+        const key = hash(Math.floor(p[v] / HASH_CELL), Math.floor(p[v + 1] / HASH_CELL), Math.floor(p[v + 2] / HASH_CELL), body.id);
         for (let k = 0; k < 3; k++) this.hashSpot[3 * entries + k] = p[v + k];
         this.hashNext[entries] = this.hashHead[key];
         this.hashVertex[entries] = body.contacts[i];
@@ -309,12 +328,12 @@ export class Contacts {
   /** The nearest sparse contact vertex of `other`, or -1 if none is within reach. */
   private searchNearest(other: Body, x: number, y: number, z: number): number {
     const { hashSpot, hashNext, hashHead, hashOwner } = this;
-    const hx = Math.floor(x / REACH), hy = Math.floor(y / REACH), hz = Math.floor(z / REACH);
+    const hx = Math.round(x / HASH_CELL), hy = Math.round(y / HASH_CELL), hz = Math.round(z / HASH_CELL);
     let best = -1;
-    let nearest = REACH * REACH;
-    for (let i = hx - 1; i <= hx + 1; i++) {
-      for (let j = hy - 1; j <= hy + 1; j++) {
-        for (let k = hz - 1; k <= hz + 1; k++) {
+    let nearest = 2 * REACH * REACH;
+    for (let i = hx - 1; i <= hx; i++) {
+      for (let j = hy - 1; j <= hy; j++) {
+        for (let k = hz - 1; k <= hz; k++) {
           for (let e = hashHead[hash(i, j, k, other.id)]; e >= 0; e = hashNext[e]) {
             const o = 3 * e;
             const dx = hashSpot[o] - x, dy = hashSpot[o + 1] - y, dz = hashSpot[o + 2] - z;
