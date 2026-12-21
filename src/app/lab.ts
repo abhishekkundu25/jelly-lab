@@ -34,6 +34,12 @@ function allocateSurface(state: BodyState): DeformedSurface {
   return { position: new Float32Array(length), normal: new Float32Array(length) };
 }
 
+function mean(packed: Float32Array): THREE.Vector3 {
+  const sum = new THREE.Vector3();
+  for (let i = 0; i < packed.length; i += 3) sum.add(new THREE.Vector3(packed[i], packed[i + 1], packed[i + 2]));
+  return sum.divideScalar(packed.length / 3);
+}
+
 /** Owns the jelly: keeps physics, visible surfaces and sound events in step. */
 export class Lab {
   readonly physics = createPhysics();
@@ -146,10 +152,11 @@ export class Lab {
   }
 
   centre(id: number): THREE.Vector3 {
-    const sum = new THREE.Vector3();
-    const p = this.pieces.get(id)!.state.position;
-    for (let i = 0; i < p.length; i += 3) sum.add(new THREE.Vector3(p[i], p[i + 1], p[i + 2]));
-    return sum.divideScalar(p.length / 3);
+    return mean(this.pieces.get(id)!.state.position);
+  }
+
+  velocity(id: number): THREE.Vector3 {
+    return mean(this.pieces.get(id)!.state.velocity);
   }
 
   /** Where the jelly is on the table, weighted by piece size. */
@@ -167,7 +174,7 @@ export class Lab {
     return this.physics.raycast(vec3(ray.origin), vec3(ray.direction));
   }
 
-  /** A blade strains jelly far more than it should tear, so tears are off while one is cutting. */
+  /** Only a pinching hand may tear. A blade or a spatula strains jelly just as far, but carries it. */
   step(dt: number, canTear: boolean): void {
     this.physics.step(dt);
     this.runTears(dt, canTear);

@@ -9,7 +9,7 @@ import { clamp, DEFAULT_GRAVITY, DEFAULT_MATERIAL, stiffnessOf, type Stiffness }
 import { Pool } from "./pool.ts";
 import { raycast } from "./raycast.ts";
 import { updateContactPoints, updateGradients } from "./surface.ts";
-import { findTear, TEAR_COOLDOWN, updateStretch } from "./tearing.ts";
+import { findTear, tearAtNeck, TEAR_COOLDOWN, updateStretch } from "./tearing.ts";
 import { Welds } from "./welds.ts";
 
 export { DEFAULT_GRAVITY, DEFAULT_MATERIAL } from "./material.ts";
@@ -33,10 +33,6 @@ const CALM_SPEED = 0.8;
 /** Pieces beyond this distance from the centre of the table are pushed back. */
 const EDGE = 6.2;
 const EDGE_PULL = 160;
-
-/** Jelly that is pushed, not pulled, stretches around the finger without coming apart. */
-const PRESSED_STRENGTH = 1.5;
-const PRESSED_FOR = 0.15;
 
 /** Share of a landing's speed that nearby resting jelly feels through the table. */
 const THUMP = 0.06;
@@ -114,6 +110,8 @@ class World implements Physics {
     const { x, v } = this.pool;
     const first = 3 * source.firstNode;
     const copies: [Body, number][][] = Array.from({ length: source.nodeCount }, () => []);
+    // A tear leaves the film under the jelly alone, while a knife that passes lets water in.
+    const nodeGrip = source.held ? this.gripPerNode(source) : null;
     const pieces = result.pieces.map(({ shape, sourceNode }) => {
       const piece = new Body(this.nextId++, shape);
       piece.sinceTouch.set(source.sinceTouch);
@@ -126,6 +124,13 @@ class World implements Physics {
           piece.velocity[3 * i + k] = v[from + k];
         }
         copies[sourceNode[i]].push([piece, i]);
+      }
+      if (nodeGrip) {
+        const { cells } = shape.lattice;
+        piece.contacts.forEach((vertex, i) => {
+          const c = 8 * shape.embedding.cell[vertex];
+          for (let k = 0; k < 8; k++) piece.startGrip[i] = Math.max(piece.startGrip[i], nodeGrip[sourceNode[cells[c + k]]]);
+        });
       }
       return piece;
     });
@@ -140,6 +145,19 @@ class World implements Physics {
     this.grabs.carryOver(source, copiesOf);
     if (welded) this.welds.addCut(pieces, result);
     return pieces;
+  }
+
+  /** The best grip of the contact points around each node. */
+  private gripPerNode(body: Body): Float64Array {
+    const { tableGrip, contactCell, cells } = this.pool;
+    const out = new Float64Array(body.nodeCount);
+    for (let i = body.firstContact; i < body.firstContact + body.contacts.length; i++) {
+      for (let k = 0; k < 8; k++) {
+        const node = cells[8 * contactCell[i] + k] - body.firstNode;
+        out[node] = Math.max(out[node], tableGrip[i]);
+      }
+    }
+    return out;
   }
 
   releaseWelds(predicate: (x: number, y: number, z: number) => boolean): number {
@@ -193,6 +211,7 @@ class World implements Physics {
     this.leftover = Math.max(0, this.leftover - count * SUBSTEP);
     if (count === 0) return;
     this.layOut();
+    this.takePushes();
 
     const settings = `${this.gravity} ${this.material.firmness} ${this.material.damping}`;
     if (settings !== this.lastSettings) for (const body of this.list) body.wake();
@@ -217,6 +236,26 @@ class World implements Physics {
 
   drainImpacts(): ImpactEvent[] {
     return this.contacts.impacts.splice(0);
+  }
+
+  /** The app may write to a body's public velocity. Whatever differs from the last step is taken over. */
+  private takePushes(): void {
+    const { v } = this.pool;
+    for (const body of this.list) {
+      const first = 3 * body.firstNode;
+      let pushed = false;
+      for (let i = 0; i < 3 * body.nodeCount; i++) {
+        if (body.velocity[i] === Math.fround(v[first + i]) || !Number.isFinite(body.velocity[i])) continue;
+        v[first + i] = body.velocity[i];
+        pushed = true;
+      }
+      if (pushed) this.wakeAround(body);
+    }
+  }
+
+  private publishVelocity(body: Body): void {
+    const first = 3 * body.firstNode;
+    body.velocity.set(this.pool.v.subarray(first, first + 3 * body.nodeCount));
   }
 
   private substep(remaining: number): void {
@@ -310,22 +349,21 @@ class World implements Physics {
     for (const body of this.list) {
       for (let k = 0; k < 3; k++) body.sinceTouch[k] += elapsed;
       body.sinceImpact += elapsed;
+      body.slick = Math.max(0, body.slick - elapsed);
       if (body.asleep) continue;
       updateStretch(pool, body, elapsed);
       body.tearCooldown = Math.max(0, body.tearCooldown - elapsed);
-      if (body.tearCooldown === 0) {
-        const pressed = !body.held && body.sinceTouch[Against.Tool] < PRESSED_FOR;
-        const tear = findTear(pool, body, pressed ? limit * PRESSED_STRENGTH : limit);
+      // Only a pull tears jelly. Presses and landings stretch it just as far around the edge of the contact.
+      if (body.held && body.tearCooldown === 0) {
+        const tear = findTear(pool, body, limit);
         if (tear) {
-          this.tears.push(tear);
+          this.tears.push(tearAtNeck(pool, body, this.grabs.heldNodes(body), tear));
           body.tearCooldown = TEAR_COOLDOWN;
         }
       }
       const first = 3 * body.firstNode;
-      for (let i = 0; i < 3 * body.nodeCount; i++) {
-        body.position[i] = pool.x[first + i];
-        body.velocity[i] = pool.v[first + i];
-      }
+      body.position.set(pool.x.subarray(first, first + 3 * body.nodeCount));
+      this.publishVelocity(body);
     }
     // A half-cut body has a notch, where real jelly gives way well before an intact one would.
     const weldLimit = 1 + 0.6 * (limit - 1);
@@ -408,6 +446,7 @@ class World implements Physics {
       this.wakeAround(body);
       const height = Math.max(0.1, body.high[1]);
       for (let o = 3 * body.firstNode; o < 3 * (body.firstNode + body.nodeCount); o += 3) v[o + 1] += (speed * Math.max(0, x[o + 1])) / height;
+      this.publishVelocity(body);
     }
   }
 
@@ -416,6 +455,7 @@ class World implements Physics {
   ): void {
     if (!center.every(Number.isFinite)) return;
     this.layOut();
+    this.takePushes();
     const { x, v } = this.pool;
     for (const body of this.list) {
       const reach = Math.max(radius, 1.2 * body.shape.lattice.cellSize);
@@ -427,7 +467,9 @@ class World implements Physics {
         push((1 - t) ** 2, dx, dy, dz, v, o);
         hit = true;
       }
-      if (hit) this.wakeAround(body);
+      if (!hit) continue;
+      this.publishVelocity(body);
+      this.wakeAround(body);
     }
   }
 

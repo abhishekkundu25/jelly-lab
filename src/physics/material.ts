@@ -2,7 +2,7 @@ import type { Material } from "../core/types.ts";
 
 export const DEFAULT_GRAVITY = 100;
 
-export const DEFAULT_MATERIAL: Material = { firmness: 0.4, damping: 0.25, tearStretch: 1.65 };
+export const DEFAULT_MATERIAL: Material = { firmness: 0.4, damping: 0.25, tearStretch: 1.95 };
 
 /** Lame-style coefficients for density 1, in units of velocity squared. */
 export interface Stiffness {
@@ -15,7 +15,7 @@ export interface Stiffness {
 
 const SHEAR_AT_ZERO = 90;
 const SHEAR_RANGE = 80;
-const BULK_FLOOR = 14000;
+const BULK_FLOOR = 18000;
 
 export function stiffnessOf(material: Material, out: Stiffness): void {
   const firmness = clamp(material.firmness, 0, 1, DEFAULT_MATERIAL.firmness);

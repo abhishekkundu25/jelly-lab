@@ -1,7 +1,7 @@
 import type { Pool } from "./pool.ts";
 import type { Stiffness } from "./material.ts";
 
-const BENDING = 0.25;
+const BENDING = 1.5;
 const WARPING = 0.05;
 /** How much stiffer the hourglass modes get in a cell that is folding over itself. */
 const UNFOLDING = 150;

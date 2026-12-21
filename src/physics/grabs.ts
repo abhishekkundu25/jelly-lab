@@ -6,10 +6,8 @@ import type { Pool } from "./pool.ts";
 const PULL = 220;
 const PULL_DAMPING = 0.12;
 const HANDLE_SPEED = 40;
-/** After a cut, a piece stays in the hand if it has at least this share of the main piece's grip. */
-const GRIP_SHARE = 0.35;
 
-interface HeldNode {
+export interface HeldNode {
   readonly body: Body;
   readonly node: number;
   readonly weight: number;
@@ -49,6 +47,7 @@ export class Grabs {
       const t = Math.max(0, Math.hypot(dx, dy, dz) - nearest) / reach;
       if (t < 1) held.push({ body, node: i, weight: (1 - t * t) ** 2, dx, dy, dz });
     }
+    loosen(pool, body, held);
     const id = this.nextId++;
     this.grabs.set(id, { radius: reach, handle: [...point], target: [...point], held });
     this.markHeld();
@@ -74,6 +73,12 @@ export class Grabs {
     for (const grab of this.grabs.values()) grab.held = grab.held.filter((h) => h.body !== body);
   }
 
+  /** The nodes of a body that are in a hand. */
+  heldNodes(body: Body): HeldNode[] {
+    return [...this.grabs.values()].flatMap((grab) => grab.held.filter((h) => h.body === body));
+  }
+
+  /** After a cut only the piece with the best grip stays in the hand. */
   carryOver(source: Body, copiesOf: (node: number) => readonly (readonly [Body, number])[]): void {
     for (const grab of this.grabs.values()) {
       const grip = new Map<Body, number>();
@@ -84,8 +89,9 @@ export class Grabs {
           grip.set(body, (grip.get(body) ?? 0) + h.weight * body.nodeMass[node]);
         }
       }
-      const main = Math.max(0, ...grip.values());
-      grab.held = moved.filter((h) => grip.get(h.body)! >= GRIP_SHARE * main);
+      const best = Math.max(0, ...grip.values());
+      const main = [...grip.keys()].find((body) => grip.get(body) === best);
+      grab.held = moved.filter((h) => h.body === main);
     }
     this.markHeld();
   }
@@ -135,5 +141,16 @@ export class Grabs {
 
   private markHeld(): void {
     for (const grab of this.grabs.values()) for (const { body } of grab.held) body.held = true;
+  }
+}
+
+/** Whatever holds the jelly near the table, fingers or a spatula, gets under it and breaks the wet film there. */
+function loosen({ tableGrip, contactCell, cells }: Pool, body: Body, held: readonly HeldNode[]): void {
+  const weight = new Float64Array(body.nodeCount);
+  for (const h of held) weight[h.node] = h.weight;
+  for (let i = body.firstContact; i < body.firstContact + body.contacts.length; i++) {
+    let most = 0;
+    for (let k = 0; k < 8; k++) most = Math.max(most, weight[cells[8 * contactCell[i] + k] - body.firstNode]);
+    tableGrip[i] *= 1 - most;
   }
 }

@@ -10,8 +10,11 @@ const SKEW = 0.2;
 const TOP_SPEED = 9;
 /** Share of the blade's speed that drags the jelly along. A wet edge slides more than it pulls. */
 const DRAG = 0.2;
-/** Speed that opens a finished cut, so that the pieces come to rest with a gap. */
-const OPENING_SPEED = 5;
+/** How far each side of a finished cut slides away from it, and how long that may take in seconds. */
+const OPENING = 0.09;
+const OPENING_TIME = 0.35;
+/** Seconds in which an opening piece would cover the rest of its way. */
+const OPENING_EASE = 0.08;
 /** Pointer travel in pixels that sets the direction of a stroke. */
 const TRAIL = 14;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -43,6 +46,7 @@ export function createKnife({ lab, view, audio, stage }: Bench): Tool {
   let trail: Pointer[] = [];
   let pressed = false;
   let stroke: Stroke | null = null;
+  let opening: { readonly id: number; readonly from: THREE.Vector3; readonly away: THREE.Vector3; left: number }[] = [];
   let speed = 0;
   let shown = false;
   let learned = false;
@@ -114,12 +118,25 @@ export function createKnife({ lab, view, audio, stage }: Bench): Tool {
   }
 
   function open(s: Stroke): void {
+    const across = s.normal.clone().setY(0);
     for (const id of s.done) {
       if (!lab.pieces.has(id)) continue;
-      const side = Math.sign(lab.centre(id).sub(s.start).dot(s.normal));
-      const push = s.normal.clone().multiplyScalar(side * OPENING_SPEED);
-      push.y = Math.max(0, push.y);
-      lab.push(id, push);
+      const from = lab.centre(id);
+      const side = Math.sign(from.clone().sub(s.start).dot(s.normal));
+      opening.push({ id, from, away: across.clone().multiplyScalar(side), left: OPENING_TIME });
+    }
+  }
+
+  /** Slides the pieces of finished cuts apart, whatever their weight and shape. */
+  function part(dt: number): void {
+    opening = opening.filter((o) => (o.left -= dt) > 0 && lab.pieces.has(o.id));
+    for (const { id, from, away } of opening) {
+      const reach = away.length();
+      if (reach < 0.3) continue;
+      const moved = lab.centre(id).sub(from).dot(away) / reach;
+      const speed = lab.velocity(id).dot(away) / reach;
+      const missing = (OPENING * reach - moved) / OPENING_EASE - speed;
+      lab.push(id, away.clone().multiplyScalar(missing / reach));
     }
   }
 
@@ -198,6 +215,7 @@ export function createKnife({ lab, view, audio, stage }: Bench): Tool {
       speed = 0;
     },
     update(dt, at) {
+      part(dt);
       if (!at && !pressed) {
         shown = false;
         visual = { type: "none" };
