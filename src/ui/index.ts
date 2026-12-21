@@ -2,7 +2,10 @@ import type { MouldId } from "../core/types";
 import { actionIcons, mouldIcons, toolIcons } from "./icons";
 import "./ui.css";
 
-export type ToolId = "hand" | "poke" | "knife" | "hammer" | "spatula";
+export type ToolId = "hand" | "poke" | "knife" | "hammer" | "spatula" | "time";
+export type GadgetId = "hole" | "grinder" | "float";
+/** `auto` watches the frame rate and picks one of the others. */
+export type QualityChoice = "auto" | "high" | "medium" | "low";
 
 export interface UiOptions {
   flavours: readonly { id: string; name: string; swatch: string }[];
@@ -15,6 +18,7 @@ export interface UiOptions {
     wobble: number;
     slowMotion: boolean;
     muted: boolean;
+    quality: QualityChoice;
   };
 }
 
@@ -28,6 +32,8 @@ export interface UiHandlers {
   onWobble(v: number): void;
   onSlowMotion(on: boolean): void;
   onMuted(muted: boolean): void;
+  onGadget(gadget: GadgetId, on: boolean): void;
+  onQuality(quality: QualityChoice): void;
   /** a fresh jelly replaces everything */
   onReset(): void;
   /** drops one more jelly on top */
@@ -39,6 +45,8 @@ export interface Ui {
   /** one short line that teaches the current tool, fades once the user has done it */
   setHint(text: string | null): void;
   setPieces(count: number): void;
+  /** How much time can be rewound, 0..1. Called every frame. */
+  setPast(amount: number): void;
   dispose(): void;
 }
 
@@ -288,6 +296,7 @@ export function createUi(root: HTMLElement, options: UiOptions, handlers: UiHand
       pieces.hidden = count < 2;
       pieces.replaceChildren(element("b", {}, String(count)), element("span", {}, " pieces"));
     },
+    setPast() {},
     dispose() {
       listeners.abort();
       clearTimeout(hintTimer);

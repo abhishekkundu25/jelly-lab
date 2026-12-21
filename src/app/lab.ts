@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import type { Audio } from "../audio";
-import type { BodyState, CutPlane, DeformedSurface, MouldId, Vec3 } from "../core/types";
+import type { BodyShape, BodyState, CutPlane, DeformedSurface, MouldId, Vec3 } from "../core/types";
 import { createMould, cutBody, deformSurface } from "../geometry";
 import { createPhysics } from "../physics";
 import type { Flavour, Stage } from "../render";
+import { Timeline } from "./timeline";
 import type { View } from "./view";
 
 export interface Piece {
@@ -22,7 +23,7 @@ interface TearFront {
   radius: number;
 }
 
-export const MAX_PIECES = 36;
+const MAX_PIECES = 36;
 const MAX_JELLIES = 3;
 const TEAR_SPEED = 9;
 const TEAR_REACH = 2.6;
@@ -40,10 +41,20 @@ function mean(packed: Float32Array): THREE.Vector3 {
   return sum.divideScalar(packed.length / 3);
 }
 
+/** Moves the visible surface of jelly without touching its physics. Returns whether it changed anything. */
+export type Warp = (surface: DeformedSurface) => boolean;
+
 /** Owns the jelly: keeps physics, visible surfaces and sound events in step. */
 export class Lab {
   readonly physics = createPhysics();
   readonly pieces = new Map<number, Piece>();
+  /** No cut makes more pieces than this. */
+  maxPieces = MAX_PIECES;
+  /** Set by a gadget that bends jelly, like a black hole. */
+  warp: Warp | null = null;
+  private readonly timeline = new Timeline();
+  /** The moment on show while time runs backwards, else null. */
+  private moment: number | null = null;
   private readonly fronts: TearFront[] = [];
   private jellies = 0;
 
@@ -68,6 +79,8 @@ export class Lab {
   }
 
   reset(mould: MouldId, flavour: Flavour): void {
+    this.moment = null;
+    this.timeline.clear();
     for (const id of [...this.pieces.keys()]) this.stage.removeBody(id);
     this.pieces.clear();
     this.physics.clear();
@@ -78,9 +91,10 @@ export class Lab {
   }
 
   drop(mould: MouldId, flavour: Flavour): void {
+    this.resume();
     const kept = new Set([...this.pieces.values()].map((p) => p.jelly));
     if (kept.size >= MAX_JELLIES) this.discard(Math.min(...kept));
-    while (this.pieces.size >= MAX_PIECES) this.discard(Math.min(...[...this.pieces.values()].map((p) => p.jelly)));
+    while (this.pieces.size >= this.maxPieces) this.discard(Math.min(...[...this.pieces.values()].map((p) => p.jelly)));
     let top = 0;
     for (const { surface } of this.pieces.values()) {
       const p = surface.position;
@@ -96,12 +110,21 @@ export class Lab {
   }
 
   private discard(jelly: number): void {
-    for (const [id, piece] of [...this.pieces]) {
-      if (piece.jelly !== jelly) continue;
-      this.physics.removeBody(id);
-      this.stage.removeBody(id);
-      this.pieces.delete(id);
-    }
+    for (const [id, piece] of [...this.pieces]) if (piece.jelly === jelly) this.remove(id);
+  }
+
+  /** Takes a piece out of the world. Rewinding brings it back. */
+  remove(id: number): void {
+    this.physics.removeBody(id);
+    this.stage.removeBody(id);
+    this.pieces.delete(id);
+  }
+
+  /** Adds a loose piece, like what a machine makes of the jelly it was fed. Returns null when there are too many. */
+  add(shape: BodyShape, from: Pick<Piece, "jelly" | "flavour" | "size">, offset: Vec3, velocity: Vec3): Piece | null {
+    if (this.pieces.size >= this.maxPieces) return null;
+    const { jelly, flavour, size } = from;
+    return this.show(this.physics.addBody(shape, offset, velocity), { jelly, flavour, size });
   }
 
   private show(state: BodyState, traits: { jelly: number; flavour: Flavour; size: number }): Piece {
@@ -125,7 +148,7 @@ export class Lab {
   /** Replaces a piece by the parts on both sides of the plane. Returns [] when there is nothing to cut. */
   cut(id: number, plane: CutPlane, welded: boolean): Piece[] {
     const source = this.pieces.get(id);
-    if (!source || this.pieces.size >= MAX_PIECES) return [];
+    if (!source || this.pieces.size >= this.maxPieces) return [];
     const result = cutBody(source.state, plane);
     if (!result) return [];
     const states = this.physics.splitBody(id, result, welded);
@@ -176,6 +199,7 @@ export class Lab {
 
   /** Only a pinching hand may tear. A blade or a spatula strains jelly just as far, but carries it. */
   step(dt: number, canTear: boolean): void {
+    if (this.moment !== null) return;
     this.physics.step(dt);
     this.runTears(dt, canTear);
     for (const impact of this.physics.drainImpacts()) {
@@ -185,10 +209,64 @@ export class Lab {
       this.audio.impact(impact.speed, piece.size, this.view.pan(point));
       if (impact.speed > 5) this.view.jolt(0.012 * piece.size);
     }
-    for (const [id, { state, surface }] of this.pieces) {
-      if (!state.velocity.some((v) => v !== 0)) continue;
-      deformSurface(state.shape, state.position, surface);
-      this.stage.updateBody(id);
+    this.timeline.record(this.pieces, this.physics.weldCount > 0, dt);
+    for (const piece of this.pieces.values()) if (this.warp || piece.state.velocity.some((v) => v !== 0)) this.refresh(piece);
+  }
+
+  private refresh({ state, surface }: Piece): void {
+    deformSurface(state.shape, state.position, surface);
+    this.warp?.(surface);
+    this.stage.updateBody(state.id);
+  }
+
+  get rewinding(): boolean {
+    return this.moment !== null;
+  }
+
+  /** How much can be rewound, 0 to 1, where 1 is a lot. */
+  get past(): number {
+    return Math.min(1, (this.moment ?? this.timeline.end) / 240);
+  }
+
+  /**
+   * Shows the jelly `seconds` earlier than now, or later when negative. Physics stands still until `resume`.
+   * Returns the seconds actually moved, which are fewer at either end of the memory.
+   */
+  rewind(seconds: number): number {
+    if (this.moment === null) {
+      this.moment = this.timeline.end;
+      this.physics.clear();
+      this.fronts.length = 0;
+    }
+    const before = this.moment;
+    this.moment = Math.min(this.timeline.end, Math.max(0, before - seconds * 30));
+    this.present(this.moment);
+    this.stage.rewindDebris((before - this.moment) / 30);
+    return (before - this.moment) / 30;
+  }
+
+  /** Lets time run on from the moment on show. What came after it never happened. */
+  resume(): void {
+    if (this.moment === null) return;
+    this.present(this.timeline.cutOff(this.moment));
+    this.moment = null;
+    this.physics.restore([...this.pieces.values()].map((piece) => piece.state));
+  }
+
+  private present(time: number): void {
+    const then = new Map(this.timeline.show(time).map((piece) => [piece.state.id, piece]));
+    for (const id of [...this.pieces.keys()]) {
+      if (then.has(id)) continue;
+      this.stage.removeBody(id);
+      this.pieces.delete(id);
+    }
+    for (const [id, piece] of then) {
+      if (!this.pieces.has(id)) {
+        deformSurface(piece.state.shape, piece.state.position, piece.surface);
+        this.stage.addBody(id, piece.state.shape, piece.surface, piece.flavour);
+        this.pieces.set(id, piece);
+      }
+      this.refresh(piece);
     }
   }
 

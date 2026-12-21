@@ -167,6 +167,11 @@ export interface Physics {
   addBody(shape: BodyShape, offset: Vec3, velocity?: Vec3): BodyState;
   removeBody(id: number): void;
   clear(): void;
+  /**
+   * Replaces everything by bodies that were in the world before, resting at the positions now in their
+   * `position` arrays. They keep their ids. Welds and grabs are gone.
+   */
+  restore(bodies: readonly BodyState[]): void;
 
   /**
    * Replaces a body by the pieces of a cut. Position and velocity come from the source nodes, so

@@ -20,6 +20,20 @@ export interface Audio {
   knifeTap(pan: number): void;
   /** continuous, 0..1: a barely audible low jiggle */
   wobble(energy: number, size: number): void;
+  /** The time stone. `power` 0..1 is continuous; `speed` is seconds rewound per second, negative when scrubbing forwards. */
+  setRewind(power: number, speed: number): void;
+  /** time runs on again: a deep, satisfying release */
+  resume(): void;
+  /** continuous, 0..1: the black hole's rumble; `feeding` 0..1 while it swallows */
+  setHole(presence: number, feeding: number): void;
+  /** the hole swallowed a piece */
+  gulp(size: number, pan: number): void;
+  /** continuous: the motor (`presence`) and jelly between the rollers (`load`), 0..1 */
+  setGrinder(presence: number, load: number): void;
+  /** one little cube drops out of the grinder */
+  plop(pan: number): void;
+  /** gravity goes off or comes back */
+  gravity(on: boolean): void;
 }
 
 export function createAudio(): Audio {
@@ -57,5 +71,12 @@ export function createAudio(): Audio {
     setSquish: (amount) => send((s, t) => s.setSquish(t, amount)),
     setSlice: (amount) => send((s, t) => s.setSlice(t, amount)),
     wobble: (energy, size) => send((s, t) => s.setWobble(t, energy, size)),
+    setRewind() {},
+    resume() {},
+    setHole() {},
+    gulp() {},
+    setGrinder() {},
+    plop() {},
+    gravity() {},
   };
 }

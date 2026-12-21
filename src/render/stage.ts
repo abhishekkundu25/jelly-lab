@@ -26,6 +26,38 @@ import lensFragment from "./shaders/lens.frag.glsl?raw";
 import gradeFragment from "./shaders/grade.frag.glsl?raw";
 import antialiasFragment from "./shaders/antialias.frag.glsl?raw";
 
+/** Everything about the black hole that shows. */
+export interface HoleVisual {
+  center: Vec3;
+  /** Radius of the black disc. 0.3 when fully open, less while it opens and closes. */
+  radius: number;
+  /** 0 to 1, how much it is swallowing right now. The disc of hot matter flares. */
+  feeding: number;
+}
+
+export interface GrinderVisual {
+  /** Middle of its foot, see GRINDER in core. */
+  position: Vec3;
+  /** Angle of the rollers in radians. */
+  turn: number;
+  /** 0 to 1, how hard it is working. It shakes. */
+  load: number;
+  /** 0 = gone, 1 = in place. */
+  presence: number;
+}
+
+/** The time stone, which floats at the pointer inside its rings of light. */
+export interface StoneVisual {
+  position: Vec3;
+  /** Angle of the rings in radians. Goes backwards while time does. */
+  turn: number;
+  /** 0 = asleep, 1 = time runs backwards at full power. */
+  power: number;
+}
+
+/** From best looking to fastest. */
+export type Quality = "high" | "medium" | "low";
+
 export interface Stage {
   readonly camera: THREE.PerspectiveCamera;
   resize(width: number, height: number, pixelRatio: number): void;
@@ -34,10 +66,17 @@ export interface Stage {
   updateBody(id: number): void;
   removeBody(id: number): void;
   setTool(tool: ToolVisual): void;
+  setHole(hole: HoleVisual | null): void;
+  setGrinder(grinder: GrinderVisual | null): void;
+  setStone(stone: StoneVisual | null): void;
+  /** Takes effect at once. */
+  setQuality(quality: Quality): void;
   /** small jelly crumbs and juice drops, purely visual */
   splash(point: Vec3, direction: Vec3, amount: number, flavour: Flavour): void;
   /** clears wet marks and crumbs */
   clearDebris(): void;
+  /** Crumbs and drops fly back the way they came, and wet marks dry. Negative seconds run forwards again. */
+  rewindDebris(seconds: number): void;
   render(dt: number): void;
   dispose(): void;
 }
@@ -371,11 +410,16 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     },
     removeBody,
     setTool: (tool) => tools.set(tool),
+    setHole() {},
+    setGrinder() {},
+    setStone() {},
+    setQuality() {},
     splash: (point, direction, amount, flavour) => debris.spawn(point, direction, amount, flavourIndex(flavour)),
     clearDebris() {
       debris.clear();
       lights.clearWet();
     },
+    rewindDebris() {},
     render(dt) {
       debris.update(Math.min(dt, 0.05));
       if (bodiesMoved) {

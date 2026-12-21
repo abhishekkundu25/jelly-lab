@@ -31,6 +31,11 @@ export class View {
     this.goal.distance = THREE.MathUtils.clamp(this.goal.distance * factor, 3.6, 12);
   }
 
+  /** Steps back, if need be, so that things standing at the sides are in the picture. */
+  widen(): void {
+    this.goal.distance = Math.max(this.goal.distance, 8.8);
+  }
+
   jolt(amount: number): void {
     this.shake = Math.max(this.shake, amount);
   }

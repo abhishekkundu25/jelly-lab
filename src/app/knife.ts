@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { ToolCollider } from "../core/types";
 import type { Flavour, ToolVisual } from "../render";
-import { MAX_PIECES, vec3 } from "./lab";
+import { vec3 } from "./lab";
 import type { Bench, Pointer, Tool } from "./tool";
 
 const LENGTH = 2.9;
@@ -89,7 +89,7 @@ export function createKnife({ lab, view, audio, stage }: Bench): Tool {
   /** Cuts each piece the moment the edge reaches it. The parts stay joined ahead of the edge. */
   function meet(s: Stroke): void {
     for (const [id, piece] of [...lab.pieces]) {
-      if (s.done.has(id) || lab.pieces.size >= MAX_PIECES) continue;
+      if (s.done.has(id) || lab.pieces.size >= lab.maxPieces) continue;
       const p = piece.surface.position;
       let near = Infinity;
       let far = -Infinity;

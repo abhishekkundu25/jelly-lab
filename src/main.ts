@@ -5,12 +5,18 @@ import { createHand } from "./app/hand";
 import { createKnife } from "./app/knife";
 import { createMallet } from "./app/mallet";
 import { createSpatula } from "./app/spatula";
+import { createStone } from "./app/stone";
+import { createFloat } from "./app/float";
+import type { Gadget } from "./app/gadget";
+import { Governor } from "./app/governor";
+import { createGrinder } from "./app/grinder";
+import { createHole } from "./app/hole";
 import type { Bench, Pointer, Tool } from "./app/tool";
 import { View } from "./app/view";
 import { createAudio } from "./audio";
 import type { MouldId } from "./core/types";
-import { createStage, FLAVOURS, type Flavour } from "./render";
-import { createUi, type ToolId } from "./ui";
+import { createStage, FLAVOURS, type Flavour, type Quality } from "./render";
+import { createUi, type GadgetId, type QualityChoice, type ToolId } from "./ui";
 
 const MOULDS: readonly { id: MouldId; name: string }[] = [
   { id: "pudding", name: "Pudding" },
@@ -23,6 +29,8 @@ const MOULDS: readonly { id: MouldId; name: string }[] = [
 ];
 const SLOW = 0.18;
 const LONGEST_FRAME = 1 / 30;
+const MOST_PIECES: Record<Quality, number> = { high: 36, medium: 28, low: 18 };
+const QUALITY_KEY = "jelly-lab.quality";
 
 const canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
 const stage = createStage(canvas);
@@ -31,13 +39,29 @@ const audio = createAudio();
 const lab = new Lab(stage, audio, view);
 const bench: Bench = { lab, view, stage, audio };
 
+const stone = createStone(bench);
 const tools: Record<ToolId, Tool> = {
   hand: createHand(bench),
   poke: createFinger(bench),
   knife: createKnife(bench),
   hammer: createMallet(bench),
   spatula: createSpatula(bench),
+  time: stone,
 };
+const gadgets: Record<GadgetId, Gadget> = {
+  hole: createHole(bench),
+  grinder: createGrinder(bench),
+  float: createFloat(bench),
+};
+
+const governor = new Governor();
+const remembered = localStorage.getItem(QUALITY_KEY);
+let quality: QualityChoice = remembered === "high" || remembered === "medium" || remembered === "low" ? remembered : "auto";
+function applyQuality(): void {
+  const chosen = quality === "auto" ? governor.quality : quality;
+  stage.setQuality(chosen);
+  lab.maxPieces = MOST_PIECES[chosen];
+}
 
 let toolId: ToolId = "hand";
 let mould: MouldId = "pudding";
@@ -46,13 +70,15 @@ let slowMotion = false;
 
 const dampingFor = (wobble: number) => 0.7 * (1 - wobble) ** 1.5;
 const firmnessFor = (v: number) => 0.1 + 0.9 * v;
-const initial = { tool: toolId, flavour: flavour.id, mould, firmness: 0.35, wobble: 0.5, slowMotion, muted: false };
+const initial = { tool: toolId, flavour: flavour.id, mould, firmness: 0.35, wobble: 0.5, slowMotion, muted: false, quality };
 lab.physics.material.firmness = firmnessFor(initial.firmness);
 lab.physics.material.damping = dampingFor(initial.wobble);
 
 const ui = createUi(document.querySelector<HTMLElement>("#ui")!, { flavours: FLAVOURS, moulds: MOULDS, initial }, {
   onTool(id) {
     tools[toolId].lift();
+    stage.setStone(null);
+    audio.setRewind(0, 0);
     toolId = id;
     showHint();
   },
@@ -68,6 +94,15 @@ const ui = createUi(document.querySelector<HTMLElement>("#ui")!, { flavours: FLA
   onWobble: (v) => void (lab.physics.material.damping = dampingFor(v)),
   onSlowMotion: (on) => void (slowMotion = on),
   onMuted: (muted) => audio.setMuted(muted),
+  onGadget(id, on) {
+    gadgets[id].on = on;
+    if (on && id !== "float") view.widen();
+  },
+  onQuality(choice) {
+    quality = choice;
+    localStorage.setItem(QUALITY_KEY, choice);
+    applyQuality();
+  },
   onReset: startOver,
   onDrop: () => lab.drop(mould, flavour),
 });
@@ -86,6 +121,8 @@ function showHint(): void {
 const pointers = new Map<number, Pointer>();
 let hover: Pointer | null = null;
 let working: number | null = null;
+/** What the working pointer holds: the tool in use or a gadget that is being moved. */
+let handle: Pick<Tool, "press" | "drag" | "lift"> | null = null;
 
 function spread(): { x: number; y: number; gap: number } {
   const [a, b] = [...pointers.values()] as [Pointer, Pointer];
@@ -99,11 +136,12 @@ canvas.addEventListener("pointerdown", (event) => {
   const at = { x: event.clientX, y: event.clientY };
   pointers.set(event.pointerId, at);
   if (pointers.size === 2 && working !== null) {
-    tools[toolId].lift();
+    handle?.lift();
     working = null;
   } else if (pointers.size === 1 && event.button === 0) {
     hover = { ...at };
-    if (tools[toolId].press(at)) working = event.pointerId;
+    handle = [...Object.values(gadgets), tools[toolId]].find((one) => one.press(at)) ?? null;
+    if (handle) working = event.pointerId;
   }
 });
 
@@ -117,7 +155,7 @@ canvas.addEventListener("pointermove", (event) => {
     for (const step of event.getCoalescedEvents().length ? event.getCoalescedEvents() : [event]) {
       known.x = step.clientX;
       known.y = step.clientY;
-      tools[toolId].drag(known);
+      handle?.drag(known);
     }
     hover = { ...known };
     return;
@@ -139,7 +177,7 @@ canvas.addEventListener("pointermove", (event) => {
 function release(event: PointerEvent): void {
   pointers.delete(event.pointerId);
   if (working === event.pointerId) {
-    tools[toolId].lift();
+    handle?.lift();
     working = null;
   }
   hover = event.type === "pointerup" && event.pointerType === "mouse" ? { x: event.clientX, y: event.clientY } : null;
@@ -156,6 +194,7 @@ canvas.addEventListener("wheel", (event) => {
 }, { passive: false });
 
 const fit = () => stage.resize(innerWidth, innerHeight, devicePixelRatio);
+applyQuality();
 addEventListener("resize", fit);
 fit();
 
@@ -163,6 +202,7 @@ let last = performance.now();
 let pieceCount = 0;
 function frame(now: number): void {
   requestAnimationFrame(frame);
+  if (quality === "auto" && governor.watch((now - last) / 1000)) applyQuality();
   const real = Math.min(LONGEST_FRAME, Math.max(0, (now - last) / 1000));
   last = now;
   const dt = real * (slowMotion ? SLOW : 1);
@@ -170,15 +210,20 @@ function frame(now: number): void {
   view.update(real);
   const tool = tools[toolId];
   tool.update(dt, hover);
-  lab.physics.tools = tool.colliders;
+  const machines = Object.values(gadgets);
+  for (const gadget of machines) gadget.update(lab.rewinding ? 0 : dt, real);
+  lab.physics.tools = [...tool.colliders, ...machines.flatMap((gadget) => gadget.colliders)];
   lab.step(dt, toolId === "hand");
   stage.setTool(tool.visual);
+  if (toolId === "time") stone.show(stage);
+  for (const gadget of machines) gadget.show(stage);
   audio.setSquish(tool.squish);
   audio.setSlice(tool.slice);
   audio.wobble(lab.energy, 0.6);
   if (tool.learned) ui.setHint(null);
+  ui.setPast(lab.past);
   if (pieceCount !== lab.pieces.size) ui.setPieces((pieceCount = lab.pieces.size));
-  canvas.style.cursor = tool.visual.type === "none" ? (working === null ? "grab" : "grabbing") : "none";
+  canvas.style.cursor = tool.visual.type === "none" && toolId !== "time" ? (working === null ? "grab" : "grabbing") : "none";
   stage.render(dt);
 }
 
@@ -186,4 +231,4 @@ lab.reset(mould, flavour);
 showHint();
 requestAnimationFrame(frame);
 
-if (import.meta.env.DEV) Object.assign(window, { lab, view, vec3 });
+if (import.meta.env.DEV) Object.assign(window, { lab, view, vec3, gadgets, stage });

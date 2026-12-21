@@ -120,6 +120,18 @@ export class Body implements BodyState {
     this.stillPosition = new Float64Array(3 * this.contacts.length);
   }
 
+  /** Makes a body that was removed ready to come back at rest. */
+  revive(): void {
+    this.velocity.fill(0);
+    this.drift.fill(0);
+    this.startGrip.fill(0);
+    this.sinceTouch.fill(1);
+    this.topSpeed = this.spread = this.slick = this.seal = this.tearCooldown = 0;
+    this.sinceImpact = 1;
+    this.held = this.welded = false;
+    this.wake();
+  }
+
   wake(): void {
     this.asleep = false;
     this.quietTime = 0;

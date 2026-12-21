@@ -25,6 +25,7 @@ const hints: Record<ToolId, string> = {
   knife: "Draw a line across the jelly",
   hammer: "Hold, then let go to smash",
   spatula: "Slide under a piece and lift",
+  time: "Hold to turn back time",
 };
 
 const record = (name: string) => (value?: unknown) => {
@@ -39,6 +40,8 @@ const handlers: UiHandlers = {
   onWobble: record("wobble"),
   onSlowMotion: record("slow motion"),
   onMuted: (muted) => (record("muted")(muted), audio.setMuted(muted)),
+  onGadget: (id, on) => record("gadget")(`${id} ${on}`),
+  onQuality: record("quality"),
   onReset: record("reset"),
   onDrop: record("drop"),
 };
@@ -50,7 +53,7 @@ const ui = createUi(document.querySelector("#ui")!, {
     { id: "pudding", name: "Pudding" }, { id: "cube", name: "Cube" }, { id: "ring", name: "Ring" },
     { id: "heart", name: "Heart" }, { id: "star", name: "Star" }, { id: "dome", name: "Dome" }, { id: "bear", name: "Bear" },
   ],
-  initial: { tool: "hand", flavour: "strawberry", mould: "pudding", firmness: 0.4, wobble: 0.65, slowMotion: false, muted: false },
+  initial: { tool: "hand", flavour: "strawberry", mould: "pudding", firmness: 0.4, wobble: 0.65, slowMotion: false, muted: false, quality: "auto" },
 }, handlers);
 paint("strawberry");
 ui.setHint(query.get("hint") ?? hints.hand);

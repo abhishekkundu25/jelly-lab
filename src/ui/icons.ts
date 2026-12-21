@@ -5,6 +5,7 @@ const icon = (body: string) =>
   `<svg viewBox="0 0 24 24" fill="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 export const toolIcons: Record<ToolId, string> = {
+  time: "",
   hand: icon(
     `<path fill="none" stroke="currentColor" stroke-width="2.7" d="M8.6 12V5.4M11.7 11V3.4M14.8 11V4.2M17.8 12.5V7M8.4 16.8 4.5 12.6"/>
      <path d="M7.25 11h11.9v4.6c0 4-2.5 6.4-6 6.4-2.6 0-4.2-1.1-5.3-3.1L6.3 16z"/>`,

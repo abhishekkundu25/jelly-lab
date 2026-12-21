@@ -105,6 +105,16 @@ class World implements Physics {
     this.stale = true;
   }
 
+  restore(bodies: readonly BodyState[]): void {
+    this.clear();
+    for (const body of bodies) {
+      if (!(body instanceof Body)) continue;
+      body.revive();
+      this.bodies.set(body.id, body);
+      this.fresh.add(body);
+    }
+  }
+
   splitBody(id: number, result: CutResult, welded: boolean): BodyState[] {
     const source = this.bodies.get(id);
     if (!source) return [];
@@ -325,7 +335,7 @@ class World implements Physics {
       }
       let square = v[o] * v[o] + v[o + 1] * v[o + 1] + v[o + 2] * v[o + 2];
       if (!Number.isFinite(square + x[o] + x[o + 1] + x[o + 2])) {
-        this.restore(body);
+        this.rescue(body);
         return;
       }
       if (square > MAX_SPEED * MAX_SPEED) {
@@ -342,7 +352,7 @@ class World implements Physics {
   }
 
   /** Last resort: puts the undeformed body back where it was last seen. */
-  private restore(body: Body): void {
+  private rescue(body: Body): void {
     const { x, v } = this.pool;
     const rest = body.shape.lattice.nodeRest;
     const spot = [0, 1, 2].map((k) => clamp((body.low[k] + body.high[k]) / 2, k === 1 ? 0 : -EDGE, EDGE, 0));
