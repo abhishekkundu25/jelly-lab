@@ -159,14 +159,19 @@ export function createKnife({ lab, view, audio, stage }: Bench): Tool {
       audio.knifeTap(view.pan(point));
     }
     if (s.far > -Infinity && passed > s.far + 0.02) {
-      lab.physics.releaseWelds((x, y, z) => Math.abs((x - start.x) * normal.x + (y - start.y) * normal.y + (z - start.z) * normal.z) < 0.6);
-      open(s);
-      audio.part(s.size, view.pan(point));
-      if (s.flavour) stage.splash(vec3(point), vec3(s.sweep), 0.12, s.flavour);
-      s.far = -Infinity;
+      finish(s);
       stroke = onTable ? s : null;
       trail = trail.slice(-1);
     }
+  }
+
+  function finish(s: Stroke): void {
+    const { start, normal } = s;
+    lab.physics.releaseWelds((x, y, z) => Math.abs((x - start.x) * normal.x + (y - start.y) * normal.y + (z - start.z) * normal.z) < 0.6);
+    open(s);
+    audio.part(s.size, view.pan(point));
+    if (s.flavour) stage.splash(vec3(point), vec3(s.sweep), 0.12, s.flavour);
+    s.far = -Infinity;
   }
 
   return {
@@ -210,6 +215,8 @@ export function createKnife({ lab, view, audio, stage }: Bench): Tool {
       if (stroke) this.drag(at);
     },
     lift() {
+      // The blade trails the pointer. A swipe that went all the way through counts, however fast it was.
+      if (stroke && stroke.far > -Infinity && stroke.goal > stroke.far) finish(stroke);
       pressed = false;
       stroke = null;
       speed = 0;

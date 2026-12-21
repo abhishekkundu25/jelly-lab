@@ -6,7 +6,7 @@ const MIN_NODE_MASS = 0.05;
 /** Contact points closer than this share of a cell, with the same facing, are merged. */
 const CONTACT_SPACING = 0.12;
 /** The same for the points that are tested against other bodies, which cost far more. */
-const SPARSE_SPACING = 0.7;
+const SPARSE_SPACING = 1.25;
 
 export const Against = { Table: 0, Jelly: 1, Tool: 2 } as const;
 
@@ -48,6 +48,12 @@ export class Body implements BodyState {
   readonly low = new Float64Array(3);
   readonly high = new Float64Array(3);
   topSpeed = 0;
+  /** Mean velocity, and how much the velocity of any part differs from it at most. */
+  readonly drift = new Float64Array(3);
+  spread = 0;
+  /** Result of the latest search around a point by `Contacts`. */
+  nearestVertex = -1;
+  nearestDistance = 0;
   asleep = false;
   quietTime = 0;
   calmTime = 0;
@@ -56,6 +62,8 @@ export class Body implements BodyState {
   held = false;
   /** Still joined to another piece by the rest of a cut. */
   welded = false;
+  /** How well the foot keeps air out of the film under it, 0 to 1. */
+  seal = 0;
   /** Seconds for which the foot still glides on the water that a finished cut let in. */
   slick = 0;
   /** How well each contact point stuck to the table before the cut that made this body. */

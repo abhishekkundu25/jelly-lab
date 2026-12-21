@@ -32,9 +32,8 @@ export class Pool {
   contactRestNormal = new Float64Array(0);
   contactPoint = new Float64Array(0);
   contactNormal = new Float64Array(0);
-  /** Recent push per substep on each contact point, which sets how much friction it can bear. */
+  /** Recent push per substep on each contact point from the table, which sets how much friction it can bear. */
   tableLoad = new Float64Array(0);
-  jellyLoad = new Float64Array(0);
   /** Where each contact point sticks to the table, as x and z. NaN while it is off the table. */
   tableAnchor = new Float64Array(0);
   contactArea = new Float64Array(0);
@@ -69,7 +68,6 @@ export class Pool {
     this.contactPoint = new Float64Array(3 * contacts);
     this.contactNormal = new Float64Array(3 * contacts);
     this.tableLoad = new Float64Array(contacts);
-    this.jellyLoad = new Float64Array(contacts);
     this.tableAnchor = new Float64Array(2 * contacts).fill(NaN);
     this.contactArea = new Float64Array(contacts);
     const tableGrip = new Float64Array(contacts);
