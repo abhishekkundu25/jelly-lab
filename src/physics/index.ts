@@ -356,7 +356,7 @@ class World implements Physics {
     }
   }
 
-    /** World positions of the body's contact points. */
+  /** World positions of the body's contact points. */
   private contactsOf(body: Body): Float64Array {
     return this.pool.contactPoint.subarray(3 * body.firstContact, 3 * (body.firstContact + body.contacts.length));
   }
