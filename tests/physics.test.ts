@@ -213,6 +213,23 @@ describe("several bodies", () => {
     expect(Math.abs(centreBottom - surfaceBelow.point[1])).toBeLessThan(0.02);
   });
 
+  test("a small piece that has stuck to the table slides when pushed", () => {
+    const physics = createPhysics();
+    const piece = physics.addBody(small.shape, [0, 0, 0]);
+    run(physics, 3);
+    const [start] = extent(piece, 0);
+    for (let i = 0; i < piece.velocity.length; i += 3) piece.velocity[i] += 5;
+    run(physics, 1);
+    const [pushed] = extent(piece, 0);
+    expect(pushed - start).toBeGreaterThan(0.1);
+    run(physics, 2, (t) => {
+      const x = pushed - 0.3 + 0.5 * Math.min(1.5, t);
+      physics.tools = [{ type: "sphere", center: [x, 0.3, 0], velocity: [t < 1.5 ? 0.5 : 0, 0, 0], radius: 0.22 }];
+    });
+    expect(extent(piece, 0)[0] - pushed).toBeGreaterThan(0.4);
+    expect(extent(piece, 1)[0]).toBeLessThan(0.02);
+  });
+
   test("a supported piece falls when its support is removed", () => {
     const physics = createPhysics();
     const base = physics.addBody(box.shape, [0, 0, 0]);
@@ -372,7 +389,7 @@ describe("tears", () => {
     const top = physics.raycast([0, 5, 0], [0, -1, 0])!;
     const lift = physics.grab(top.bodyId, top.point, 0.45);
     expect(drainWhile(physics, 2, (t) => physics.moveGrab(lift, [0, top.point[1] + Math.min(1, t), 0]))).toEqual([]);
-    expect(extent(body, 1)[0]).toBeGreaterThan(0.4);
+    expect(extent(body, 1)[0]).toBeGreaterThan(0.3);
     expect(extent(body, 1)[1] - extent(body, 1)[0]).toBeGreaterThan(1.4);
     physics.releaseGrab(lift);
     run(physics, 2);

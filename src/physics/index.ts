@@ -34,6 +34,9 @@ const CALM_SPEED = 0.8;
 const EDGE = 6.2;
 const EDGE_PULL = 160;
 
+/** The fastest parts of a body move about this much faster, relative to its mean, than the average part. */
+const SPREAD = 1.5;
+
 /** Share of a landing's speed that nearby resting jelly feels through the table. */
 const THUMP = 0.06;
 
@@ -222,7 +225,12 @@ class World implements Physics {
     const span = this.list.every((body) => body.topSpeed < SLOW) ? 2 * SPAN : SPAN;
     for (let done = 0; done < count; done += span) {
       const batch = Math.min(span, count - done);
-      this.updateMotion(batch * SUBSTEP);
+      if (done > 0) this.updateMotion(batch * SUBSTEP);
+      else {
+        // The contact points are still those from the end of the last step, but the app may have pushed something.
+        for (const body of this.list) if (!body.asleep) this.limitMotion(body, batch * SUBSTEP);
+        this.contacts.detectPairs(this.list, count * SUBSTEP);
+      }
       this.contacts.detect(this.list, this.tools, batch * SUBSTEP, (count - done) * SUBSTEP);
       this.wakeTouched();
       for (let i = 0; i < batch; i++) this.substep((count - done - i) * SUBSTEP);
@@ -328,6 +336,7 @@ class World implements Physics {
       if (square > top) top = square;
     }
     body.topSpeed = Math.sqrt(top);
+    measureDrift(this.pool, body);
   }
 
   /** Last resort: puts the undeformed body back where it was last seen. */
@@ -381,13 +390,13 @@ class World implements Physics {
       body.quietTime = still ? body.quietTime + elapsed : 0;
       if (!still) body.stillPosition.set(this.contactsOf(body));
     }
-    for (const body of this.list) {
-      if (body.asleep || body.quietTime < SLEEP_AFTER) continue;
-      const group = this.touching(body);
+    for (const group of this.islands()) {
       if (!group.every((b) => b.asleep || b.quietTime >= SLEEP_AFTER)) continue;
       for (const member of group) {
+        if (member.asleep) continue;
         member.asleep = true;
-        member.topSpeed = 0;
+        member.topSpeed = member.spread = 0;
+        member.drift.fill(0);
         member.velocity.fill(0);
         this.pool.v.fill(0, 3 * member.firstNode, 3 * (member.firstNode + member.nodeCount));
       }
@@ -408,25 +417,26 @@ class World implements Physics {
   }
 
   private wakeTouched(): void {
-    this.links.length = 0;
-    const add = (a: Body, b: Body) => void this.links.push([a, b]);
-    this.contacts.forEachLink(add);
-    this.welds.forEachLink(add);
-    for (const [a, b] of this.links) {
+    const { links } = this;
+    links.length = 0;
+    for (const [a, others] of this.contacts.links) for (const b of others) links.push([a, b]);
+    this.welds.forEachLink((a, b) => links.push([a, b]));
+    for (const [a, b] of links) {
       if (a.asleep && b.quietTime === 0) a.wake();
       if (b.asleep && a.quietTime === 0) b.wake();
     }
   }
 
-  private touching(body: Body): Body[] {
-    const group = [body];
-    for (const member of group) {
-      for (const [a, b] of this.links) {
-        if (a === member && !group.includes(b)) group.push(b);
-        if (b === member && !group.includes(a)) group.push(a);
-      }
+  /** Sets of bodies that touch each other, directly or through others. */
+  private islands(): Body[][] {
+    const island = new Map<Body, Body[]>();
+    for (const [a, b] of this.links) {
+      const one = island.get(a) ?? [a], two = island.get(b) ?? [b];
+      if (one === two) continue;
+      one.push(...two);
+      for (const member of one) island.set(member, one);
     }
-    return group;
+    return [...new Set(this.list.map((body) => island.get(body) ?? [body]))];
   }
 
   /** Wakes the body and its neighbours. Bodies further along are woken by the motion of these. */
@@ -489,7 +499,7 @@ class World implements Physics {
     const { pool, fresh } = this;
     this.list = [...this.bodies.values()];
     pool.rebuild(this.list, fresh);
-    this.contacts.clear();
+    this.contacts.clear(this.list.length);
     this.links.length = 0;
     this.welds.rebuild(pool, this.list);
     for (const body of this.list) {
@@ -500,4 +510,14 @@ class World implements Physics {
     for (const piece of fresh) relax(pool, piece.firstCell, piece.firstCell + piece.cellCount);
     fresh.clear();
   }
+}
+
+function measureDrift({ v }: Pool, body: Body): void {
+  const { drift, firstNode, nodeCount } = body;
+  const first = 3 * firstNode, end = first + 3 * nodeCount;
+  drift.fill(0);
+  for (let o = first; o < end; o++) drift[(o - first) % 3] += v[o] / nodeCount;
+  let sum = 0;
+  for (let o = first; o < end; o++) sum += (v[o] - drift[(o - first) % 3]) ** 2;
+  body.spread = SPREAD * Math.sqrt(sum / nodeCount);
 }

@@ -18,9 +18,19 @@ const JELLY_GIVE = 0.2;
 /** Search radius for body against body. A hash cell is twice as wide, so eight cells cover it. */
 const REACH = 0.1;
 const HASH_CELL = 2 * REACH;
-/** While everything is slower than this, contacts between bodies are searched again only at this interval. */
-const CALM_SPEED = 0.6;
-const CALM_INTERVAL = 0.045;
+/** Contacts between two bodies stay valid until they may have moved this far relative to each other. */
+const STALE_TRAVEL = 0.06;
+/** How many other bodies each contact point remembers. */
+const SLOTS = 3;
+/** Distance at which points of two bodies count as close enough to touch before the next search. */
+const NEARBY = 0.08;
+/** The last contact of a point is a good start for the next search while its overlap is below this. */
+const TRUSTED_OVERLAP = 0.03;
+/** An open contact is left alone for as long as twice the speed of its bodies plus this cannot close it. */
+const SAFE_SPEED = 2;
+const MAX_WAIT = 12;
+/** Most pairs of bodies searched per frame. */
+const MOST_SEARCHES = 140;
 const HASH_SIZE = 1 << 14;
 /** Two squared distances closer than this belong to the same closest point. */
 const SAME_POINT = 1e-9;
@@ -40,6 +50,8 @@ const SUCTION = 4000;
 /** Largest pull that the film bears, and the largest push sideways, in force per area. */
 const SUCTION_LIMIT = 1500;
 const TACK = 700;
+/** A foot with less area than this lets air in sooner, so that its film is weaker. Sideways it hardly holds. */
+const WIDE_FOOT = 1.25;
 /** The film breaks at this height. Lifted a little, it fails within PEEL_TIME, and sliding wears it off within SLIP. */
 const FILM = 0.05;
 const PEEL_TIME = 0.4;
@@ -51,6 +63,15 @@ const IMPACT_SPEED = 1.2;
 const IMPACT_INTERVAL = 0.15;
 const TOUCH_MEMORY = 0.1;
 const AGAINST_NAMES = ["table", "jelly", "tool"] as const;
+
+/** Pairs of bodies, each stored once. */
+export type Links = Map<Body, Set<Body>>;
+
+export function link(links: Links, a: Body, b: Body): void {
+  const others = links.get(a);
+  if (others) others.add(b);
+  else links.set(a, new Set([b]));
+}
 
 export class Contacts {
   readonly impacts: ImpactEvent[] = [];
@@ -65,7 +86,6 @@ export class Contacts {
   private pairNormal = new Float64Array(3 * 1024);
   private pairA: Body[] = [];
   private pairB: Body[] = [];
-  private pairContact = new Uint32Array(1024);
   /** Offset between the two points at which they stick together. */
   private pairAnchor = new Float64Array(3 * 1024);
   /**
@@ -73,9 +93,21 @@ export class Contacts {
    * between two bodies is not thrown back and forth by its two contacts.
    */
   private pairSpeed = new Float64Array(1024);
+  /** Substeps for which the points are too far apart to touch. */
+  private pairWait = new Uint8Array(1024);
+  /** Inverse masses of the two points. */
+  private pairInverse = new Float64Array(2 * 1024);
   private pairCount = 0;
-  /** Seconds since bodies were last tested against each other. */
-  private pairAge = Infinity;
+  /**
+   * Each contact point remembers the last bodies it came close to: the nearest vertex there, or -1,
+   * and the recent push per substep, which sets how much friction the contact can bear.
+   */
+  private lastBody = new Int32Array(0);
+  private lastVertex = new Int32Array(0);
+  private lastLoad = new Float64Array(0);
+  private pairSlot = new Uint32Array(1024);
+  /** For each two bodies, how far they may have moved relative to each other since they were last searched. */
+  private travel = new Float64Array(0);
 
   private toolContact = new Uint32Array(1024);
   /** Slab face as axis * 2 + (outward sign is positive ? 1 : 0). */
@@ -87,10 +119,12 @@ export class Contacts {
   private readonly hashHead = new Int32Array(HASH_SIZE);
   private hashNext = new Int32Array(4096);
   private hashVertex = new Uint32Array(4096);
-  private hashOwner = new Uint32Array(4096);
+  private hashOwner: Body[] = [];
   private hashSpot = new Float64Array(3 * 4096);
   /** For each body, the others whose bounds come close. */
   private readonly near = new Map<Body, Body[]>();
+  /** Bodies that touch or nearly do. */
+  readonly links: Links = new Map();
   private stamp = 0;
   private readonly triangle = new Float64Array(4);
   private readonly face = new Float64Array(3);
@@ -98,6 +132,7 @@ export class Contacts {
   /** Position, previous position and inverse mass of the point last evaluated by `evaluate`. */
   private readonly a = new Float64Array(7);
   private readonly b = new Float64Array(7);
+  private readonly before = new Float64Array(3);
 
   private readonly pool: Pool;
 
@@ -106,10 +141,13 @@ export class Contacts {
   }
 
   /** Forgets all contacts. Must run after any change of the pool layout. */
-  clear(): void {
+  clear(bodyCount = 0): void {
     this.clearSingles();
+    this.travel = new Float64Array(bodyCount * bodyCount).fill(Infinity);
     this.pairCount = this.pairA.length = this.pairB.length = 0;
-    this.pairAge = Infinity;
+    this.lastBody = new Int32Array(SLOTS * this.pool.contactCell.length);
+    this.lastVertex = new Int32Array(this.lastBody.length).fill(-1);
+    this.lastLoad = new Float64Array(this.lastBody.length);
   }
 
   private clearSingles(): void {
@@ -118,23 +156,15 @@ export class Contacts {
   }
 
   /**
-   * Finds everything that may touch within the next `span` seconds. `ahead` is the time from now
-   * until the tools reach the pose the app gave them.
+   * Finds what may touch the table or a tool within the next `span` seconds. `ahead` is the time from
+   * now until the tools reach the pose the app gave them.
    */
   detect(bodies: readonly Body[], tools: readonly ToolCollider[], span: number, ahead: number): void {
     this.clearSingles();
-    this.stamp++;
     for (const body of bodies) {
       if (!body.asleep) this.detectTable(body, span);
       for (const tool of tools) this.detectTool(body, tool, span, ahead);
     }
-    let fastest = 0;
-    for (const body of bodies) fastest = Math.max(fastest, body.topSpeed);
-    this.pairAge += span;
-    if (fastest < CALM_SPEED && this.pairAge < CALM_INTERVAL) return;
-    this.pairAge = 0;
-    this.pairCount = this.pairA.length = this.pairB.length = 0;
-    this.detectPairs(bodies, span);
   }
 
   /** `ahead` as in `detect`, at the end of the substep. */
@@ -147,20 +177,24 @@ export class Contacts {
   private detectTable(body: Body, span: number): void {
     const margin = FILM + 1.5 * body.topSpeed * span;
     if (body.low[1] > margin) return;
-    const { contactPoint } = this.pool;
+    const { contactPoint, contactArea, tableGrip } = this.pool;
     const end = body.firstContact + body.contacts.length;
     this.table = ensure(this.table, this.tableCount + body.contacts.length);
+    let foot = 0;
     for (let i = body.firstContact; i < end; i++) {
+      if (tableGrip[i] > 0) foot += contactArea[i];
       if (contactPoint[i * 3 + 1] > margin) continue;
       this.table[this.tableCount] = i;
       this.tableBody[this.tableCount++] = body;
     }
+    body.seal = Math.min(1, foot / WIDE_FOOT);
   }
 
   private solveTable(dt: number): void {
     const { x, prev, invMass, cells, contactCell, contactWeight, contactPoint, contactArea, tableLoad, tableAnchor, tableGrip } = this.pool;
     for (let i = 0; i < this.tableCount; i++) {
       const id = this.table[i];
+      const { welded, slick, seal } = this.tableBody[i];
       const c = contactCell[id] * 8;
       const o = id * 8;
       let y = 0;
@@ -183,12 +217,12 @@ export class Contacts {
         w += b * b * invMass[n];
       }
       let depth = Math.max(0, Math.min(-y, Math.max(0, qy - y) + TABLE_RECOVERY * dt));
-      if (y <= TOUCHING) tableGrip[id] = this.tableBody[i].welded ? tableGrip[id] : Math.min(1, tableGrip[id] + dt / FILM_TIME);
+      if (y <= TOUCHING) tableGrip[id] = welded ? tableGrip[id] : Math.min(1, tableGrip[id] + dt / FILM_TIME);
       else tableGrip[id] = Math.max(0, tableGrip[id] - dt / PEEL_TIME);
       const rise = y - Math.max(0, qy);
       if (rise > 0) {
-        const hold = SUCTION * tableGrip[id] * (1 - Math.max(0, y) / FILM) ** 2 * contactArea[id] * w * dt;
-        depth = -Math.min((rise * hold) / (1 + hold), SUCTION_LIMIT * contactArea[id] * w * dt * dt);
+        const hold = SUCTION * seal * tableGrip[id] * (1 - Math.max(0, y) / FILM) ** 2 * contactArea[id] * w * dt;
+        depth = -Math.min((rise * hold) / (1 + hold), SUCTION_LIMIT * seal * contactArea[id] * w * dt * dt);
       }
       tableLoad[id] += (Math.abs(depth) - tableLoad[id]) * LOAD_BLEND;
       if (Number.isNaN(tableAnchor[2 * id])) {
@@ -197,8 +231,8 @@ export class Contacts {
       }
       const sx = px - tableAnchor[2 * id], sz = pz - tableAnchor[2 * id + 1];
       const slide = Math.sqrt(sx * sx + sz * sz);
-      const wet = this.tableBody[i].slick > 0 ? SLICK : 1;
-      const tack = TACK * tableGrip[id] * contactArea[id] * w * dt * dt;
+      const wet = slick > 0 ? SLICK : 1;
+      const tack = TACK * seal ** 4 * tableGrip[id] * contactArea[id] * w * dt * dt;
       const hold = slide <= tack ? 1 : friction(slide, tableLoad[id] + tack / TABLE_KINETIC, wet * TABLE_STATIC, wet * TABLE_KINETIC);
       if (hold < 1) {
         tableGrip[id] = Math.max(0, tableGrip[id] - (slide * (1 - hold)) / SLIP);
@@ -308,18 +342,45 @@ export class Contacts {
     }
   }
 
-  private detectPairs(bodies: readonly Body[], span: number): void {
-    const { near, pool } = this;
-    near.clear();
-    for (const a of bodies) {
-      for (const b of bodies) {
-        if (a.id >= b.id || (a.asleep && b.asleep) || !boxesMeet(a, b, REACH)) continue;
-        near.set(a, [...(near.get(a) ?? []), b]);
-        near.set(b, [...(near.get(b) ?? []), a]);
+  /** Finds what may touch between bodies within the next `span` seconds. */
+  detectPairs(bodies: readonly Body[], span: number): void {
+    const { near, travel } = this;
+    const count = bodies.length;
+    const kept: Links = new Map();
+    const stale: number[] = [];
+    for (let i = 0; i < count; i++) {
+      for (let j = i + 1; j < count; j++) {
+        const a = bodies[i], b = bodies[j];
+        const pair = i * count + j;
+        travel[pair] += a.asleep && b.asleep ? Infinity : relativeSpeed(a, b) * span;
+        if (a.asleep && b.asleep) continue;
+        if (travel[pair] < STALE_TRAVEL) link(kept, a, b);
+        else if (boxesMeet(a, b, reachOf(a, b, span))) stale.push(pair);
       }
     }
-    if (near.size === 0) return;
+    // In a big collapse the pairs that moved the least wait for the next frame.
+    if (stale.length > MOST_SEARCHES) {
+      stale.sort((p, q) => (travel[p] === travel[q] ? 0 : travel[q] - travel[p]));
+      for (const pair of stale.splice(MOST_SEARCHES)) link(kept, bodies[Math.floor(pair / count)], bodies[pair % count]);
+    }
+    this.keepPairs((a, b) => kept.get(a)?.has(b) || kept.get(b)?.has(a) || false);
+    near.clear();
+    for (const pair of stale) {
+      const a = bodies[Math.floor(pair / count)], b = bodies[pair % count];
+      travel[pair] = 0;
+      near.set(a, [...(near.get(a) ?? []), b]);
+      near.set(b, [...(near.get(b) ?? []), a]);
+    }
+    if (near.size > 0) this.searchPairs(span);
 
+    this.links.clear();
+    for (let i = 0; i < this.pairCount; i++) link(this.links, this.pairA[i], this.pairB[i]);
+  }
+
+  /** Finds the contacts between bodies that are `near`. */
+  private searchPairs(span: number): void {
+    const { near, pool } = this;
+    this.stamp++;
     this.hashHead.fill(-1);
     let entries = 0;
     for (const [body, others] of near) {
@@ -327,59 +388,114 @@ export class Contacts {
       const total = entries + body.sparseContacts;
       this.hashNext = ensure(this.hashNext, total);
       this.hashVertex = ensure(this.hashVertex, total);
-      this.hashOwner = ensure(this.hashOwner, total);
       this.hashSpot = ensure(this.hashSpot, 3 * total);
       for (let i = 0; i < body.sparseContacts; i++) {
         const v = 3 * (body.firstContact + i);
-        if (!others.some((other) => inBox(other, p[v], p[v + 1], p[v + 2]))) continue;
-        const key = hash(Math.floor(p[v] / HASH_CELL), Math.floor(p[v + 1] / HASH_CELL), Math.floor(p[v + 2] / HASH_CELL), body.id);
+        if (!others.some((other) => inBox(other, p[v], p[v + 1], p[v + 2], 1.5 * REACH))) continue;
+        const key = hash(Math.floor(p[v] / HASH_CELL), Math.floor(p[v + 1] / HASH_CELL), Math.floor(p[v + 2] / HASH_CELL));
         for (let k = 0; k < 3; k++) this.hashSpot[3 * entries + k] = p[v + k];
         this.hashNext[entries] = this.hashHead[key];
         this.hashVertex[entries] = body.contacts[i];
-        this.hashOwner[entries] = body.id;
+        this.hashOwner[entries] = body;
         this.hashHead[key] = entries++;
       }
     }
     for (const [body, others] of near) {
       const end = body.firstContact + body.sparseContacts;
+      const reaches = others.map((other) => reachOf(body, other, span));
       for (let i = body.firstContact; i < end; i++) {
         const o = i * 3;
         const x = pool.contactPoint[o], y = pool.contactPoint[o + 1], z = pool.contactPoint[o + 2];
-        for (const other of others) {
-          if ((body.asleep && other.asleep) || !inBox(other, x, y, z)) continue;
-          const near = this.searchNearest(other, x, y, z);
-          if (near >= 0) this.addPair(body, other, near, i, x, y, z, span);
+        let searched = false;
+        for (let k = 0; k < others.length; k++) {
+          const other = others[k];
+          if (!inBox(other, x, y, z, reaches[k])) continue;
+          const slot = this.findSlot(i, other);
+          let start = slot < 0 ? -1 : this.lastVertex[slot];
+          if (slot >= 0) this.lastVertex[slot] = -1;
+          if (start < 0) {
+            if (!searched) this.searchNearest(others, x, y, z);
+            searched = true;
+            if (other.nearestVertex < 0) continue;
+            start = this.descend(other, other.nearestVertex, x, y, z);
+          }
+          this.addPair(body, other, start, i, slot, x, y, z, reaches[k]);
         }
       }
     }
   }
 
-  /** The nearest sparse contact vertex of `other`, or -1 if none is within reach. */
-  private searchNearest(other: Body, x: number, y: number, z: number): number {
+  /** Where a contact point keeps what it knows about another body, or -1. */
+  private findSlot(id: number, other: Body): number {
+    for (let slot = SLOTS * id; slot < SLOTS * (id + 1); slot++) if (this.lastBody[slot] === other.id) return slot;
+    return -1;
+  }
+
+  /** Makes room to remember another body, in place of one that is not close or pushes the least. */
+  private takeSlot(id: number, other: Body): number {
+    let slot = SLOTS * id;
+    let least = Infinity;
+    for (let i = slot; i < SLOTS * (id + 1); i++) {
+      const worth = this.lastVertex[i] < 0 ? -1 : this.lastLoad[i];
+      if (worth >= least) continue;
+      least = worth;
+      slot = i;
+    }
+    this.lastBody[slot] = other.id;
+    this.lastLoad[slot] = 0;
+    return slot;
+  }
+
+  /** Drops the contacts whose bodies fail the test. */
+  private keepPairs(keep: (a: Body, b: Body) => boolean): void {
+    let kept = 0;
+    for (let i = 0; i < this.pairCount; i++) {
+      if (!keep(this.pairA[i], this.pairB[i])) continue;
+      if (kept < i) {
+        this.pairA[kept] = this.pairA[i];
+        this.pairB[kept] = this.pairB[i];
+        this.pairSlot[kept] = this.pairSlot[i];
+        this.pairSpeed[kept] = this.pairSpeed[i];
+        this.pairWait[kept] = this.pairWait[i];
+        this.pairCells.copyWithin(2 * kept, 2 * i, 2 * i + 2);
+        this.pairInverse.copyWithin(2 * kept, 2 * i, 2 * i + 2);
+        this.pairWeights.copyWithin(16 * kept, 16 * i, 16 * i + 16);
+        this.pairNormal.copyWithin(3 * kept, 3 * i, 3 * i + 3);
+        this.pairAnchor.copyWithin(3 * kept, 3 * i, 3 * i + 3);
+      }
+      kept++;
+    }
+    this.pairCount = this.pairA.length = this.pairB.length = kept;
+  }
+
+  /** Finds the contact vertex of each body that is nearest to the point, or -1 if none is within reach. */
+  private searchNearest(bodies: readonly Body[], x: number, y: number, z: number): void {
     const { hashSpot, hashNext, hashHead, hashOwner } = this;
+    for (const body of bodies) {
+      body.nearestVertex = -1;
+      body.nearestDistance = 2 * REACH * REACH;
+    }
     const hx = Math.round(x / HASH_CELL), hy = Math.round(y / HASH_CELL), hz = Math.round(z / HASH_CELL);
-    let best = -1;
-    let nearest = 2 * REACH * REACH;
     for (let i = hx - 1; i <= hx; i++) {
       for (let j = hy - 1; j <= hy; j++) {
         for (let k = hz - 1; k <= hz; k++) {
-          for (let e = hashHead[hash(i, j, k, other.id)]; e >= 0; e = hashNext[e]) {
+          for (let e = hashHead[hash(i, j, k)]; e >= 0; e = hashNext[e]) {
             const o = 3 * e;
             const dx = hashSpot[o] - x, dy = hashSpot[o + 1] - y, dz = hashSpot[o + 2] - z;
             const distance = dx * dx + dy * dy + dz * dz;
-            if (distance >= nearest || hashOwner[e] !== other.id) continue;
-            nearest = distance;
-            best = this.hashVertex[e];
+            const owner = hashOwner[e];
+            if (distance >= owner.nearestDistance) continue;
+            owner.nearestDistance = distance;
+            owner.nearestVertex = this.hashVertex[e];
           }
         }
       }
     }
-    return best;
   }
 
-  /** Adds a contact between a contact point and the nearest surface around a vertex of another body. */
-  private addPair(body: Body, other: Body, near: number, id: number, x: number, y: number, z: number, span: number): void {
-    const { contactNormal, contactCell, contactWeight, cellWelded, jellyLoad } = this.pool;
+  /** Adds a contact between a contact point and the nearest surface around `near`, a vertex of another body. */
+  private addPair(body: Body, other: Body, near: number, id: number, slot: number, x: number, y: number, z: number, reach: number): void {
+    const { contactNormal, contactCell, contactWeight, cellWelded } = this.pool;
     const mx = contactNormal[id * 3], my = contactNormal[id * 3 + 1], mz = contactNormal[id * 3 + 2];
     const { cell, uvw } = other.shape.embedding;
     const otherCell = other.firstCell + cell[near];
@@ -389,8 +505,9 @@ export class Contacts {
     const corners = other.shape.surface.indices;
     const face = this.face;
     let nearest = Infinity;
+    let nearestTriangle = 0;
     let ia = 0, ib = 0, ic = 0, fa = 0, fb = 0, fc = 0;
-    let hub = seamless[this.descend(other, near, x, y, z)];
+    let hub = seamless[near];
     for (let step = 0; step < 4; step++) {
       let improved = false;
       for (let r = ringStart[hub]; r < ringStart[hub + 1]; r++) {
@@ -399,6 +516,7 @@ export class Contacts {
         if (this.triangle[0] >= nearest - SAME_POINT) continue;
         nearest = this.triangle[0];
         fa = this.triangle[1]; fb = this.triangle[2]; fc = this.triangle[3];
+        nearestTriangle = t;
         ia = corners[t]; ib = corners[t + 1]; ic = corners[t + 2];
         improved = true;
       }
@@ -413,7 +531,13 @@ export class Contacts {
     const atVertex = Math.max(fa, fb, fc) > 1 - 1e-6;
     hub = seamless[fa >= fb && fa >= fc ? ia : fb >= fc ? ib : ic];
     let sx = 0, sy = 0, sz = 0;
-    for (let r = ringStart[hub]; r < ringStart[hub + 1]; r++) {
+    const inside = Math.min(fa, fb, fc) > 1e-6;
+    if (inside && faceNormal(p, corners, nearestTriangle, face)) {
+      sx = face[0];
+      sy = face[1];
+      sz = face[2];
+    }
+    for (let r = ringStart[hub]; !inside && r < ringStart[hub + 1]; r++) {
       const t = ringTriangles[r] * 3;
       this.measureTriangle(other, t, x, y, z);
       if (this.triangle[0] > nearest + SAME_POINT || !faceNormal(p, corners, t, face)) continue;
@@ -445,18 +569,18 @@ export class Contacts {
       ny = sy / length;
       nz = sz / length;
     }
-    if (gap > Math.min(REACH, 0.02 + (body.topSpeed + other.topSpeed) * span)) return;
+    if (gap > reach) return;
     // Surfaces that look the same way lie side by side, like the skins of two slices. A contact that
     // already carries load is kept more readily, or points at an edge would flicker.
-    if (nx * mx + ny * my + nz * mz > (jellyLoad[id] > 0 ? 0.6 : 0.3)) return;
+    if (nx * mx + ny * my + nz * mz > (slot >= 0 && this.lastLoad[slot] > 0 ? 0.6 : 0.3)) return;
 
     this.pairCells = ensure(this.pairCells, 2 * (at + 1));
     this.pairWeights = ensure(this.pairWeights, 16 * (at + 1));
     this.pairNormal = ensure(this.pairNormal, 3 * (at + 1));
     this.pairAnchor = ensure(this.pairAnchor, 3 * (at + 1));
-    this.pairContact = ensure(this.pairContact, at + 1);
-    this.pairContact[at] = id;
     this.pairSpeed = ensure(this.pairSpeed, at + 1);
+    this.pairWait = ensure(this.pairWait, at + 1);
+    this.pairWait[at] = 0;
     this.pairCells[2 * at] = contactCell[id];
     this.pairCells[2 * at + 1] = otherCell;
     for (let k = 0; k < 8; k++) this.pairWeights[16 * at + k] = contactWeight[8 * id + k];
@@ -475,42 +599,58 @@ export class Contacts {
     this.pairNormal[3 * at] = nx;
     this.pairNormal[3 * at + 1] = ny;
     this.pairNormal[3 * at + 2] = nz;
-    this.pointVelocity(contactCell[id], this.pairWeights, 16 * at, this.a);
-    this.pointVelocity(otherCell, this.pairWeights, 16 * at + 8, this.b);
+    this.blend(this.pool.v, contactCell[id], this.pairWeights, 16 * at, this.a);
+    this.blend(this.pool.v, otherCell, this.pairWeights, 16 * at + 8, this.b);
     const closing = (this.b[0] - this.a[0]) * nx + (this.b[1] - this.a[1]) * ny + (this.b[2] - this.a[2]) * nz;
     this.pairSpeed[at] = Math.max(0, closing);
+    this.pairInverse = ensure(this.pairInverse, 2 * (at + 1));
+    this.pairInverse[2 * at] = this.inverseMass(contactCell[id], this.pairWeights, 16 * at);
+    this.pairInverse[2 * at + 1] = this.inverseMass(otherCell, this.pairWeights, 16 * at + 8);
+    if (slot < 0) slot = this.takeSlot(id, other);
+    this.pairSlot = ensure(this.pairSlot, at + 1);
+    this.pairSlot[at] = slot;
+    this.lastVertex[slot] = gap > -TRUSTED_OVERLAP ? hub : -1;
     this.pairA[at] = body;
     this.pairB[at] = other;
     this.pairCount++;
   }
 
   private solvePairs(dt: number): void {
-    const { a, b, pairWeights, pairCells, pairNormal, pairAnchor } = this;
-    const { jellyLoad } = this.pool;
+    const { a, b, before, pairWeights, pairCells, pairNormal, pairAnchor, pairInverse } = this;
+    const { x, prev } = this.pool;
+    const load = this.lastLoad;
     for (let i = 0; i < this.pairCount; i++) {
-      this.evaluate(pairCells[2 * i], pairWeights, 16 * i, a);
-      this.evaluate(pairCells[2 * i + 1], pairWeights, 16 * i + 8, b);
-      const nx = pairNormal[3 * i], ny = pairNormal[3 * i + 1], nz = pairNormal[3 * i + 2];
-      const gap = (a[0] - b[0]) * nx + (a[1] - b[1]) * ny + (a[2] - b[2]) * nz;
-      const id = this.pairContact[i];
-      if (gap > TOUCHING) {
-        jellyLoad[id] = 0;
+      if (this.pairWait[i] > 0) {
+        this.pairWait[i]--;
         continue;
       }
+      this.blend(x, pairCells[2 * i], pairWeights, 16 * i, a);
+      this.blend(x, pairCells[2 * i + 1], pairWeights, 16 * i + 8, b);
+      const nx = pairNormal[3 * i], ny = pairNormal[3 * i + 1], nz = pairNormal[3 * i + 2];
+      const gap = (a[0] - b[0]) * nx + (a[1] - b[1]) * ny + (a[2] - b[2]) * nz;
+      const slot = this.pairSlot[i];
       const bodyA = this.pairA[i], bodyB = this.pairB[i];
-      const wa = bodyA.asleep ? 0 : a[6], wb = bodyB.asleep ? 0 : b[6];
+      if (gap > TOUCHING) {
+        load[slot] = 0;
+        this.pairWait[i] = Math.min(MAX_WAIT, gap / (dt * (SAFE_SPEED + 2 * relativeSpeed(bodyA, bodyB))));
+        continue;
+      }
+      const wa = bodyA.asleep ? 0 : pairInverse[2 * i], wb = bodyB.asleep ? 0 : pairInverse[2 * i + 1];
       if (wa + wb === 0) continue;
-      const normal = (a[0] - a[3] - b[0] + b[3]) * nx + (a[1] - a[4] - b[1] + b[4]) * ny + (a[2] - a[5] - b[2] + b[5]) * nz;
+      this.blend(prev, pairCells[2 * i], pairWeights, 16 * i, before);
+      let normal = gap - before[0] * nx - before[1] * ny - before[2] * nz;
+      this.blend(prev, pairCells[2 * i + 1], pairWeights, 16 * i + 8, before);
+      normal += before[0] * nx + before[1] * ny + before[2] * nz;
       const overlap = Math.max(0, -gap);
       const depth = Math.min(overlap, this.pairSpeed[i] * dt + Math.min(JELLY_RECOVERY * dt, JELLY_GIVE * overlap));
       this.pairSpeed[i] = Math.max(0, this.pairSpeed[i] - depth / dt);
-      jellyLoad[id] += (depth - jellyLoad[id]) * LOAD_BLEND;
+      load[slot] += (depth - load[slot]) * LOAD_BLEND;
       let sx = a[0] - b[0] - pairAnchor[3 * i], sy = a[1] - b[1] - pairAnchor[3 * i + 1], sz = a[2] - b[2] - pairAnchor[3 * i + 2];
       const along = sx * nx + sy * ny + sz * nz;
       sx -= along * nx;
       sy -= along * ny;
       sz -= along * nz;
-      const hold = friction(Math.sqrt(sx * sx + sy * sy + sz * sz), jellyLoad[id], JELLY_STATIC, JELLY_KINETIC);
+      const hold = friction(Math.sqrt(sx * sx + sy * sy + sz * sz), load[slot], JELLY_STATIC, JELLY_KINETIC);
       if (hold < 1) {
         pairAnchor[3 * i] += sx * (1 - hold);
         pairAnchor[3 * i + 1] += sy * (1 - hold);
@@ -527,13 +667,6 @@ export class Contacts {
     }
   }
 
-  /** Calls `visit` for every pair of bodies that currently have a potential contact. */
-  forEachLink(visit: (a: Body, b: Body) => void): void {
-    for (let i = 0; i < this.pairCount; i++) {
-      if (i === 0 || this.pairA[i] !== this.pairA[i - 1] || this.pairB[i] !== this.pairB[i - 1]) visit(this.pairA[i], this.pairB[i]);
-    }
-  }
-
   private record(body: Body, against: number, speed: number, x: number, y: number, z: number): void {
     if (body.sinceTouch[against] > TOUCH_MEMORY && speed > IMPACT_SPEED && body.sinceImpact > IMPACT_INTERVAL) {
       body.sinceImpact = 0;
@@ -547,26 +680,26 @@ export class Contacts {
     const { ringStart, ringTriangles, seamless, surfacePosition: p } = body;
     const { indices } = body.shape.surface;
     this.place(body, vertex);
-    let distance = Infinity;
+    let distance = (p[3 * vertex] - x) ** 2 + (p[3 * vertex + 1] - y) ** 2 + (p[3 * vertex + 2] - z) ** 2;
+    let hub = seamless[vertex];
     for (let step = 0; step < MAX_WALK; step++) {
-      let next = vertex;
-      const ring = seamless[vertex];
-      for (let r = ringStart[ring]; r < ringStart[ring + 1]; r++) {
-        for (let k = 0; k < 3; k++) {
-          const v = indices[ringTriangles[r] * 3 + k];
-          const o = v * 3;
-          this.place(body, v);
-          const d = (p[o] - x) ** 2 + (p[o + 1] - y) ** 2 + (p[o + 2] - z) ** 2;
-          if (d < distance) {
-            distance = d;
-            next = v;
-          }
+      let next = hub;
+      for (let r = ringStart[hub]; r < ringStart[hub + 1]; r++) {
+        // The mesh is closed, so the corners that follow the hub are all of its neighbours.
+        const t = ringTriangles[r] * 3;
+        const v = seamless[indices[t]] === hub ? indices[t + 1] : seamless[indices[t + 1]] === hub ? indices[t + 2] : indices[t];
+        this.place(body, v);
+        const o = v * 3;
+        const d = (p[o] - x) ** 2 + (p[o + 1] - y) ** 2 + (p[o + 2] - z) ** 2;
+        if (d < distance) {
+          distance = d;
+          next = v;
         }
       }
-      if (next === vertex) break;
-      vertex = next;
+      if (next === hub) break;
+      hub = seamless[next];
     }
-    return vertex;
+    return hub;
   }
 
   /** Writes the closest point of a triangle to `this.triangle`. */
@@ -588,13 +721,28 @@ export class Contacts {
     pointInCell(this.pool.x, this.pool.cells, body.firstCell + cell[vertex], uvw[o], uvw[o + 1], uvw[o + 2], body.surfacePosition, o);
   }
 
-  private pointVelocity(cell: number, weights: Float64Array, at: number, out: Float64Array): void {
-    const { v, cells } = this.pool;
-    out[0] = out[1] = out[2] = 0;
+  /** The value of a node quantity at a point of a cell. */
+  private blend(of: Float64Array, cell: number, weights: Float64Array, at: number, out: Float64Array): void {
+    const { cells } = this.pool;
+    const c = cell * 8;
+    let px = 0, py = 0, pz = 0;
     for (let k = 0; k < 8; k++) {
-      const n = cells[cell * 8 + k] * 3;
-      for (let axis = 0; axis < 3; axis++) out[axis] += weights[at + k] * v[n + axis];
+      const i = cells[c + k] * 3;
+      const b = weights[at + k];
+      px += b * of[i];
+      py += b * of[i + 1];
+      pz += b * of[i + 2];
     }
+    out[0] = px;
+    out[1] = py;
+    out[2] = pz;
+  }
+
+  private inverseMass(cell: number, weights: Float64Array, at: number): number {
+    const { cells, invMass } = this.pool;
+    let sum = 0;
+    for (let k = 0; k < 8; k++) sum += weights[at + k] ** 2 * invMass[cells[cell * 8 + k]];
+    return sum;
   }
 
   private evaluate(cell: number, weights: Float64Array, at: number, out: Float64Array): void {
@@ -650,14 +798,24 @@ export function boxesMeet(a: Body, b: Body, margin: number): boolean {
   return true;
 }
 
-function inBox({ low, high }: Body, x: number, y: number, z: number): boolean {
+function inBox({ low, high }: Body, x: number, y: number, z: number, margin: number): boolean {
   return (
-    x > low[0] - REACH && x < high[0] + REACH && y > low[1] - REACH && y < high[1] + REACH && z > low[2] - REACH && z < high[2] + REACH
+    x > low[0] - margin && x < high[0] + margin && y > low[1] - margin && y < high[1] + margin && z > low[2] - margin && z < high[2] + margin
   );
 }
 
-function hash(i: number, j: number, k: number, body: number): number {
-  return ((Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ Math.imul(k, 83492791) ^ Math.imul(body, 39916801)) >>> 0) & (HASH_SIZE - 1);
+function reachOf(a: Body, b: Body, span: number): number {
+  return Math.min(REACH, NEARBY + relativeSpeed(a, b) * span);
+}
+
+/** Bound on the speed of any part of one body relative to any part of the other. */
+function relativeSpeed(a: Body, b: Body): number {
+  const x = a.drift[0] - b.drift[0], y = a.drift[1] - b.drift[1], z = a.drift[2] - b.drift[2];
+  return Math.sqrt(x * x + y * y + z * z) + a.spread + b.spread;
+}
+
+function hash(i: number, j: number, k: number): number {
+  return ((Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ Math.imul(k, 83492791)) >>> 0) & (HASH_SIZE - 1);
 }
 
 function finite(v: ArrayLike<number>): boolean {
