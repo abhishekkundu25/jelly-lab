@@ -45,6 +45,8 @@ export interface Stage {
 const LAYERS = 3;
 const BLOOM_LEVELS = 5;
 const NOTHING_IN_FRONT = 100;
+/** Below this the browser scales the canvas down, which smooths glossy edges. */
+const MIN_PIXEL_RATIO = 1.5;
 const VERTICAL_FOV = 28;
 /** At the default distance this much table must fit across, whatever the aspect. */
 const MIN_HORIZONTAL_TANGENT = 0.225;
@@ -155,6 +157,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   shared.uOpaqueDepth.value = opaque.depthTexture;
   shared.uMirror.value = mirror.texture;
 
+  let lastPicture = floatTarget(1, 1);
   const layers: Layer[] = Array.from({ length: LAYERS }, (_, i) => ({
     front: floatTarget(1, 1, { depthBuffer: true, count: 2 }),
     back: floatTarget(1, 1, { depthBuffer: true, count: 2 }),
@@ -162,7 +165,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     shade: new ScreenPass(`${tableChunk}\n${jellyFragment}`, {
       ...shared,
       uFrontNormal: { value: null }, uFrontRest: { value: null }, uBackNormal: { value: null }, uBackRest: { value: null },
-      uNextFront: { value: nothing }, uScene: { value: null },
+      uNextFront: { value: nothing }, uPicture: { value: null }, uScene: { value: null },
     }),
   }));
   layers.forEach((layer, i) => {
@@ -179,7 +182,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   let bodiesMoved = true;
   let focus: number | null = null;
 
-  function resize(width: number, height: number, pixelRatio: number): void {
+  function resize(width: number, height: number, wantedRatio: number): void {
+    const pixelRatio = Math.max(wantedRatio, MIN_PIXEL_RATIO);
     renderer.setPixelRatio(1);
     const w = Math.max(1, Math.round(width * pixelRatio));
     const h = Math.max(1, Math.round(height * pixelRatio));
@@ -193,10 +197,10 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     shared.uTargetSize.value.set(w, h);
     shared.uAspect.value = w / h;
 
-    const innerScale = pixelRatio >= 1.5 ? 0.5 : 1;
+    const innerScale = 0.5;
     const iw = Math.ceil(w * innerScale), ih = Math.ceil(h * innerScale);
     const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
-    for (const target of [opaque, graded, layers[0]!.front, layers[0]!.color]) target.setSize(w, h);
+    for (const target of [opaque, graded, lastPicture, layers[0]!.front, layers[0]!.color]) target.setSize(w, h);
     for (const target of [behind, ...layers.map((l) => l.back), ...layers.slice(1).flatMap((l) => [l.front, l.color])]) target.setSize(iw, ih);
     for (const target of [mirror, soft]) target.setSize(hw, hh);
     bloom.forEach((target, i) => target.setSize(Math.max(1, w >> (i + 1)), Math.max(1, h >> (i + 1))));
@@ -280,9 +284,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     }
     copy.uniforms.uSource!.value = opaque.texture;
     copy.draw(renderer, behind);
+    [lastPicture, layers[0]!.color] = [layers[0]!.color, lastPicture];
     for (let i = LAYERS - 1; i >= 0; i--) {
       const layer = layers[i]!;
       if (i === 0) layer.shade.uniforms.uNextFront!.value = layers[1]!.front.textures[0];
+      layer.shade.uniforms.uPicture!.value = lastPicture.texture;
       layer.shade.draw(renderer, layer.color);
     }
   }
@@ -369,7 +375,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       tableMesh.material.dispose();
       for (const material of [mirrorMaterial, firstFront, nextFront, nextBack]) material.dispose();
       for (const pass of [backdrop, copy, bloomDown, bloomUp, lens, grade, antialias, ...layers.map((l) => l.shade)]) pass.dispose();
-      for (const target of [opaque, behind, mirror, soft, graded, stone, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.color])]) target.dispose();
+      for (const target of [opaque, lastPicture, behind, mirror, soft, graded, stone, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.color])]) target.dispose();
       nothing.dispose();
       tools.dispose();
       lights.dispose();

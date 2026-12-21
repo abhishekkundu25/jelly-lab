@@ -3,6 +3,7 @@ out vec4 outColor;
 uniform int uFace;
 uniform vec3 uToKey;
 uniform float uWindow;
+uniform bool uTableBelow;
 
 float box(vec2 p, vec2 centre, vec2 halfSize, float soft) {
   vec2 q = abs(p - centre) - halfSize;
@@ -28,7 +29,7 @@ vec3 floorBelow(vec3 d) {
 void main() {
   vec3 d = normalize(faceDirection(vUv, uFace));
   float up = d.y;
-  vec3 wall = mix(vec3(0.40, 0.37, 0.335), vec3(0.62, 0.60, 0.575), smoothstep(-0.05, 0.55, up));
+  vec3 wall = mix(vec3(0.56, 0.50, 0.43), vec3(0.76, 0.72, 0.66), smoothstep(-0.05, 0.55, up));
   vec3 color = mix(wall, vec3(0.86, 0.865, 0.87), smoothstep(0.5, 0.8, up));
 
   vec3 wallNormal = normalize(vec3(uToKey.x, 0.0, uToKey.z));
@@ -36,11 +37,14 @@ void main() {
   float facing = dot(d, wallNormal);
 
   color *= 0.78 + 0.22 * smoothstep(-0.9, 0.9, -facing);
-  color *= 1.0 - 0.45 * exp(-pow((up - 0.02) / 0.16, 2.0));
+  color *= 1.0 - 0.3 * exp(-pow((up - 0.02) / 0.16, 2.0));
 
   if (facing > 0.05) {
     vec2 p = vec2(dot(d, wallRight), d.y) / facing;
     vec3 sky = mix(vec3(1.0, 0.97, 0.90) * 0.55, vec3(0.93, 0.97, 1.0), smoothstep(0.35, 1.15, p.y));
+    float leaves = noise3(vec3(p * 5.0, 1.0)) * 0.6 + noise3(vec3(p * 13.0, 5.0)) * 0.4;
+    float garden = smoothstep(-0.10, 0.10, 0.62 + 0.45 * (leaves - 0.5) + 0.12 * sin(p.x * 3.0) - p.y);
+    sky = mix(sky, vec3(0.23, 0.27, 0.18) * (0.35 + 0.9 * leaves), garden * 0.85);
     float glow = exp(-2.2 * length((p - vec2(0.0, 0.85)) * vec2(1.0, 0.75)));
     color += glow * vec3(0.9, 0.86, 0.8);
     color = mix(color, sky * uWindow, panes(p, vec2(0.0, 0.86), vec2(0.40, 0.56)));
@@ -51,6 +55,7 @@ void main() {
     color = mix(color, vec3(9.0, 8.7, 8.2), box(p, vec2(0.3, 0.95), vec2(0.42, 0.5), 0.05));
   }
 
-  color = mix(floorBelow(d), color, smoothstep(-0.2, -0.02, up));
+  vec3 below = uTableBelow ? vec3(0.74, 0.72, 0.69) : floorBelow(d);
+  color = mix(below, color, smoothstep(-0.2, -0.02, up));
   outColor = vec4(color, 1.0);
 }

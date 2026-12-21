@@ -34,10 +34,10 @@ export interface Room {
 }
 
 export function createRoom(renderer: THREE.WebGLRenderer): Room {
-  const room = (size: number, window: number) =>
-    bakeCube(renderer, size, environmentFragment, { uToKey: { value: TO_KEY }, uWindow: { value: window } });
-  const cube = room(1024, 30);
-  const dim = room(256, 9);
+  const room = (size: number, window: number, tableBelow: boolean) =>
+    bakeCube(renderer, size, environmentFragment, { uToKey: { value: TO_KEY }, uWindow: { value: window }, uTableBelow: { value: tableBelow } });
+  const cube = room(1024, 30, false);
+  const dim = room(256, 9, true);
   const soft = bakeCube(renderer, 64, softenFragment, { uSource: { value: dim.texture } });
   const pmrem = new THREE.PMREMGenerator(renderer);
   const prefiltered = pmrem.fromCubemap(dim.texture);

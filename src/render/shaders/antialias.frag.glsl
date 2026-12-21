@@ -11,7 +11,7 @@ vec3 smoothEdge(vec2 uv, vec2 t) {
   float high = max(m.a, max(max(n, s), max(e, w)));
   float low = min(m.a, min(min(n, s), min(e, w)));
   float range = high - low;
-  if (range < max(0.03, high * 0.09)) return m.rgb;
+  if (range < max(0.015, high * 0.035)) return m.rgb;
   float nw = lumaAt(uv + vec2(-t.x, t.y)), ne = lumaAt(uv + t);
   float sw = lumaAt(uv - t), se = lumaAt(uv + vec2(t.x, -t.y));
   float acrossY = abs(nw + sw - 2.0 * w) + 2.0 * abs(n + s - 2.0 * m.a) + abs(ne + se - 2.0 * e);

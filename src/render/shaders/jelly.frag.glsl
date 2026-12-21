@@ -10,6 +10,7 @@ uniform sampler2D uBackRest;
 uniform sampler2D uNextFront;
 uniform sampler2D uOpaqueDepth;
 uniform sampler2D uScene;
+uniform sampler2D uPicture; // the previous finished frame, for pieces that stand beside this one
 uniform sampler2D uLightNear;
 uniform sampler2D uLightDepth;
 uniform mat4 uViewProjection;
@@ -58,12 +59,18 @@ struct Hit {
   bool table;
 };
 
+// A ray well behind a thin tool has passed it on the way, so only the space just behind counts.
+bool behindTool(float z, vec2 uv) {
+  float depth = z - opaqueZ(uv);
+  return depth > 0.0 && depth < 0.22;
+}
+
 bool insideJelly(vec3 p, out vec2 uv, out float z) {
   uv = project(p);
   z = zOf(p);
   return z < textureLod(uBackNormal, uv, 0.0).w
-    && z > textureLod(uFrontNormal, uv, 0.0).w - 0.004
-    && z < opaqueZ(uv) + 0.01;
+    && z > textureLod(uFrontNormal, uv, 0.0).w - 0.009
+    && !behindTool(z, uv);
 }
 
 Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
@@ -93,7 +100,7 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
   z = zOf(hit.point);
   vec4 back = textureLod(uBackNormal, uv, 0.0);
   vec4 front = textureLod(uFrontNormal, uv, 0.0);
-  hit.solid = z > opaqueZ(uv) - 0.03 && !hit.table;
+  hit.solid = !hit.table && behindTool(z + 0.02, uv);
   bool throughBack = back.w > -50.0 && abs(z - back.w) <= abs(z - front.w);
   vec3 n = throughBack ? back.xyz : front.xyz;
   hit.rest = throughBack ? textureLod(uBackRest, uv, 0.0).xyz : textureLod(uFrontRest, uv, 0.0).xyz;
@@ -105,9 +112,9 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
 
 // Colour carried by a ray in open air: a neighbouring piece or tool if the ray meets one on screen,
 // otherwise table and room.
-vec3 traceOutside(vec3 origin, vec3 dir, float blur) {
+vec3 traceOutside(vec3 origin, vec3 dir, float blur, float roomBlur) {
   float t = 0.06;
-  for (int i = 0; i < 7; i++) {
+  for (int i = 0; i < 8; i++) {
     vec3 p = origin + dir * t;
     if (p.y < 0.0) break;
     vec2 uv = project(p);
@@ -117,11 +124,13 @@ vec3 traceOutside(vec3 origin, vec3 dir, float blur) {
     float next = textureLod(uNextFront, uv, 0.0).w;
     float surface = min(solid, next);
     bool isTable = solid <= next && p.y < 0.35 && solid - z > -0.02 && z - solid < 0.02;
-    if (z > surface && z - surface < 0.25 + t * 0.6 && !isTable)
-      return textureLod(uScene, uv, blur + t * blur).rgb;
-    t *= 1.55;
+    float thick = 0.25 + t * 0.6;
+    if (z > surface && z - surface < thick && !isTable) return textureLod(uScene, uv, blur + t * blur).rgb;
+    float beside = textureLod(uFrontNormal, uv, 0.0).w;
+    if (t > 0.1 && z > beside + 0.02 && z - beside < thick) return min(textureLod(uPicture, uv, 0.0).rgb, vec3(6.0));
+    t *= 1.5;
   }
-  return surroundings(origin, dir, blur * 1.5 + 0.5);
+  return surroundings(origin, dir, roomBlur);
 }
 
 vec3 microNormal(vec3 n, vec3 rest, int kind, vec3 view) {
@@ -134,9 +143,9 @@ vec3 microNormal(vec3 n, vec3 rest, int kind, vec3 view) {
   vec3 side = cross(n, up);
   if (kind == 1) {
     float height = rest.y + 0.03 * noise3(rest * 2.0);
-    float chatter = noise3(vec3(height * 34.0, dot(rest, vec3(0.7, 0.0, 0.7)) * 0.7, 3.0)) - 0.5;
-    float fine = noise3(vec3(height * 120.0, dot(rest, vec3(0.7, 0.0, 0.7)) * 1.4, 9.0)) - 0.5;
-    return normalize(n + up * (0.022 * chatter + 0.012 * fine));
+    float chatter = noise3(vec3(height * 7.0, dot(rest, vec3(0.7, 0.0, 0.7)) * 0.7, 3.0)) - 0.5;
+    float fine = noise3(vec3(height * 70.0, dot(rest, vec3(0.7, 0.0, 0.7)) * 0.5, 9.0)) - 0.5;
+    return normalize(n + up * (0.012 * chatter + 0.0016 * fine));
   }
   vec2 bump = vec2(0.0);
   float scale = 5.0, amount = 0.34;
@@ -175,8 +184,10 @@ float phaseHg(float c, float g) {
 
 vec3 scatterAlong(vec3 origin, vec3 dir, float len, Medium m, int steps, float jitter) {
   vec3 total = m.absorb + m.scatter;
-  vec3 softened = m.absorb + 0.22 * m.scatter;
+  vec3 softened = m.absorb + 0.16 * m.scatter;
   float phase = mix(phaseHg(dot(dir, uToKey), m.anisotropy), 1.0 / (4.0 * PI), 0.35);
+  vec3 albedo = m.scatter / total;
+  vec3 rescattered = 1.0 + 0.5 * albedo * albedo;
   vec3 sum = vec3(0.0);
   float previous = 0.0;
   for (int i = 0; i < steps; i++) {
@@ -185,7 +196,7 @@ vec3 scatterAlong(vec3 origin, vec3 dir, float len, Medium m, int steps, float j
     float t = mix(previous, next, jitter);
     vec3 p = origin + dir * t;
     vec3 sky = SKY * exp(-softened * min(t, len - t) * 1.2);
-    vec3 source = m.scatter * (lightInside(p, softened, phase) + sky);
+    vec3 source = m.scatter * rescattered * (lightInside(p, softened, phase) + sky);
     sum += source * exp(-total * t) * (next - previous);
     previous = next;
   }
@@ -255,15 +266,16 @@ void main() {
   vec3 smoothNormal = normalize(front.xyz);
   if (dot(smoothNormal, view) > -0.03) smoothNormal = normalize(smoothNormal - (dot(smoothNormal, view) + 0.03) * view);
   vec3 normal = microNormal(smoothNormal, frontRest.xyz, kind, view);
-  if (dot(normal, view) > -0.03) normal = normalize(normal - (dot(normal, view) + 0.03) * view);
+  if (dot(normal, view) > -0.06) normal = normalize(normal - (dot(normal, view) + 0.06) * view);
 
   float cosView = -dot(normal, view);
   float reflectance = fresnel(cosView, IOR);
 
   vec3 mirrored = reflect(view, normal);
   float gloss = kind == 2 ? 1.5 : kind == 1 ? 0.0 : 0.6;
-  vec3 reflection = surroundings(point, mirrored, gloss);
-  reflection += 0.05 * textureLod(uEnvironment, mirrored, 5.5).rgb / max(reflectance, 0.02) * 0.25;
+  float turn = 2.0 * max(length(dFdx(front.xyz)), length(dFdy(front.xyz)));
+  gloss = max(gloss, log2(max(turn, 1e-5) * 650.0));
+  vec3 reflection = traceOutside(point + smoothNormal * 0.01, mirrored, 0.0, gloss);
 
   vec3 inward = refract(view, normal, 1.0 / IOR);
   float straight = max(texture(uBackNormal, vUv).w - front.w, 0.0);
@@ -287,7 +299,7 @@ void main() {
     float inner = fresnel(cosExit, 1.0 / IOR);
     vec3 leaving = refract(inward, -exitNormal, IOR);
     beyond = vec3(0.0);
-    if (inner < 0.995) beyond = (1.0 - inner) * traceOutside(hit.point, leaving, blur);
+    if (inner < 0.995) beyond = (1.0 - inner) * traceOutside(hit.point, leaving, blur, blur * 1.5 + 0.5);
     if (inner > 0.04) {
       vec3 bounced = reflect(inward, exitNormal);
       Hit second = traceInside(hit.point - exitNormal * 0.01, bounced, 2.4, 9);

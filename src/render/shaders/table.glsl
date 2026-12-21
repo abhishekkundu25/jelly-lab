@@ -21,7 +21,7 @@ vec3 ambientAt(vec2 xz) { return texture(uAmbientMap, regionUv(xz)).rgb; }
 vec3 stoneAlbedo(vec2 xz, float bias) {
   vec3 fine = texture(uStone, xz / STONE_SIZE, bias).rgb;
   vec3 broad = texture(uStone, xz.yx / (STONE_SIZE * 2.7) + 0.37, bias + 3.0).rgb;
-  return fine * (0.52 + 0.3 * broad);
+  return fine * (0.60 + 0.2 * broad);
 }
 
 // xyz: absorbance left by the juice, w: wetness

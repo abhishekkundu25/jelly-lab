@@ -111,6 +111,17 @@ function grip(length: number, width: number, depth: number, swell: number): THRE
   return geometry;
 }
 
+/** Unit sphere below that flows into a slightly narrower sleeve above. */
+function fingertipGeometry(): THREE.BufferGeometry {
+  const profile: THREE.Vector2[] = [];
+  for (let i = 0; i <= 28; i++) {
+    const a = (i / 28) * 1.75;
+    profile.push(new THREE.Vector2(Math.sin(a), -Math.cos(a)));
+  }
+  for (const [x, y] of [[0.955, 0.4], [0.92, 0.7], [0.885, 1.1], [0.86, 1.45], [0.82, 1.56], [0.74, 1.61], [0, 1.62]]) profile.push(new THREE.Vector2(x, y));
+  return new THREE.LatheGeometry(profile, 56);
+}
+
 function plateGeometry(): THREE.BufferGeometry {
   const w = 0.42, l = 0.62, r = 0.12;
   const shape = new THREE.Shape();
@@ -163,10 +174,8 @@ export class Tools {
       return object;
     };
 
-    this.fingertip = mesh(new THREE.SphereGeometry(1, 48, 32), silicone, this.finger);
-    const cuff = new THREE.LatheGeometry([[0.0, 0.0], [0.985, 0.1], [0.93, 0.6], [0.8, 1.2], [0.72, 1.55], [0.66, 1.62], [0, 1.62]].map(([x, y]) => new THREE.Vector2(x, y)), 48);
-    mesh(cuff, silicone, this.finger);
-    mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.22, 40).translate(0, 1.7, 0), steel, this.finger);
+    this.fingertip = mesh(fingertipGeometry(), silicone, this.finger);
+    mesh(new THREE.CylinderGeometry(0.66, 0.66, 0.26, 40).translate(0, 1.7, 0), steel, this.finger);
     mesh(grip(11, 1.15, 1.15, 0.12).translate(0, 1.75, 0), pale, this.finger);
 
     this.blade = mesh(new THREE.BufferGeometry(), polished, this.knife);

@@ -7,7 +7,7 @@ uniform float uAspect;
 
 float film(float x) {
   x = max(x, 0.0);
-  float toe = x * x / (x + 0.022);
+  float toe = x * x / (x + 0.06);
   return toe < 0.56 ? toe : 0.56 + 0.44 * (1.0 - exp(-(toe - 0.56) / 0.44));
 }
 
@@ -33,6 +33,6 @@ void main() {
   c = mix(c, texture(uBloom, vUv).rgb, 0.03);
   vec2 q = (vUv - 0.5) * vec2(min(uAspect, 1.5), 1.0);
   c *= 1.0 - 0.32 * smoothstep(0.1, 0.95, dot(q, q));
-  vec3 mapped = encode(clamp(toneMap(c * 1.06), 0.0, 1.0));
+  vec3 mapped = encode(clamp(toneMap(c * 1.13), 0.0, 1.0));
   outColor = vec4(mapped, luminance(mapped));
 }

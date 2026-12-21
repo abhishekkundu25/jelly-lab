@@ -40,9 +40,9 @@ void main() {
   float fade = smoothstep(0.35, 0.7, fbm(uv, 3.0, 41.0, 4));
   float veins = vein(uv, 3.0, 51.0, 0.012) * fade + 0.5 * vein(uv, 5.0, 61.0, 0.007) * (1.0 - fade);
 
-  vec3 albedo = mix(vec3(0.72, 0.70, 0.665), vec3(0.85, 0.84, 0.815), smoothstep(0.25, 0.75, cloud));
+  vec3 albedo = mix(vec3(0.70, 0.665, 0.61), vec3(0.88, 0.86, 0.825), smoothstep(0.25, 0.75, cloud));
   albedo *= 0.965 + 0.07 * grain;
-  albedo = mix(albedo, vec3(0.53, 0.505, 0.47), 0.34 * veins);
-  albedo = mix(albedo, vec3(0.50, 0.46, 0.41), 0.28 * speck);
+  albedo = mix(albedo, vec3(0.50, 0.45, 0.39), 0.5 * veins);
+  albedo = mix(albedo, vec3(0.52, 0.47, 0.41), 0.16 * speck);
   outColor = vec4(albedo, clamp(0.5 + (grain - 0.5) * 0.8 + 0.25 * veins, 0.0, 1.0));
 }

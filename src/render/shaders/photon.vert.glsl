@@ -13,7 +13,7 @@ out vec3 vEnergy;
 flat out float vRadius;
 
 const float IOR = 1.36;
-const float SCATTERED = 0.5;
+const float SCATTERED = 0.45;
 
 vec2 toUv(vec3 p) {
   vec2 ground = p.xz - uLight.xz / uLight.y * p.y;
@@ -61,8 +61,14 @@ void main() {
 
   if (scattered) {
     float height = max(texture(uFar, uv).w, 0.0);
-    vec2 gathered = ground - normalize(near.xyz).xz * 0.55 * max(near.w - height, 0.0);
-    place(gathered, 0.05 + 0.16 * min(near.w * 0.5 + height, 1.2), SCATTERED * pow(passed, vec3(0.55)) * skim, grid);
+    vec2 lean = vec2(0.0);
+    for (int i = 0; i < 12; i++) {
+      float a = float(i) * 2.399963;
+      vec2 o = vec2(cos(a), sin(a)) * sqrt((float(i) + 0.5) / 12.0) * 0.4 / (2.0 * uRegion.z);
+      lean += texture(uNear, uv + o).xz / 12.0;
+    }
+    vec2 gathered = ground - lean * 0.42 * max(near.w - height, 0.0);
+    place(gathered, 0.1 + 0.24 * min(near.w * 0.5 + height, 1.2), 0.95 * pow(passed, vec3(0.33)) * smoothstep(0.0, 0.62, facing), grid);
     return;
   }
 
