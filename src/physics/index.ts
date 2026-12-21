@@ -22,7 +22,7 @@ const SLOW = 3;
 const MAX_SPEED = 45;
 
 /**
- * A body whose nodes all stay within this distance for this long counts as resting. The distance
+ * A body whose visible surface stays within this distance for this long counts as resting. The distance
  * grows with every second without real motion, so that nothing trembles in a contact forever.
  */
 const STILL_DISTANCE = 0.004;
@@ -328,7 +328,7 @@ class World implements Physics {
       body.calmTime = body.topSpeed < CALM_SPEED ? body.calmTime + elapsed : 0;
       const still = !body.held && body.sinceTouch[Against.Tool] > 2 * elapsed && !this.hasMoved(body);
       body.quietTime = still ? body.quietTime + elapsed : 0;
-      if (!still) body.stillPosition.set(body.position);
+      if (!still) body.stillPosition.set(this.contactsOf(body));
     }
     for (const body of this.list) {
       if (body.asleep || body.quietTime < SLEEP_AFTER) continue;
@@ -343,7 +343,14 @@ class World implements Physics {
     }
   }
 
-    private hasMoved({ position, stillPosition, calmTime }: Body): boolean {
+    /** World positions of the body's contact points. */
+  private contactsOf(body: Body): Float64Array {
+    return this.pool.contactPoint.subarray(3 * body.firstContact, 3 * (body.firstContact + body.contacts.length));
+  }
+
+  private hasMoved(body: Body): boolean {
+    const { stillPosition, calmTime } = body;
+    const position = this.contactsOf(body);
     const limit = STILL_DISTANCE + STILL_GROWTH * Math.min(4, calmTime);
     for (let i = 0; i < position.length; i++) if (Math.abs(position[i] - stillPosition[i]) > limit) return true;
     return false;

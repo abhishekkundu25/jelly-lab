@@ -26,11 +26,12 @@ export function solveCells(
   stiffness: Stiffness,
   dt: number,
 ): void {
-  const { x, prev, invMass, cells, cellVolume, creep } = pool;
+  const { x, prev, invMass, cells, cellVolume, cellDrag, creep } = pool;
   const { shear, bulk } = stiffness;
   const delayed = 2 * stiffness.slow;
   const follow = dt / CREEP_TIME;
-  const viscous = (2 * stiffness.viscosity) / dt;
+  const evenViscous = (2 * stiffness.viscosity) / dt;
+  const dragged = (2 * shear) / dt;
   const g = 1 / (4 * cellSize);
 
   for (let cell = start; cell < end; cell++) {
@@ -96,6 +97,7 @@ export function solveCells(
     const suu = Fux * Fux + Fuy * Fuy + Fuz * Fuz, svv = Fvx * Fvx + Fvy * Fvy + Fvz * Fvz;
     const sww = Fwx * Fwx + Fwy * Fwy + Fwz * Fwz;
     // Dividing by the squared stretch keeps the frozen linearisation stable at large strain.
+    const viscous = evenViscous + dragged * cellDrag[cell];
     const soften = 1 / Math.max(1, (suu + svv + sww) / 3);
     const vis = 0.5 * viscous * soften;
     const lag = delayed * soften;

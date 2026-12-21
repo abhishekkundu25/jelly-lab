@@ -49,8 +49,8 @@ export class Body implements BodyState {
   asleep = false;
   quietTime = 0;
   calmTime = 0;
-  /** Positions when `quietTime` was last zero. */
-  readonly stillPosition: Float32Array;
+  /** Contact points when `quietTime` was last zero. */
+  readonly stillPosition: Float64Array;
   held = false;
   tearCooldown = 0;
   /** Seconds since the body last touched the table, jelly or a tool, indexed by `Against`. */
@@ -66,7 +66,6 @@ export class Body implements BodyState {
     this.vertexCount = embedding.cell.length;
     this.position = new Float32Array(3 * this.nodeCount);
     this.velocity = new Float32Array(3 * this.nodeCount);
-    this.stillPosition = new Float32Array(3 * this.nodeCount);
     this.surfacePosition = new Float32Array(3 * this.vertexCount);
     this.vertexStamp = new Uint32Array(this.vertexCount);
 
@@ -94,6 +93,7 @@ export class Body implements BodyState {
       triangleCount, this.cellCount, (t) => embedding.cell[corners[t * 3]], (t) => t,
     );
     [this.contacts, this.sparseContacts] = pickContacts(shape, this.cellCount, this.vertexCount);
+    this.stillPosition = new Float64Array(3 * this.contacts.length);
   }
 
   wake(): void {
@@ -178,9 +178,11 @@ function pickContacts(shape: BodyShape, cellCount: number, vertexCount: number):
       }
       if (best >= 0) chosen.push(best);
     }
+    // The tip of a sliver in a nearly empty cell is too light to push other bodies without trembling.
+    const solid = shape.lattice.fill[c] >= MIN_FILL;
     for (const v of chosen) {
       if (!claim(taken, v, CONTACT_SPACING * cellSize)) continue;
-      (claim(takenSparse, v, SPARSE_SPACING * cellSize) ? sparse : dense).push(v);
+      (solid && claim(takenSparse, v, SPARSE_SPACING * cellSize) ? sparse : dense).push(v);
     }
   }
   return [Uint32Array.from([...sparse, ...dense]), sparse.length];

@@ -1,5 +1,7 @@
 import type { Body } from "./body.ts";
 
+const EMPTY_DRAG = 0.01;
+
 /**
  * Dynamic state of all bodies in contiguous double precision arrays. Single precision would lose
  * the tiny per-substep motion of a body that is coming to rest.
@@ -12,6 +14,8 @@ export class Pool {
   /** 8 global node indices per cell. */
   cells = new Uint32Array(0);
   cellVolume = new Float64Array(0);
+  /** Extra viscosity of nearly empty cells, relative to the shear stiffness, in seconds. */
+  cellDrag = new Float64Array(0);
   /** Row-major deformation gradient per cell, columns are the rest axes. */
   gradient = new Float64Array(0);
   /** Delayed Green strain per cell: uu, vv, ww, uv, uw, vw. */
@@ -54,6 +58,7 @@ export class Pool {
     this.cells = new Uint32Array(8 * cells);
     this.cellWelded = new Uint8Array(cells);
     this.cellVolume = new Float64Array(cells);
+    this.cellDrag = new Float64Array(cells);
     this.gradient = new Float64Array(9 * cells);
     this.contactCell = new Uint32Array(contacts);
     this.contactWeight = new Float64Array(8 * contacts);
@@ -85,6 +90,8 @@ export class Pool {
       for (let i = 0; i < body.nodeCount; i++) this.invMass[nodes + i] = body.nodeMass[i] > 0 ? 1 / body.nodeMass[i] : 0;
       for (let i = 0; i < 8 * body.cellCount; i++) this.cells[8 * cells + i] = nodes + lattice.cells[i];
       this.cellVolume.set(body.cellVolume, cells);
+      // Corners that hold hardly any jelly would otherwise swing on by themselves.
+      for (let i = 0; i < body.cellCount; i++) this.cellDrag[cells + i] = EMPTY_DRAG * (1 - Math.min(1, lattice.fill[i])) ** 4;
       for (let i = 0; i < body.contacts.length; i++) {
         const vertex = body.contacts[i];
         this.contactCell[contacts + i] = cells + embedding.cell[vertex];

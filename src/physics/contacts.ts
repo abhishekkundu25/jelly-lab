@@ -65,14 +65,12 @@ export class Contacts {
   private hashNext = new Int32Array(4096);
   private hashVertex = new Uint32Array(4096);
   private hashOwner = new Uint32Array(4096);
-  /** World position and normal of each hashed vertex. */
-  private hashSpot = new Float64Array(6 * 4096);
+  private hashSpot = new Float64Array(3 * 4096);
   /** For each body, the others whose bounds come close. */
   private readonly near = new Map<Body, Body[]>();
   private stamp = 0;
-  private found = -1;
-  private foundDistance = 0;
-  private readonly triangle = new Float64Array(5);
+  private readonly triangle = new Float64Array(4);
+  private readonly face = new Float64Array(3);
 
   /** Position, previous position and inverse mass of the point last evaluated by `evaluate`. */
   private readonly a = new Float64Array(7);
@@ -277,20 +275,17 @@ export class Contacts {
     this.hashHead.fill(-1);
     let entries = 0;
     for (const [body, others] of near) {
-      const { contactPoint: p, contactNormal: n } = pool;
+      const { contactPoint: p } = pool;
       const total = entries + body.sparseContacts;
       this.hashNext = ensure(this.hashNext, total);
       this.hashVertex = ensure(this.hashVertex, total);
       this.hashOwner = ensure(this.hashOwner, total);
-      this.hashSpot = ensure(this.hashSpot, 6 * total);
+      this.hashSpot = ensure(this.hashSpot, 3 * total);
       for (let i = 0; i < body.sparseContacts; i++) {
         const v = 3 * (body.firstContact + i);
         if (!others.some((other) => inBox(other, p[v], p[v + 1], p[v + 2]))) continue;
         const key = hash(Math.floor(p[v] / REACH), Math.floor(p[v + 1] / REACH), Math.floor(p[v + 2] / REACH), body.id);
-        for (let k = 0; k < 3; k++) {
-          this.hashSpot[6 * entries + k] = p[v + k];
-          this.hashSpot[6 * entries + 3 + k] = n[v + k];
-        }
+        for (let k = 0; k < 3; k++) this.hashSpot[3 * entries + k] = p[v + k];
         this.hashNext[entries] = this.hashHead[key];
         this.hashVertex[entries] = body.contacts[i];
         this.hashOwner[entries] = body.id;
@@ -302,85 +297,84 @@ export class Contacts {
       for (let i = body.firstContact; i < end; i++) {
         const o = i * 3;
         const x = pool.contactPoint[o], y = pool.contactPoint[o + 1], z = pool.contactPoint[o + 2];
-        this.found = -1;
-        this.foundDistance = REACH * REACH;
-        let owner: Body | undefined;
-        for (const other of others) if (inBox(other, x, y, z) && this.searchNearest(other, i, x, y, z)) owner = other;
-        if (owner) this.addPair(body, owner, this.found, i, x, y, z, span);
+        for (const other of others) {
+          if ((body.asleep && other.asleep) || !inBox(other, x, y, z)) continue;
+          const near = this.searchNearest(other, x, y, z);
+          if (near >= 0) this.addPair(body, other, near, i, x, y, z, span);
+        }
       }
     }
   }
 
-  /** Looks for a vertex of `other` that faces the contact point and is nearer than what was found so far. */
-  private searchNearest(other: Body, id: number, x: number, y: number, z: number): boolean {
-    const { contactNormal } = this.pool;
+  /** The nearest sparse contact vertex of `other`, or -1 if none is within reach. */
+  private searchNearest(other: Body, x: number, y: number, z: number): number {
     const { hashSpot, hashNext, hashHead, hashOwner } = this;
-    const mx = contactNormal[id * 3], my = contactNormal[id * 3 + 1], mz = contactNormal[id * 3 + 2];
     const hx = Math.floor(x / REACH), hy = Math.floor(y / REACH), hz = Math.floor(z / REACH);
-    const facing = this.pool.jellyLoad[id] > 0 ? 0.6 : 0.3;
     let best = -1;
-    let bestDistance = this.foundDistance;
+    let nearest = REACH * REACH;
     for (let i = hx - 1; i <= hx + 1; i++) {
       for (let j = hy - 1; j <= hy + 1; j++) {
         for (let k = hz - 1; k <= hz + 1; k++) {
           for (let e = hashHead[hash(i, j, k, other.id)]; e >= 0; e = hashNext[e]) {
-            const o = 6 * e;
+            const o = 3 * e;
             const dx = hashSpot[o] - x, dy = hashSpot[o + 1] - y, dz = hashSpot[o + 2] - z;
             const distance = dx * dx + dy * dy + dz * dz;
-            if (distance >= bestDistance || hashOwner[e] !== other.id) continue;
-            if (hashSpot[o + 3] * mx + hashSpot[o + 4] * my + hashSpot[o + 5] * mz > facing) continue;
-            bestDistance = distance;
-            best = e;
+            if (distance >= nearest || hashOwner[e] !== other.id) continue;
+            nearest = distance;
+            best = this.hashVertex[e];
           }
         }
       }
     }
-    if (best < 0) return false;
-    this.found = this.hashVertex[best];
-    this.foundDistance = bestDistance;
-    return true;
+    return best;
   }
 
-  /** Adds a contact between a contact point and the surface around a vertex of another body. */
+  /** Adds a contact between a contact point and the nearest surface around a vertex of another body. */
   private addPair(body: Body, other: Body, near: number, id: number, x: number, y: number, z: number, span: number): void {
     const { contactNormal, contactCell, contactWeight, cellWelded, jellyLoad } = this.pool;
     const mx = contactNormal[id * 3], my = contactNormal[id * 3 + 1], mz = contactNormal[id * 3 + 2];
-    if (body.asleep && other.asleep) return;
-    const vertex = this.descend(other, near, x, y, z);
     const { cell, uvw } = other.shape.embedding;
-    const otherCell = other.firstCell + cell[vertex];
+    const otherCell = other.firstCell + cell[near];
     if (cellWelded[contactCell[id]] && cellWelded[otherCell]) return;
 
-    const { surfacePosition: p, ringStart, ringTriangles } = other;
+    const { surfacePosition: p, ringStart, ringTriangles, seamless } = other;
     const corners = other.shape.surface.indices;
-    const at = this.pairCount;
-    const ring = other.seamless[vertex];
+    const face = this.face;
     let nearest = Infinity;
     let ia = 0, ib = 0, ic = 0, fa = 0, fb = 0, fc = 0;
-    // Sum of the normals of all triangles that share the closest point. Its side is the true side, also at edges.
-    let sx = 0, sy = 0, sz = 0;
-    for (let r = ringStart[ring]; r < ringStart[ring + 1]; r++) {
-      const t = ringTriangles[r] * 3;
-      const a = corners[t] * 3, b = corners[t + 1] * 3, c = corners[t + 2] * 3;
-      closestOnTriangle(p, a, b, c, x, y, z, this.triangle);
-      const distance = this.triangle[0];
-      if (distance > nearest + SAME_POINT) continue;
-      const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
-      const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
-      const tx = uy * vz - uz * vy, ty = uz * vx - ux * vz, tz = ux * vy - uy * vx;
-      const area = Math.sqrt(tx * tx + ty * ty + tz * tz);
-      if (area < 1e-10) continue;
-      if (distance < nearest - SAME_POINT) {
-        nearest = distance;
-        sx = sy = sz = 0;
-        ia = a; ib = b; ic = c;
+    let hub = seamless[this.descend(other, near, x, y, z)];
+    for (let step = 0; step < 4; step++) {
+      let improved = false;
+      for (let r = ringStart[hub]; r < ringStart[hub + 1]; r++) {
+        const t = ringTriangles[r] * 3;
+        this.measureTriangle(other, t, x, y, z);
+        if (this.triangle[0] >= nearest - SAME_POINT) continue;
+        nearest = this.triangle[0];
         fa = this.triangle[1]; fb = this.triangle[2]; fc = this.triangle[3];
+        ia = corners[t]; ib = corners[t + 1]; ic = corners[t + 2];
+        improved = true;
       }
-      sx += tx / area;
-      sy += ty / area;
-      sz += tz / area;
+      const next = seamless[fa >= fb && fa >= fc ? ia : fb >= fc ? ib : ic];
+      if (!improved || next === hub) break;
+      hub = next;
     }
     if (nearest === Infinity) return;
+
+    // The sum of the normals of all triangles that share the closest point tells the true side, also at edges.
+    hub = seamless[fa >= fb && fa >= fc ? ia : fb >= fc ? ib : ic];
+    let sx = 0, sy = 0, sz = 0;
+    for (let r = ringStart[hub]; r < ringStart[hub + 1]; r++) {
+      const t = ringTriangles[r] * 3;
+      this.measureTriangle(other, t, x, y, z);
+      if (this.triangle[0] > nearest + SAME_POINT || !faceNormal(p, corners, t, face)) continue;
+      sx += face[0];
+      sy += face[1];
+      sz += face[2];
+    }
+    const at = this.pairCount;
+    ia *= 3;
+    ib *= 3;
+    ic *= 3;
     let nx = x - fa * p[ia] - fb * p[ib] - fc * p[ic];
     let ny = y - fa * p[ia + 1] - fb * p[ib + 1] - fc * p[ic + 1];
     let nz = z - fa * p[ia + 2] - fb * p[ib + 2] - fc * p[ic + 2];
@@ -400,7 +394,8 @@ export class Contacts {
       nz = sz / length;
     }
     if (gap > Math.min(REACH, 0.02 + (body.topSpeed + other.topSpeed) * span)) return;
-    // A contact that already carries load is kept more readily, or points at an edge would flicker.
+    // Surfaces that look the same way lie side by side, like the skins of two slices. A contact that
+    // already carries load is kept more readily, or points at an edge would flicker.
     if (nx * mx + ny * my + nz * mz > (jellyLoad[id] > 0 ? 0.6 : 0.3)) return;
 
     this.pairCells = ensure(this.pairCells, 2 * (at + 1));
@@ -414,13 +409,13 @@ export class Contacts {
     this.pairCells[2 * at + 1] = otherCell;
     for (let k = 0; k < 8; k++) this.pairWeights[16 * at + k] = contactWeight[8 * id + k];
 
-    // The touched point, expressed in the cell of the nearest vertex through rest space.
+    // The touched point, expressed in the cell of the vertex `near` through rest space.
     const rest = other.shape.surface.rest;
     const scale = 1 / other.shape.lattice.cellSize;
     const local = this.triangle;
     for (let k = 0; k < 3; k++) {
       const touched = fa * rest[ia + k] + fb * rest[ib + k] + fc * rest[ic + k];
-      local[k] = uvw[vertex * 3 + k] + (touched - rest[vertex * 3 + k]) * scale;
+      local[k] = uvw[near * 3 + k] + (touched - rest[near * 3 + k]) * scale;
       const world = fa * p[ia + k] + fb * p[ib + k] + fc * p[ic + k];
       this.pairAnchor[3 * at + k] = this.pool.contactPoint[3 * id + k] - world;
     }
@@ -495,21 +490,21 @@ export class Contacts {
     body.sinceTouch[against] = 0;
   }
 
-  /** Walks along the mesh from `vertex` to the vertex nearest to the point, and refreshes the ring around it. */
+  /** Walks along the mesh from `vertex` to the vertex nearest to the point. */
   private descend(body: Body, vertex: number, x: number, y: number, z: number): number {
     const { ringStart, ringTriangles, seamless, surfacePosition: p } = body;
-    const corners = body.shape.surface.indices;
-    const distanceTo = (v: number) => (p[v * 3] - x) ** 2 + (p[v * 3 + 1] - y) ** 2 + (p[v * 3 + 2] - z) ** 2;
+    const { indices } = body.shape.surface;
     this.place(body, vertex);
-    let distance = distanceTo(vertex);
+    let distance = Infinity;
     for (let step = 0; step < MAX_WALK; step++) {
       let next = vertex;
       const ring = seamless[vertex];
       for (let r = ringStart[ring]; r < ringStart[ring + 1]; r++) {
         for (let k = 0; k < 3; k++) {
-          const v = corners[ringTriangles[r] * 3 + k];
+          const v = indices[ringTriangles[r] * 3 + k];
+          const o = v * 3;
           this.place(body, v);
-          const d = distanceTo(v);
+          const d = (p[o] - x) ** 2 + (p[o + 1] - y) ** 2 + (p[o + 2] - z) ** 2;
           if (d < distance) {
             distance = d;
             next = v;
@@ -519,11 +514,17 @@ export class Contacts {
       if (next === vertex) break;
       vertex = next;
     }
-    const ring = seamless[vertex];
-    for (let r = ringStart[ring]; r < ringStart[ring + 1]; r++) {
-      for (let k = 0; k < 3; k++) this.place(body, corners[ringTriangles[r] * 3 + k]);
-    }
     return vertex;
+  }
+
+  /** Writes the closest point of a triangle to `this.triangle`. */
+  private measureTriangle(body: Body, t: number, x: number, y: number, z: number): void {
+    const { indices } = body.shape.surface;
+    const a = indices[t], b = indices[t + 1], c = indices[t + 2];
+    this.place(body, a);
+    this.place(body, b);
+    this.place(body, c);
+    closestOnTriangle(body.surfacePosition, a * 3, b * 3, c * 3, x, y, z, this.triangle);
   }
 
   /** Computes the deformed position of one vertex, once per contact search. */
@@ -616,6 +617,20 @@ function ensure<T extends Uint8Array | Uint32Array | Int32Array | Float64Array>(
   const grown = new (array.constructor as new (n: number) => T)(Math.max(length, 2 * array.length));
   grown.set(array);
   return grown;
+}
+
+/** Unit normal of the triangle whose corners start at `t`. Returns false if it has no area. */
+function faceNormal(p: Float32Array, corners: Uint32Array, t: number, out: Float64Array): boolean {
+  const a = corners[t] * 3, b = corners[t + 1] * 3, c = corners[t + 2] * 3;
+  const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+  const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+  const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+  const area = Math.sqrt(x * x + y * y + z * z);
+  if (area < 1e-10) return false;
+  out[0] = x / area;
+  out[1] = y / area;
+  out[2] = z / area;
+  return true;
 }
 
 /** Writes squared distance and the barycentric weights of the closest point (Ericson 2005, 5.1.5). */
