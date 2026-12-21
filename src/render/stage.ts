@@ -93,6 +93,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   const nothing = new THREE.DataTexture(new Float32Array([0, 0, 0, NOTHING_IN_FRONT]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
   nothing.needsUpdate = true;
+  const nothingBehind = new THREE.DataTexture(new Float32Array([0, 0, 0, -NOTHING_IN_FRONT]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
+  nothingBehind.needsUpdate = true;
 
   const vectors = (pick: (f: Flavour) => readonly number[]) => FLAVOURS.map((f) => new THREE.Vector3(...(pick(f) as [number, number, number])));
   const shared = {
@@ -177,7 +179,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     shade: new ScreenPass(`${tableChunk}\n${jellyFragment}`, {
       ...shared,
       uFrontNormal: { value: null }, uFrontRest: { value: null }, uBackNormal: { value: null }, uBackRest: { value: null },
-      uNextFront: { value: nothing }, uPicture: { value: null }, uScene: { value: null },
+      uNextFront: { value: nothing }, uNextBack: { value: nothingBehind }, uPicture: { value: null }, uScene: { value: null },
     }),
   }));
   layers.forEach((layer, i) => {
@@ -188,6 +190,10 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     u.uBackRest!.value = layer.back.textures[1];
     const next = layers[i + 1];
     u.uScene!.value = (next ? next.color : behind).texture;
+    if (next) {
+      u.uNextFront!.value = next.front.textures[0];
+      u.uNextBack!.value = next.back.textures[0];
+    }
   });
   shared.uFrontNormal.value = layers[0]!.front.textures[0]!;
 
@@ -301,7 +307,6 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     [lastPicture, layers[0]!.color] = [layers[0]!.color, lastPicture];
     for (let i = LAYERS - 1; i >= 0; i--) {
       const layer = layers[i]!;
-      if (i === 0) layer.shade.uniforms.uNextFront!.value = layers[1]!.front.textures[0];
       layer.shade.uniforms.uPicture!.value = lastPicture.texture;
       layer.shade.draw(renderer, layer.color);
     }
@@ -381,7 +386,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       const bounds = sceneBounds();
       shared.uToolPresent.value = tools.scene.visible;
       updateCamera(bounds);
-      lights.update(jelly, tools.scene, bounds);
+      lights.update(jelly, tools.scene, bounds, dt);
+      shared.uWetMap.value = lights.wet.texture;
       drawOpaque();
       drawJelly();
       develop();
@@ -395,6 +401,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       for (const pass of [backdrop, copy, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.map((l) => l.shade)]) pass.dispose();
       for (const target of [opaque, lastPicture, behind, mirror, mirrorSoft, focused, soft, graded, stone, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.color])]) target.dispose();
       nothing.dispose();
+      nothingBehind.dispose();
       tools.dispose();
       lights.dispose();
       renderer.dispose();

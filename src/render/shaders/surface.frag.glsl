@@ -21,7 +21,8 @@ void main() {
   ivec2 size = textureSize(uPrevious, 0);
   float previous = texelFetch(uPrevious, ivec2(uv * vec2(size)), 0).w;
 #ifdef FRONT
-  if (previous < -50.0 || vZ < previous + 0.0015) discard;
+  // The previous layer can have twice the resolution, so on a slope its depth is off by part of a pixel.
+  if (previous < -50.0 || vZ < previous + 0.0015 + 0.75 * fwidth(vZ)) discard;
 #else
   if (previous < 50.0 && vZ < previous + 0.0005) discard;
 #endif

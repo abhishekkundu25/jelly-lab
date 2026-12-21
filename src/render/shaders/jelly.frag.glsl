@@ -8,6 +8,7 @@ uniform sampler2D uFrontRest;
 uniform sampler2D uBackNormal;
 uniform sampler2D uBackRest;
 uniform sampler2D uNextFront;
+uniform sampler2D uNextBack;
 uniform sampler2D uOpaqueDepth;
 uniform sampler2D uScene;
 uniform sampler2D uPicture; // the previous finished frame, for pieces that stand beside this one
@@ -32,6 +33,8 @@ const int DROP = 3;
 const float DROP_STRENGTH = 6.0;
 // How far in front of the front face a ray may stray before it counts as having left.
 const float FRONT_SLACK = 0.009;
+const float STRIP = 4.0;
+const float STRIP_MARGIN = 0.1;
 const vec3 KEY_COLOR = KEY * 5.1;
 const vec3 SKY = vec3(0.36, 0.37, 0.38);
 
@@ -62,15 +65,32 @@ struct Hit {
   vec3 normal;
   vec3 rest;
   float distance;
+  // Whether rest is known, which bubbles need.
+  bool traceable;
   bool solid;
   bool table;
 };
 
-bool insideJelly(vec3 p, out vec2 uv, out float z) {
+// A ray can also run behind a nearer lobe of the same jelly. It is then inside the second pair of
+// faces, unless it has just gone out through the first back face.
+bool betweenFaces(vec2 uv, float z, float previousZ) {
+  float back = textureLod(uBackNormal, uv, 0.0).w;
+  if (z < back) return z > textureLod(uFrontNormal, uv, 0.0).w - FRONT_SLACK;
+  if (back > previousZ - 0.002) return false;
+  return z < textureLod(uNextBack, uv, 0.0).w && z > textureLod(uNextFront, uv, 0.0).w - FRONT_SLACK;
+}
+
+// Along the outline of a nearer lobe the stored depths change abruptly and a strip of texels fits
+// neither side. `stride` steps over that strip along the ray, to see whether the jelly goes on.
+// The margin keeps a steep back face from passing for such a strip.
+bool insideJelly(vec3 p, float previousZ, vec2 stride, out vec2 uv, out float z) {
   uv = project(p);
   z = zOf(p);
-  return z < textureLod(uBackNormal, uv, 0.0).w && z > textureLod(uFrontNormal, uv, 0.0).w - FRONT_SLACK;
+  return betweenFaces(uv, z, previousZ) || betweenFaces(uv + stride, z + STRIP_MARGIN, previousZ);
 }
+
+vec4 backFace(vec2 uv, bool deep) { return deep ? textureLod(uNextBack, uv, 0.0) : textureLod(uBackNormal, uv, 0.0); }
+vec4 frontFace(vec2 uv, bool deep) { return deep ? textureLod(uNextFront, uv, 0.0) : textureLod(uFrontNormal, uv, 0.0); }
 
 Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
   Hit hit;
@@ -82,23 +102,28 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
   float low = 0.0, high = reach;
   vec2 uv;
   float z;
+  vec2 texel = 1.0 / vec2(textureSize(uBackNormal, 0));
+  vec2 stride = normalize((project(origin + dir * 0.1) - project(origin)) / texel + 1e-4) * STRIP * texel;
+  float lowZ = zOf(origin);
   // The ray meets a tool where it goes from in front of the opaque depth to behind it.
   // A ray that starts behind a thin tool must not count as touching it.
-  bool ahead = zOf(origin) - opaqueZ(project(origin)) < 0.005;
+  bool ahead = lowZ - opaqueZ(project(origin)) < 0.005;
   bool crossed = false;
   for (int i = 1; i <= steps; i++) {
-    float t = reach * float(i) / float(steps);
-    bool inside = insideJelly(origin + dir * t, uv, z);
+    float u = float(i) / float(steps);
+    float t = reach * u * mix(0.4, 1.0, u);
+    bool inside = insideJelly(origin + dir * t, lowZ, stride, uv, z);
     float depth = z - opaqueZ(uv);
     crossed = ahead && depth > 0.0 && depth < 0.7;
     if (!inside || crossed) { high = t; hit.table = false; break; }
     ahead = depth <= 0.0;
     low = t;
+    lowZ = z;
   }
   if (!hit.table)
     for (int i = 0; i < 6; i++) {
       float middle = 0.5 * (low + high);
-      bool inside = insideJelly(origin + dir * middle, uv, z);
+      bool inside = insideJelly(origin + dir * middle, lowZ, stride, uv, z);
       if (inside && !(crossed && z > opaqueZ(uv))) low = middle; else high = middle;
     }
   hit.distance = high;
@@ -106,23 +131,29 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
   hit.table = hit.table || hit.point.y < 0.02;
   uv = project(hit.point);
   z = zOf(hit.point);
-  vec4 back = textureLod(uBackNormal, uv, 0.0);
-  vec4 front = textureLod(uFrontNormal, uv, 0.0);
   hit.solid = !hit.table && crossed && abs(z - opaqueZ(uv)) < 0.06;
-  bool throughBack = back.w > -50.0 && abs(z - back.w) <= abs(z - front.w + FRONT_SLACK);
+
+  vec4 back = backFace(uv, false), front = frontFace(uv, false);
+  float miss = min(abs(z - back.w), abs(z - front.w + FRONT_SLACK));
+  bool deep = false;
+  if (miss > 0.01) {
+    vec4 nextBack = backFace(uv, true), nextFront = frontFace(uv, true);
+    float nextMiss = min(abs(z - nextBack.w), abs(z - nextFront.w + FRONT_SLACK));
+    deep = nextMiss < miss;
+    if (deep) { back = nextBack; front = nextFront; miss = nextMiss; }
+  }
+  bool throughBack = abs(z - back.w) <= abs(z - front.w + FRONT_SLACK);
   vec3 n = throughBack ? back.xyz : front.xyz;
   hit.rest = throughBack ? textureLod(uBackRest, uv, 0.0).xyz : textureLod(uFrontRest, uv, 0.0).xyz;
+  hit.traceable = !deep;
   // Where the depth jumps the ray left through a wall seen edge-on. No texel holds its normal, so
   // blend what surrounds it, or single texels would flicker between unrelated directions.
-  float miss = min(abs(z - back.w), abs(z - front.w));
   if (miss > 0.004 && !hit.table) {
-    vec2 texel = 1.0 / vec2(textureSize(uBackNormal, 0));
     vec3 around = vec3(0.0);
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 9; i++) {
       float a = float(i) * 2.399963;
       vec2 q = uv + vec2(cos(a), sin(a)) * sqrt(float(i) + 0.5) * 3.2 * texel;
-      vec4 b = textureLod(uBackNormal, q, 0.0);
-      vec4 f = textureLod(uFrontNormal, q, 0.0);
+      vec4 b = backFace(q, deep), f = frontFace(q, deep);
       around += b.xyz / (0.05 + abs(b.w - z)) + f.xyz / (0.05 + abs(f.w - z));
     }
     n = mix(n, normalize(around + 1e-4), smoothstep(0.004, 0.02, miss));
@@ -308,6 +339,13 @@ void main() {
     ? traceOutside(point + smoothNormal * 0.01, mirrored, 0.0, gloss)
     : surroundings(point, mirrored, gloss);
 
+  // A pale room would lay a milky veil over the colour, so only bright things and grazing views
+  // mirror at full strength.
+  reflection *= mix(0.42, 1.0, max(smoothstep(1.2, 4.0, luminance(reflection)), smoothstep(0.1, 0.5, reflectance)));
+
+  // Flat cut and torn faces would show the window as a white sheet, so there it only adds a sheen.
+  if (kind == 1 || kind == 2) reflection *= min(1.0, 0.07 / (reflectance * luminance(reflection) + 1e-3));
+
   if (kind == 2) {
     // Crumbled facets that catch the window.
     vec3 grain = frontRest.xyz * 42.0 + 0.8 * noise3(frontRest.xyz * 23.0);
@@ -319,13 +357,14 @@ void main() {
 
   vec3 inward = refract(view, normal, 1.0 / IOR);
   float straight = max(texture(uBackNormal, vUv).w - front.w, 0.0);
-  float reach = clamp(straight * 1.8 + 0.25, 0.25, 3.6);
-  Hit hit = traceInside(point - smoothNormal * 0.004, inward, reach, 12);
+  float reach = min(straight * 1.8 + 0.8, 3.6);
+  Hit hit = traceInside(point - smoothNormal * 0.004, inward, reach, 10);
 
   float jitter = 0.35 + 0.3 * interleavedNoise(gl_FragCoord.xy);
   vec3 extinction = medium.absorb + medium.scatter * 0.6;
-  vec3 scattered = scatterAlong(point, inward, hit.distance, medium, 6, jitter);
-  vec3 through = exp(-extinction * hit.distance);
+  vec3 scattered = scatterAlong(point, inward, hit.distance, medium, 5, jitter);
+  // Thin jelly still reads as coloured, so the first bit of path counts for more.
+  vec3 through = exp(-extinction * (hit.distance + 0.45 * (1.0 - exp(-22.0 * hit.distance))));
   float blur = haze * (0.6 + 1.6 * hit.distance);
 
   vec3 beyond;
@@ -339,27 +378,27 @@ void main() {
     float inner = fresnel(cosExit, 1.0 / IOR);
     vec3 leaving = refract(inward, -exitNormal, IOR);
     beyond = vec3(0.0);
-    if (inner < 0.995) beyond = (1.0 - inner) * traceOutside(hit.point, leaving, blur, blur * 1.5 + 0.5);
+    if (inner < 0.995) beyond = (1.0 - inner) * min(traceOutside(hit.point, leaving, blur, blur * 1.5 + 0.5), vec3(1.4));
     if (inner > 0.04) {
       vec3 bounced = reflect(inward, exitNormal);
-      Hit second = traceInside(hit.point - exitNormal * 0.01, bounced, 2.4, 8);
+      Hit second = traceInside(hit.point - exitNormal * 0.01, bounced, 2.4, 6);
       vec3 far;
       if (second.solid) far = textureLod(uScene, project(second.point), blur + 1.0).rgb;
       else if (second.table) far = tableDiffuse(second.point.xz, blur + 1.0, blur);
       else {
         vec3 out2 = refract(bounced, -second.normal, IOR);
         if (out2 == vec3(0.0)) out2 = bounced;
-        far = min(surroundings(second.point, out2, blur * 1.5 + 1.5), vec3(9.0));
+        far = min(surroundings(second.point, out2, blur * 1.5 + 1.5), vec3(2.5));
       }
       vec3 lost = exp(-extinction * second.distance);
-      beyond += inner * (far * lost + scatterAlong(hit.point, bounced, second.distance, medium, 3, jitter));
+      beyond += inner * (far * lost + scatterAlong(hit.point, bounced, second.distance, medium, 2, jitter));
     }
   }
 
   vec3 inner = beyond * through + scattered;
 
   float pixel = 2.0 * length(uRayY) * eyeDistance / float(textureSize(uFrontNormal, 0).y);
-  vec4 bubble = bubbles(frontRest.xyz, hit.rest, kind == DROP ? 0.0 : uTexture[flavour].y, normalize(uToKey - view * 0.4), pixel);
+  vec4 bubble = bubbles(frontRest.xyz, hit.rest, kind == DROP || !hit.traceable ? 0.0 : uTexture[flavour].y, normalize(uToKey - view * 0.4), pixel);
   if (bubble.w > 0.0) {
     vec3 veil = exp(-extinction * bubble.z);
     vec3 lit = lightInside(point + inward * bubble.z, extinction, 0.16) + SKY;

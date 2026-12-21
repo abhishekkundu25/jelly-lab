@@ -5,20 +5,24 @@ import { clear, floatTarget, PointPass, ScreenPass, shader, type Uniforms } from
 import lightVertex from "./shaders/lightspace.vert.glsl?raw";
 import depthFragment from "./shaders/lightdepth.frag.glsl?raw";
 import blockFragment from "./shaders/lightblock.frag.glsl?raw";
+import blockHeightFragment from "./shaders/blockheight.frag.glsl?raw";
 import surfaceFragment from "./shaders/lightsurface.frag.glsl?raw";
 import contactFragment from "./shaders/contact.frag.glsl?raw";
 import photonVertex from "./shaders/photon.vert.glsl?raw";
 import photonFragment from "./shaders/photon.frag.glsl?raw";
 import keyFragment from "./shaders/keymap.frag.glsl?raw";
 import ambientFragment from "./shaders/ambient.frag.glsl?raw";
+import dryFragment from "./shaders/dry.frag.glsl?raw";
 import ambientMixFragment from "./shaders/ambientmix.frag.glsl?raw";
 
 const KEY_SIZE = 1024;
 const PHOTON_GRID = 640;
 const SOFT_PHOTON_GRID = 160;
 const AMBIENT_SIZE = 256;
-const WET_SIZE = 1024;
+const WET_SIZE = 768;
 const WET_HALF = 7.5;
+const DRYING_SECONDS = 7;
+const CREEP_RATE = 6;
 const TIGHT_BLUR = 0.055;
 const WIDE_BLUR = 0.42;
 /** Table area covered by the light maps never shrinks below this half size. */
@@ -39,9 +43,9 @@ export class LightMaps {
   readonly near = floatTarget(KEY_SIZE, KEY_SIZE, { depthBuffer: true });
   readonly key = floatTarget(KEY_SIZE, KEY_SIZE, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   readonly ambient = floatTarget(AMBIENT_SIZE, AMBIENT_SIZE);
-  readonly wet = new THREE.WebGLRenderTarget(WET_SIZE, WET_SIZE, {
-    depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter,
-  });
+  /** Moist film left on the table. */
+  wet = floatTarget(WET_SIZE, WET_SIZE);
+  private wetBefore = floatTarget(WET_SIZE, WET_SIZE);
   private readonly far = floatTarget(KEY_SIZE, KEY_SIZE, { depthBuffer: true });
   private readonly photons = floatTarget(KEY_SIZE, KEY_SIZE);
   private readonly overhead = floatTarget(AMBIENT_SIZE, AMBIENT_SIZE);
@@ -54,6 +58,7 @@ export class LightMaps {
   private readonly overheadLight = new THREE.Vector3(0, -1, 0);
   private readonly depthMaterial: THREE.RawShaderMaterial;
   private readonly blockMaterial: THREE.RawShaderMaterial;
+  private readonly blockHeightMaterial: THREE.RawShaderMaterial;
   private readonly nearMaterial: THREE.RawShaderMaterial;
   private readonly farMaterial: THREE.RawShaderMaterial;
   private readonly contactMaterial: THREE.RawShaderMaterial;
@@ -61,6 +66,7 @@ export class LightMaps {
   private readonly keyPass: ScreenPass;
   private readonly blurPass: ScreenPass;
   private readonly mixPass: ScreenPass;
+  private readonly dryPass: ScreenPass;
   private readonly camera = new THREE.Camera();
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
@@ -89,6 +95,9 @@ export class LightMaps {
       vertex: lightVertex, fragment: surfaceFragment, defines: { JELLY: 1 }, uniforms: base, side: THREE.FrontSide,
       depthFunc: THREE.GreaterDepth,
     });
+    this.blockHeightMaterial = shader({
+      vertex: lightVertex, fragment: blockHeightFragment, uniforms: base, side: THREE.DoubleSide, depthFunc: THREE.GreaterDepth,
+    });
     this.contactMaterial = shader({
       vertex: lightVertex, fragment: contactFragment, defines: { JELLY: 1 }, side: THREE.DoubleSide,
       uniforms: {
@@ -115,19 +124,21 @@ export class LightMaps {
     this.mixPass = new ScreenPass(ambientMixFragment, {
       uTight: { value: this.tight.texture }, uWide: { value: this.wide.texture },
     });
+    this.dryPass = new ScreenPass(dryFragment, { uFilm: { value: null }, uCreep: { value: 0 }, uDried: { value: 0 } });
     this.clearWet();
   }
 
   clearWet(): void {
     clear(this.renderer, this.wet, 0);
+    clear(this.renderer, this.wetBefore, 0);
   }
 
-  update(jelly: THREE.Scene, tools: THREE.Scene, bounds: Bounds): void {
+  update(jelly: THREE.Scene, tools: THREE.Scene, bounds: Bounds, dt: number): void {
     this.fit(bounds);
     this.light.value.copy(this.keyLight);
     this.drawInto(this.depth, 0, 1, [[jelly, this.depthMaterial], [tools, this.blockMaterial]]);
     this.drawInto(this.near, 0, 1, [[jelly, this.nearMaterial]]);
-    this.drawInto(this.far, -1, 0, [[jelly, this.farMaterial]]);
+    this.drawInto(this.far, -1, 0, [[jelly, this.farMaterial], [tools, this.blockHeightMaterial]]);
     clear(this.renderer, this.photons, 0);
     this.photonPass.draw(this.renderer);
     this.keyPass.draw(this.renderer, this.key);
@@ -138,7 +149,12 @@ export class LightMaps {
     this.blur(this.tight, this.wide, WIDE_BLUR, false);
     this.mixPass.draw(this.renderer, this.ambient);
 
-    this.renderer.setRenderTarget(this.wet);
+    [this.wet, this.wetBefore] = [this.wetBefore, this.wet];
+    const { uFilm, uCreep, uDried } = this.dryPass.uniforms;
+    uFilm!.value = this.wetBefore.texture;
+    uCreep!.value = 1 - Math.exp(-CREEP_RATE * dt);
+    uDried!.value = dt / DRYING_SECONDS;
+    this.dryPass.draw(this.renderer, this.wet);
     this.drawScene(jelly, this.contactMaterial);
   }
 
@@ -178,8 +194,8 @@ export class LightMaps {
   }
 
   dispose(): void {
-    for (const target of [this.depth, this.near, this.far, this.key, this.ambient, this.wet, this.photons, this.overhead, this.blurA, this.tight, this.wide]) target.dispose();
-    for (const material of [this.depthMaterial, this.blockMaterial, this.nearMaterial, this.farMaterial, this.contactMaterial]) material.dispose();
-    for (const pass of [this.photonPass, this.keyPass, this.blurPass, this.mixPass]) pass.dispose();
+    for (const target of [this.depth, this.near, this.far, this.key, this.ambient, this.wet, this.wetBefore, this.photons, this.overhead, this.blurA, this.tight, this.wide]) target.dispose();
+    for (const material of [this.depthMaterial, this.blockMaterial, this.nearMaterial, this.farMaterial, this.blockHeightMaterial, this.contactMaterial]) material.dispose();
+    for (const pass of [this.photonPass, this.keyPass, this.blurPass, this.mixPass, this.dryPass]) pass.dispose();
   }
 }
