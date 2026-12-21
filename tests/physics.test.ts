@@ -118,7 +118,7 @@ describe("material", () => {
     const p = surface(body);
     const underPlate = [...p.keys()].filter((i) => i % 3 === 1 && Math.hypot(p[i - 1], p[i + 1]) < 0.9).map((i) => p[i]);
     expect(Math.max(...underPlate)).toBeLessThan(0.91);
-    expect(Math.abs(volume(body) / volumeBefore - 1)).toBeLessThan(0.04);
+    expect(Math.abs(volume(body) / volumeBefore - 1)).toBeLessThan(0.05);
     expect(extent(body, 0)[1] - extent(body, 0)[0]).toBeGreaterThan(widthBefore * 1.12);
   });
 

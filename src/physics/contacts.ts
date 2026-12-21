@@ -29,7 +29,6 @@ const MAX_WALK = 12;
 const TOUCHING = 1e-3;
 const LOAD_BLEND = 0.15;
 
-
 const IMPACT_SPEED = 1.2;
 const IMPACT_INTERVAL = 0.15;
 const TOUCH_MEMORY = 0.1;
@@ -379,16 +378,20 @@ export class Contacts {
     }
     if (nearest === Infinity) return;
 
-    // The sum of the normals of all triangles that share the closest point tells the true side, also at edges.
+    // The normals of all triangles that share the closest point tell the true side together. At a vertex
+    // each must count by its angle there, or many slim triangles outvote one wide one.
+    const atVertex = Math.max(fa, fb, fc) > 1 - 1e-6;
     hub = seamless[fa >= fb && fa >= fc ? ia : fb >= fc ? ib : ic];
     let sx = 0, sy = 0, sz = 0;
     for (let r = ringStart[hub]; r < ringStart[hub + 1]; r++) {
       const t = ringTriangles[r] * 3;
       this.measureTriangle(other, t, x, y, z);
       if (this.triangle[0] > nearest + SAME_POINT || !faceNormal(p, corners, t, face)) continue;
-      sx += face[0];
-      sy += face[1];
-      sz += face[2];
+      const corner = seamless[corners[t]] === hub ? 0 : seamless[corners[t + 1]] === hub ? 1 : 2;
+      const share = atVertex ? angleAt(p, corners[t + corner], corners[t + ((corner + 1) % 3)], corners[t + ((corner + 2) % 3)]) : 1;
+      sx += share * face[0];
+      sy += share * face[1];
+      sz += share * face[2];
     }
     const at = this.pairCount;
     ia *= 3;
@@ -650,6 +653,14 @@ function faceNormal(p: Float32Array, corners: Uint32Array, t: number, out: Float
   out[1] = y / area;
   out[2] = z / area;
   return true;
+}
+
+/** The angle at vertex `a` of the triangle a, b, c. */
+function angleAt(p: Float32Array, a: number, b: number, c: number): number {
+  const ux = p[3 * b] - p[3 * a], uy = p[3 * b + 1] - p[3 * a + 1], uz = p[3 * b + 2] - p[3 * a + 2];
+  const vx = p[3 * c] - p[3 * a], vy = p[3 * c + 1] - p[3 * a + 1], vz = p[3 * c + 2] - p[3 * a + 2];
+  const length = Math.sqrt((ux * ux + uy * uy + uz * uz) * (vx * vx + vy * vy + vz * vz));
+  return Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy + uz * vz) / length)));
 }
 
 /** Writes squared distance and the barycentric weights of the closest point (Ericson 2005, 5.1.5). */

@@ -3,6 +3,8 @@ import type { Stiffness } from "./material.ts";
 
 const BENDING = 0.25;
 const WARPING = 0.05;
+/** How much stiffer the hourglass modes get in a cell that is folding over itself. */
+const UNFOLDING = 150;
 /** Seconds for the creep strain to catch up. */
 const CREEP_TIME = 0.1;
 
@@ -145,8 +147,14 @@ export function solveCells(
     Pwx = (Pwx - relief * Cwx) * k; Pwy = (Pwy - relief * Cwy) * k; Pwz = (Pwz - relief * Cwz) * k;
 
     const q = 4 * g * g * load;
-    const bend = (-q * BENDING) / (1 + q * w * BENDING * (shear + viscous));
-    const warp = (-q * WARPING) / (1 + q * w * WARPING * (shear + viscous));
+    const folding = (Huvx * Huvx + Huvy * Huvy + Huvz * Huvz + Huwx * Huwx + Huwy * Huwy + Huwz * Huwz
+      + Hvwx * Hvwx + Hvwy * Hvwy + Hvwz * Hvwz + Hwpx * Hwpx + Hwpy * Hwpy + Hwpz * Hwpz) * g * g;
+    // Without this a crumpled scrap has a second resting shape, with inverted corners and a sound mean gradient.
+    const unfold = UNFOLDING * folding * folding;
+    const bending = BENDING + unfold;
+    const warping = WARPING + unfold;
+    const bend = (-q * bending) / (1 + q * w * bending * (shear + viscous));
+    const warp = (-q * warping) / (1 + q * w * warping * (shear + viscous));
 
     {
       const uv = bend * (shear * Huvx + viscous * (Huvx - Iuvx)), uw = bend * (shear * Huwx + viscous * (Huwx - Iuwx));
