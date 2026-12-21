@@ -150,7 +150,7 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
   // blend what surrounds it, or single texels would flicker between unrelated directions.
   if (miss > 0.004 && !hit.table) {
     vec3 around = vec3(0.0);
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 9; i++) {
       float a = float(i) * 2.399963;
       vec2 q = uv + vec2(cos(a), sin(a)) * sqrt(float(i) + 0.5) * 3.2 * texel;
       vec4 b = backFace(q, deep), f = frontFace(q, deep);
@@ -358,11 +358,11 @@ void main() {
   vec3 inward = refract(view, normal, 1.0 / IOR);
   float straight = max(texture(uBackNormal, vUv).w - front.w, 0.0);
   float reach = min(straight * 1.8 + 0.8, 3.6);
-  Hit hit = traceInside(point - smoothNormal * 0.004, inward, reach, 12);
+  Hit hit = traceInside(point - smoothNormal * 0.004, inward, reach, 10);
 
   float jitter = 0.35 + 0.3 * interleavedNoise(gl_FragCoord.xy);
   vec3 extinction = medium.absorb + medium.scatter * 0.6;
-  vec3 scattered = scatterAlong(point, inward, hit.distance, medium, 6, jitter);
+  vec3 scattered = scatterAlong(point, inward, hit.distance, medium, 5, jitter);
   // Thin jelly still reads as coloured, so the first bit of path counts for more.
   vec3 through = exp(-extinction * (hit.distance + 0.45 * (1.0 - exp(-22.0 * hit.distance))));
   float blur = haze * (0.6 + 1.6 * hit.distance);
@@ -381,7 +381,7 @@ void main() {
     if (inner < 0.995) beyond = (1.0 - inner) * min(traceOutside(hit.point, leaving, blur, blur * 1.5 + 0.5), vec3(1.4));
     if (inner > 0.04) {
       vec3 bounced = reflect(inward, exitNormal);
-      Hit second = traceInside(hit.point - exitNormal * 0.01, bounced, 2.4, 8);
+      Hit second = traceInside(hit.point - exitNormal * 0.01, bounced, 2.4, 6);
       vec3 far;
       if (second.solid) far = textureLod(uScene, project(second.point), blur + 1.0).rgb;
       else if (second.table) far = tableDiffuse(second.point.xz, blur + 1.0, blur);
@@ -391,7 +391,7 @@ void main() {
         far = min(surroundings(second.point, out2, blur * 1.5 + 1.5), vec3(2.5));
       }
       vec3 lost = exp(-extinction * second.distance);
-      beyond += inner * (far * lost + scatterAlong(hit.point, bounced, second.distance, medium, 3, jitter));
+      beyond += inner * (far * lost + scatterAlong(hit.point, bounced, second.distance, medium, 2, jitter));
     }
   }
 

@@ -7,8 +7,8 @@ uniform sampler2D uPhotons;
 uniform vec3 uRegion;
 
 const float TOOL_DEPTH = 10.0;
-const int SEARCH = 16;
-const int COUNT = 48;
+const int SEARCH = 12;
+const int COUNT = 36;
 
 float blurPhotons(vec2 uv, out vec3 sum) {
   vec2 t = 1.0 / vec2(textureSize(uPhotons, 0));
