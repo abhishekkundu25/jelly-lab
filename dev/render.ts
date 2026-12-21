@@ -1,5 +1,5 @@
 // Render bench. Parameters: scene, flavour, t (freezes time), tool, az, el, dist, look, open, splash, dpr, bench,
-// hole (radius), feeding, hx, hy, hz, clock (seconds of animation before a frozen picture).
+// hole (radius), feeding, hx, hy, hz, stone (power), turn, sx, sy, sz, clock (seconds of animation before a frozen picture).
 import type { Vec3 } from "../src/core/types";
 import { createStage, FLAVOURS, type ToolVisual } from "../src/render";
 import { deform, pudding, ring, split, toBody, type Mesh, type StandIn } from "./render.shapes";
@@ -143,6 +143,7 @@ if (splashAmount > 0) {
 function showGadgets(): void {
   const radius = number("hole", 0);
   stage.setHole(radius > 0 ? { center: [number("hx", 1.75), number("hy", 1.25), number("hz", 0.2)], radius, feeding: number("feeding", 0) } : null);
+  stage.setStone(query.has("stone") ? { position: [number("sx", 0.5), number("sy", 1.3), number("sz", 1.6)], turn: number("turn", 0), power: number("stone", 0) } : null);
 }
 
 const frozen = query.has("t") && !query.has("bench");

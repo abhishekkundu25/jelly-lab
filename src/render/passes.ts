@@ -4,7 +4,7 @@ import fullscreenVertex from "./shaders/fullscreen.vert.glsl?raw";
 import { FLAVOURS } from "./flavours";
 
 /** Number of small lights in table.glsl. */
-const GLOWS = 1;
+const GLOWS = 2;
 
 export type Uniforms = Record<string, THREE.IUniform>;
 

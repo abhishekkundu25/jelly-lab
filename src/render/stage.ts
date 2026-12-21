@@ -8,6 +8,7 @@ import { jellyGeometry } from "./jellyGeometry";
 import { LightMaps, type Bounds } from "./lightmaps";
 import { clear, floatTarget, ScreenPass, shader, type Uniforms } from "./passes";
 import { Seams } from "./seams";
+import { TimeStone, type StoneVisual } from "./timestone";
 import { Tools, type ToolVisual } from "./tools";
 import tableChunk from "./shaders/table.glsl?raw";
 import tableVertex from "./shaders/table.vert.glsl?raw";
@@ -36,15 +37,6 @@ export interface GrinderVisual {
   load: number;
   /** 0 = gone, 1 = in place. */
   presence: number;
-}
-
-/** The time stone, which floats at the pointer inside its rings of light. */
-export interface StoneVisual {
-  position: Vec3;
-  /** Angle of the rings in radians. Goes backwards while time does. */
-  turn: number;
-  /** 0 = asleep, 1 = time runs backwards at full power. */
-  power: number;
 }
 
 /** From best looking to fastest. */
@@ -112,7 +104,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   camera.lookAt(0, 0.55, 0);
 
   const room = createRoom(renderer);
-  const stone = bakeStone(renderer);
+  const marble = bakeStone(renderer);
   const lights = new LightMaps(renderer);
   const tools = new Tools(room.prefiltered.texture);
   const debris = new Debris();
@@ -129,7 +121,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   const vectors = (pick: (f: Flavour) => readonly number[]) => FLAVOURS.map((f) => new THREE.Vector3(...(pick(f) as [number, number, number])));
   const shared = {
-    uStone: { value: stone.texture },
+    uStone: { value: marble.texture },
     uKeyMap: { value: lights.key.texture },
     uAmbientMap: { value: lights.ambient.texture },
     uWetMap: { value: lights.wet.texture },
@@ -158,8 +150,10 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     uTargetSize: { value: new THREE.Vector2() },
     uAspect: { value: 1 },
     uToolPresent: { value: false },
-    uGlowAt: { value: [new THREE.Vector3()] },
-    uGlow: { value: [new THREE.Color(0)] },
+    uGlowAt: { value: [new THREE.Vector3(), new THREE.Vector3()] },
+    uGlow: { value: [new THREE.Color(0), new THREE.Color(0)] },
+    uPull: { value: new THREE.Vector4() },
+    uPower: { value: 0 },
   } satisfies Uniforms;
 
   const table = new THREE.Scene();
@@ -188,7 +182,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const focusPass = new ScreenPass(focusFragment, { ...shared, uSource: { value: null } });
   const lens = new ScreenPass(lensFragment, { uSource: { value: null } });
   const grade = new ScreenPass(gradeFragment, { ...shared, uSource: { value: null }, uSoft: { value: null }, uBloom: { value: null } });
-  const antialias = new ScreenPass(antialiasFragment, { uSource: { value: null } });
+  const antialias = new ScreenPass(antialiasFragment, { ...shared, uSource: { value: null } });
 
   const opaque = floatTarget(1, 1, { depthBuffer: true, depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) });
   const behind = floatTarget(1, 1, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
@@ -231,6 +225,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   shared.uFrontNormal.value = layers[0]!.front.textures[0]!;
 
   const hole = new Hole(shared);
+  const stone = new TimeStone(shared);
 
   let bodiesMoved = true;
   let focus: number | null = null;
@@ -308,9 +303,13 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     uFocusShift.value = focus - uFocusZ.value;
   }
 
-  function updateGlow(): void {
+  function updateGlow(jellyCentre: THREE.Vector3): void {
     if (hole.visual) shared.uGlowAt.value[0]!.set(...hole.visual.center);
+    if (stone.visual) shared.uGlowAt.value[1]!.set(...stone.visual.position);
     hole.glow(shared.uGlow.value[0]!);
+    stone.glow(shared.uGlow.value[1]!);
+    shared.uPower.value = stone.power;
+    shared.uPull.value.set(jellyCentre.x, jellyCentre.z, (-(stone.visual?.turn ?? 0) * 0.075) % 1, stone.power);
   }
 
   function drawOpaque(): void {
@@ -413,7 +412,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     setTool: (tool) => tools.set(tool),
     setHole: (visual) => void (hole.visual = visual),
     setGrinder() {},
-    setStone() {},
+    setStone: (visual) => void (stone.visual = visual),
     setQuality() {},
     splash: (point, direction, amount, flavour) => debris.spawn(point, direction, amount, flavourIndex(flavour)),
     clearDebris() {
@@ -431,12 +430,14 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       const bounds = sceneBounds();
       shared.uToolPresent.value = tools.scene.visible;
       updateCamera(bounds);
-      updateGlow();
+      const jellyCentre = bounds.min.clone().add(bounds.max).multiplyScalar(0.5);
+      updateGlow(jellyCentre);
       lights.update(jelly, tools.scene, bounds, dt);
       shared.uWetMap.value = lights.wet.texture;
       drawOpaque();
       drawJelly();
       hole.draw(renderer, layers[0]!.color, dt);
+      stone.draw(renderer, layers[0]!.color, jellyCentre);
       develop();
     },
     dispose() {
@@ -446,10 +447,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       tableMesh.material.dispose();
       for (const material of [mirrorMaterial, firstFront, nextFront, nextBack]) material.dispose();
       for (const pass of [backdrop, copy, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.map((l) => l.shade)]) pass.dispose();
-      for (const target of [opaque, lastPicture, behind, mirror, mirrorSoft, focused, soft, graded, stone, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.color])]) target.dispose();
+      for (const target of [opaque, lastPicture, behind, mirror, mirrorSoft, focused, soft, graded, marble, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.color])]) target.dispose();
       nothing.dispose();
       nothingBehind.dispose();
       hole.dispose();
+      stone.dispose();
       tools.dispose();
       lights.dispose();
       renderer.dispose();

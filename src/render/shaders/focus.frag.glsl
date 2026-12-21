@@ -21,5 +21,5 @@ float blurAt(vec2 uv) {
 void main() {
   // Alpha is 0 where something is drawn over the scene and has to stay sharp.
   vec4 picture = texture(uSource, vUv);
-  outColor = vec4(min(picture.rgb, vec3(12.0)), blurAt(vUv) * picture.a);
+  outColor = vec4(min(picture.rgb, vec3(12.0)), blurAt(vUv) * smoothstep(0.7, 1.0, picture.a));
 }
