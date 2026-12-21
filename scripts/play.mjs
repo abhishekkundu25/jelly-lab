@@ -183,6 +183,16 @@ const scenarios = {
     await page.waitForTimeout(250);
     await shot();
   },
+  async float({ page, shot }) {
+    await page.keyboard.press("z");
+    for (const ms of [400, 900]) await page.waitForTimeout(ms), await shot();
+    await page.keyboard.press("4");
+    await page.mouse.click(cx, cy - 100);
+    for (const ms of [500, 1500, 3000]) await page.waitForTimeout(ms), await shot();
+    await page.keyboard.press("z");
+    await page.waitForTimeout(900);
+    await shot();
+  },
   async stack({ page, shot }) {
     await page.keyboard.press("d");
     await page.waitForTimeout(500);

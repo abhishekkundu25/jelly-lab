@@ -79,6 +79,8 @@ export function link(links: Links, a: Body, b: Body): void {
 }
 
 export class Contacts {
+  /** False lets go of the table at once. Without weight nothing presses the water film out. */
+  sticky = true;
   readonly impacts: ImpactEvent[] = [];
 
   /** Pool contact ids that may reach the table during the current span. */
@@ -222,7 +224,8 @@ export class Contacts {
         w += b * b * invMass[n];
       }
       let depth = Math.max(0, Math.min(-y, Math.max(0, qy - y) + TABLE_RECOVERY * dt));
-      if (y <= TOUCHING) tableGrip[id] = welded ? tableGrip[id] : Math.min(1, tableGrip[id] + dt / FILM_TIME);
+      if (!this.sticky) tableGrip[id] = 0;
+      else if (y <= TOUCHING) tableGrip[id] = welded ? tableGrip[id] : Math.min(1, tableGrip[id] + dt / FILM_TIME);
       else tableGrip[id] = Math.max(0, tableGrip[id] - dt / PEEL_TIME);
       const rise = y - Math.max(0, qy);
       if (rise > 0) {
