@@ -1,0 +1,246 @@
+import {
+  addBubble, addNoise, addThud, between, clamp, createTape, finish, pitchBetween, type Random, type Tape,
+} from "./dsp";
+
+export type Samples = Float32Array<ArrayBuffer>;
+
+/** Small pieces speak higher and jiggle faster than a whole jelly. */
+const pieceSize = (size: number) => clamp(size, 0.03, 1);
+const bodyPitch = (size: number) => 80 * Math.pow(pieceSize(size), -0.26);
+const jiggleRate = (size: number) => 7.5 * Math.pow(pieceSize(size), -0.22);
+const vary = (random: Random, amount: number) => 1 + amount * (random() * 2 - 1);
+const burst = (attack: number, decay: number, gain: number) => (t: number) =>
+  gain * Math.min(1, t / attack) * Math.exp(-t / decay);
+
+function addWetClick(tape: Tape, at: number, gain: number, low = 700, high = 1900) {
+  const { random } = tape;
+  const freq = pitchBetween(random, low, high);
+  addBubble(tape, at, { freq, gain, rise: 0.1 });
+  addBubble(tape, at + between(random, 0.003, 0.009), { freq: freq * between(random, 0.55, 0.8), gain: gain * 0.7 });
+}
+
+/** Bubbles scattered over `seconds`, thinning out towards the end when `bias` is above 1. */
+function addBubbles(
+  tape: Tape,
+  at: number,
+  seconds: number,
+  count: number,
+  { low, high, gain, bias = 1, ring = 1.3 }: { low: number; high: number; gain: number; bias?: number; ring?: number },
+) {
+  const { random } = tape;
+  for (let i = 0; i < count; i++) {
+    const when = Math.pow(random(), bias);
+    addBubble(tape, at + when * seconds, {
+      freq: pitchBetween(random, low, high),
+      gain: gain * between(random, 0.25, 1) * (1 - 0.6 * when),
+      ring: ring * vary(random, 0.3),
+      rise: between(random, 0.08, 0.3),
+    });
+  }
+}
+
+/**
+ * The sway a jelly keeps after it was disturbed. Both layers are noise, not tones: a steady pitch
+ * with vibrato turns into a cartoon boing.
+ */
+function addJiggle(tape: Tape, at: number, size: number, gain: number) {
+  const { random } = tape;
+  const rate = jiggleRate(size) * vary(random, 0.12);
+  const decay = 0.09 + 0.1 * pieceSize(size);
+  const freq = bodyPitch(size) * vary(random, 0.08);
+  const sway = (t: number) => Math.sin(2 * Math.PI * rate * t * (1 - 0.12 * t));
+  addNoise(tape, at, decay * 7, {
+    freq: (t) => freq * 1.25 * (1 + 0.18 * sway(t)),
+    gain: (t) => burst(0.03, decay, gain)(t) * (0.6 + 0.4 * sway(t)),
+    resonance: 3,
+  });
+  addNoise(tape, at, decay * 7, {
+    freq: (t) => freq * 4 * (1 + 0.35 * sway(t)),
+    gain: (t) => burst(0.02, decay * 0.8, gain * 0.55)(t) * (0.5 + 0.5 * sway(t)),
+    resonance: 1.4,
+  });
+}
+
+export function impactSound(rate: number, random: Random, hardness: number, size: number): Samples {
+  const piece = pieceSize(size);
+  const tape = createTape(rate, 0.4 + 0.5 * piece, random);
+  const freq = bodyPitch(size) * vary(random, 0.07);
+  addThud(tape, 0, {
+    freq, gain: 1, attack: 0.007 - 0.004 * hardness, decay: 0.035 + 0.045 * piece,
+    drop: 0.35 + 0.5 * hardness, swayRate: jiggleRate(size), sway: 0.04,
+  });
+  const slap = (320 + 900 * hardness) * vary(random, 0.12);
+  addNoise(tape, 0, 0.25, {
+    freq: (t) => slap * (0.5 + 0.5 * Math.exp(-t / 0.03)),
+    gain: burst(0.004, 0.012 + 0.018 * piece, 0.3 + 0.35 * hardness),
+    resonance: 0.8,
+  });
+  addJiggle(tape, 0.035, size, 0.22 + 0.2 * hardness);
+  addWetClick(tape, between(random, 0.004, 0.014), 0.1 + 0.14 * hardness, 500, 1300);
+  addBubbles(tape, 0.02, 0.12 + 0.2 * piece, Math.round(3 + 9 * hardness * vary(random, 0.4)), {
+    low: 260 / Math.pow(piece, 0.15), high: 1000 / Math.pow(piece, 0.1), gain: 0.16 + 0.12 * hardness, bias: 1.6,
+  });
+  return finish(tape, 1);
+}
+
+export function pokeSound(rate: number, random: Random, strength: number): Samples {
+  const tape = createTape(rate, 0.42, random);
+  const freq = between(random, 125, 165);
+  addThud(tape, 0, { freq, gain: 0.6, attack: 0.008, decay: 0.035, drop: 0.3, swayRate: 12, sway: 0.05 });
+  addNoise(tape, 0, 0.12, {
+    freq: (t) => (380 + 500 * strength) * (0.6 + 0.4 * Math.exp(-t / 0.02)),
+    gain: burst(0.006, 0.018, 0.32), resonance: 1.1,
+  });
+  addBubble(tape, between(random, 0.012, 0.03), {
+    freq: between(random, 260, 380), gain: 0.35, ring: 1.1, rise: 0.2,
+  });
+  addWetClick(tape, between(random, 0.035, 0.07), 0.16);
+  addBubbles(tape, 0.03, 0.1, 2 + Math.round(4 * strength), { low: 350, high: 1200, gain: 0.16 });
+  addJiggle(tape, 0.04, 0.4, 0.12 + 0.14 * strength);
+  return finish(tape, 1);
+}
+
+export function releaseSound(rate: number, random: Random, stretch: number): Samples {
+  const tape = createTape(rate, 0.6, random);
+  const letGo = 0.035 + 0.03 * stretch;
+  addBubbles(tape, 0, letGo, 4 + Math.round(6 * stretch), { low: 450, high: 1500, gain: 0.2 });
+  addNoise(tape, 0, letGo + 0.06, {
+    freq: (t) => 350 + (700 * t) / letGo,
+    gain: (t) => (t < letGo ? 0.26 * Math.pow(t / letGo, 2) : 0.26 * Math.exp(-(t - letGo) / 0.01)),
+    resonance: 2,
+  });
+  addBubble(tape, letGo, { freq: between(random, 230, 310), gain: 0.8, ring: 1.05, rise: 0.22 });
+  addWetClick(tape, letGo + 0.002, 0.3);
+  addThud(tape, letGo, {
+    freq: between(random, 105, 130), gain: 0.5, attack: 0.006, decay: 0.05, drop: 0.5, swayRate: 11, sway: 0.08,
+  });
+  addJiggle(tape, letGo + 0.03, 0.55, 0.18 + 0.2 * stretch);
+  return finish(tape, 1);
+}
+
+export function tearSound(rate: number, random: Random, size: number): Samples {
+  const seconds = 0.2 + 0.22 * clamp(size, 0, 1);
+  const tape = createTape(rate, seconds + 0.45, random);
+  const pull = between(random, 26, 38);
+  addNoise(tape, 0, seconds + 0.05, {
+    freq: (t) => 320 + (520 * t) / seconds,
+    gain: (t) => {
+      const swell = t < seconds ? 0.25 + 0.75 * (t / seconds) : Math.exp(-(t - seconds) / 0.012);
+      // The gel holds, slips and holds again as the split runs through it.
+      const slip = Math.pow(0.5 + 0.5 * Math.sin(2 * Math.PI * pull * t * (1 + t)), 3);
+      return 0.17 * Math.min(1, t / 0.02) * swell * (0.25 + 0.75 * slip);
+    },
+    resonance: 1.8,
+  });
+  for (let t = 0.01; t < seconds; t += between(random, 0.004, 0.022)) {
+    const late = t / seconds;
+    addBubble(tape, t, {
+      freq: pitchBetween(random, 280, 900 + 700 * late), gain: between(random, 0.12, 0.45) * (0.5 + 0.5 * late), ring: 1.2,
+    });
+  }
+  addBubble(tape, seconds, { freq: between(random, 200, 270), gain: 0.6, ring: 1.05, rise: 0.2 });
+  addWetClick(tape, seconds + 0.004, 0.3);
+  addJiggle(tape, seconds + 0.02, size, 0.3);
+  return finish(tape, 1);
+}
+
+export function partSound(rate: number, random: Random, size: number): Samples {
+  const tape = createTape(rate, 0.6, random);
+  const seconds = 0.12 + 0.08 * clamp(size, 0, 1);
+  for (let t = 0; t < seconds; t += between(random, 0.007, 0.024)) {
+    addBubble(tape, t, {
+      freq: pitchBetween(random, 420, 1300), gain: between(random, 0.1, 0.32) * (1 - (0.5 * t) / seconds), ring: 1.1,
+    });
+  }
+  addNoise(tape, 0, seconds + 0.1, {
+    freq: (t) => 420 + (450 * t) / seconds, gain: burst(0.03, seconds * 0.5, 0.22), resonance: 1.5,
+  });
+  addThud(tape, seconds * 0.7, {
+    freq: bodyPitch(size) * 1.15, gain: 0.55, attack: 0.012, decay: 0.05, drop: 0.2, swayRate: jiggleRate(size), sway: 0.08,
+  });
+  addJiggle(tape, seconds, size, 0.2);
+  return finish(tape, 1);
+}
+
+export function smashSound(rate: number, random: Random, strength: number): Samples {
+  const tape = createTape(rate, 1.2, random);
+  addThud(tape, 0, {
+    freq: between(random, 62, 74), gain: 1, attack: 0.004, decay: 0.09, drop: 1.1, swayRate: 8, sway: 0.05,
+  });
+  addNoise(tape, 0, 0.5, {
+    freq: (t) => 380 + (700 + 700 * strength) * Math.exp(-t / 0.05), gain: burst(0.003, 0.04, 0.8), resonance: 0.7,
+  });
+  addNoise(tape, 0.03, 0.7, {
+    freq: (t) => 700 - 420 * Math.min(1, t / 0.4),
+    gain: (t) => burst(0.02, 0.15, 0.4)(t) * (0.5 + 0.5 * Math.sin(2 * Math.PI * 23 * t * (1 - 0.4 * t))),
+    resonance: 2,
+  });
+  addBubbles(tape, 0.01, 0.25, 14 + Math.round(12 * strength), { low: 220, high: 1300, gain: 0.6, bias: 1.2 });
+  addBubbles(tape, 0.15, 0.7, 8 + Math.round(12 * strength), { low: 380, high: 1500, gain: 0.34, bias: 1.4 });
+  addJiggle(tape, 0.06, 1, 0.4);
+  return finish(tape, 1);
+}
+
+export function knifeTapSound(rate: number, random: Random): Samples {
+  const tape = createTape(rate, 0.25, random);
+  const tune = vary(random, 0.05);
+  for (const [freq, gain, ring] of [[290, 0.7, 1], [610, 0.5, 2], [1130, 0.22, 3.2], [1720, 0.08, 4]] as const) {
+    addBubble(tape, 0, { freq: freq * tune, gain: gain * vary(random, 0.2), ring, rise: 0 });
+  }
+  addNoise(tape, 0, 0.05, { freq: () => 900, gain: burst(0.002, 0.006, 0.25), resonance: 0.8 });
+  return finish(tape, 1);
+}
+
+/** Slow drift that repeats exactly once per loop, so the seam is silent. */
+function drift(random: Random, seconds: number, cycles: readonly number[]) {
+  const phases = cycles.map(() => random() * 2 * Math.PI);
+  return (t: number) =>
+    cycles.reduce((sum, c, i) => sum + Math.sin((2 * Math.PI * c * t) / seconds + phases[i]!), 0) / cycles.length;
+}
+
+export function squishLoop(rate: number, random: Random): Samples {
+  const seconds = 4.7;
+  const tape = createTape(rate, seconds, random, true);
+  const fold = drift(random, seconds, [5, 8, 13]);
+  const flutter = drift(random, seconds, [61, 89, 127]);
+  addNoise(tape, 0, seconds, {
+    freq: (t) => 420 * Math.pow(1.9, fold(t)),
+    gain: (t) => 0.075 * (0.35 + 0.65 * Math.max(0, flutter(t) + 0.3 * fold(t))),
+    resonance: 2.2,
+  });
+  for (let t = 0; t < seconds; t += between(random, 0.003, 0.03) * (1.4 - fold(t))) {
+    const centre = 430 * Math.pow(1.8, fold(t));
+    addBubble(tape, t, {
+      freq: centre * between(random, 0.6, 1.9), gain: 0.4 * Math.pow(random(), 2) + 0.05, ring: 1.4,
+      rise: between(random, 0.1, 0.35),
+    });
+  }
+  return finish(tape, 1);
+}
+
+export function sliceLoop(rate: number, random: Random): Samples {
+  const seconds = 3.9;
+  const tape = createTape(rate, seconds, random, true);
+  const glide = drift(random, seconds, [3, 7, 11]);
+  const silk = drift(random, seconds, [97, 143, 211]);
+  addNoise(tape, 0, seconds, {
+    freq: (t) => 850 * Math.pow(1.25, glide(t)),
+    gain: (t) => 0.16 * (1 + 0.3 * silk(t) + 0.25 * glide(t)),
+    resonance: 0.8,
+  });
+  for (let t = 0; t < seconds; t += between(random, 0.01, 0.09)) {
+    addBubble(tape, t, { freq: pitchBetween(random, 450, 1500), gain: 0.08 + 0.75 * Math.pow(random(), 2), ring: 1.2 });
+  }
+  return finish(tape, 1);
+}
+
+export function wobbleLoop(rate: number, random: Random): Samples {
+  const seconds = 5;
+  const tape = createTape(rate, seconds, random, true);
+  const sway = drift(random, seconds, [37, 41]);
+  const swell = drift(random, seconds, [2, 3]);
+  const level = (t: number) => (0.5 + 0.5 * sway(t)) * (0.8 + 0.2 * swell(t));
+  addNoise(tape, 0, seconds, { freq: (t) => 95 + 22 * sway(t), gain: level, resonance: 3 });
+  addNoise(tape, 0, seconds, { freq: (t) => 260 + 70 * sway(t), gain: (t) => 0.45 * level(t), resonance: 2 });
+  return finish(tape, 1);
+}

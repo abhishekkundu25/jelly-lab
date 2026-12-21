@@ -1,0 +1,61 @@
+import { createSynth, renderLoops, type Synth } from "./synth";
+
+export interface Audio {
+  /** call on the first user gesture; safe to call again */
+  unlock(): void;
+  setMuted(muted: boolean): void;
+  /** jelly lands or knocks; speed in units/s (0.5 soft, 8 hard), size 0..1 is the piece's volume relative to a whole jelly, pan -1..1 */
+  impact(speed: number, size: number, pan: number): void;
+  poke(strength: number, pan: number): void;
+  /** the moment a grab lets go: a wet pluck */
+  release(stretch: number, pan: number): void;
+  tear(size: number, pan: number): void;
+  /** the pieces come apart after a cut */
+  part(size: number, pan: number): void;
+  /** continuous layers, called every frame, 0..1, smoothed internally */
+  setSquish(amount: number): void;
+  setSlice(amount: number): void;
+  smash(strength: number, pan: number): void;
+  /** the blade meets the stone table, soft */
+  knifeTap(pan: number): void;
+  /** continuous, 0..1: a barely audible low jiggle */
+  wobble(energy: number, size: number): void;
+}
+
+export function createAudio(): Audio {
+  const loops = renderLoops();
+  let ctx: AudioContext | null = null;
+  let synth: Synth | null = null;
+  let volume: GainNode | null = null;
+  let muted = false;
+
+  const send = (event: (synth: Synth, time: number) => void) => {
+    if (ctx && synth && !muted) event(synth, ctx.currentTime);
+  };
+
+  return {
+    unlock() {
+      if (!ctx) {
+        ctx = new AudioContext({ latencyHint: "interactive" });
+        volume = new GainNode(ctx, { gain: muted ? 0 : 1 });
+        volume.connect(ctx.destination);
+        synth = createSynth(ctx, volume, loops);
+      }
+      if (ctx.state !== "running") void ctx.resume();
+    },
+    setMuted(value) {
+      muted = value;
+      if (ctx && volume) volume.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, 0.02);
+    },
+    impact: (speed, size, pan) => send((s, t) => s.impact(t, speed, size, pan)),
+    poke: (strength, pan) => send((s, t) => s.poke(t, strength, pan)),
+    release: (stretch, pan) => send((s, t) => s.release(t, stretch, pan)),
+    tear: (size, pan) => send((s, t) => s.tear(t, size, pan)),
+    part: (size, pan) => send((s, t) => s.part(t, size, pan)),
+    smash: (strength, pan) => send((s, t) => s.smash(t, strength, pan)),
+    knifeTap: (pan) => send((s, t) => s.knifeTap(t, pan)),
+    setSquish: (amount) => send((s, t) => s.setSquish(t, amount)),
+    setSlice: (amount) => send((s, t) => s.setSlice(t, amount)),
+    wobble: (energy, size) => send((s, t) => s.setWobble(t, energy, size)),
+  };
+}
