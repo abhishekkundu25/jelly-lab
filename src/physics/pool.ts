@@ -37,6 +37,9 @@ export class Pool {
   jellyLoad = new Float64Array(0);
   /** Where each contact point sticks to the table, as x and z. NaN while it is off the table. */
   tableAnchor = new Float64Array(0);
+  contactArea = new Float64Array(0);
+  /** How well each contact point sticks to the wet table, from 0 (free) to 1. */
+  tableGrip = new Float64Array(0);
 
   /** Lays out the given bodies, keeping the dynamic state of those already in the pool. */
   rebuild(bodies: readonly Body[], fresh: ReadonlySet<Body>): void {
@@ -68,10 +71,14 @@ export class Pool {
     this.tableLoad = new Float64Array(contacts);
     this.jellyLoad = new Float64Array(contacts);
     this.tableAnchor = new Float64Array(2 * contacts).fill(NaN);
+    this.contactArea = new Float64Array(contacts);
+    const tableGrip = new Float64Array(contacts);
 
     nodes = cells = contacts = 0;
     for (const body of bodies) {
+      this.contactArea.set(body.contactArea, contacts);
       if (fresh.has(body)) {
+        tableGrip.set(body.startGrip, contacts);
         x.set(body.position, 3 * nodes);
         v.set(body.velocity, 3 * nodes);
       } else {
@@ -80,6 +87,7 @@ export class Pool {
         x.set(this.x.subarray(from, to), 3 * nodes);
         v.set(this.v.subarray(from, to), 3 * nodes);
         creep.set(this.creep.subarray(6 * body.firstCell, 6 * (body.firstCell + body.cellCount)), 6 * cells);
+        tableGrip.set(this.tableGrip.subarray(body.firstContact, body.firstContact + body.contacts.length), contacts);
         stretch.set(this.stretch.subarray(body.firstCell, body.firstCell + body.cellCount), cells);
       }
       body.firstNode = nodes;
@@ -106,6 +114,7 @@ export class Pool {
     this.v = v;
     this.stretch = stretch;
     this.creep = creep;
+    this.tableGrip = tableGrip;
   }
 }
 

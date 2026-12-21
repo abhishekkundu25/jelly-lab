@@ -4,6 +4,8 @@ import { cornerWeights, type Pool } from "./pool.ts";
 import { pointInCell } from "./surface.ts";
 
 const TABLE_STATIC = 0.7, TABLE_KINETIC = 0.35;
+/** Share of the friction that is left while the foot is slick. */
+const SLICK = 0.05;
 const JELLY_STATIC = 0.4, JELLY_KINETIC = 0.25;
 const TOOL_STATIC = 0.35, TOOL_KINETIC = 0.25;
 
@@ -28,6 +30,22 @@ const MAX_WALK = 12;
 /** Height up to which a point still sticks to the table. */
 const TOUCHING = 1e-3;
 const LOAD_BLEND = 0.15;
+
+/**
+ * The wet film under resting jelly holds it like a suction cup. Its base rises only as fast as air
+ * can creep in, so a slow pull peels it off from the edge while a fast one finds it stuck.
+ * Force per area and speed.
+ */
+const SUCTION = 4000;
+/** Largest pull that the film bears, and the largest push sideways, in force per area. */
+const SUCTION_LIMIT = 1500;
+const TACK = 700;
+/** The film breaks at this height. Lifted a little, it fails within PEEL_TIME, and sliding wears it off within SLIP. */
+const FILM = 0.05;
+const PEEL_TIME = 0.4;
+const SLIP = 0.25;
+/** Seconds of rest until a film has formed. */
+const FILM_TIME = 0.8;
 
 const IMPACT_SPEED = 1.2;
 const IMPACT_INTERVAL = 0.15;
@@ -127,7 +145,7 @@ export class Contacts {
   }
 
   private detectTable(body: Body, span: number): void {
-    const margin = 0.02 + 1.5 * body.topSpeed * span;
+    const margin = FILM + 1.5 * body.topSpeed * span;
     if (body.low[1] > margin) return;
     const { contactPoint } = this.pool;
     const end = body.firstContact + body.contacts.length;
@@ -140,14 +158,15 @@ export class Contacts {
   }
 
   private solveTable(dt: number): void {
-    const { x, prev, invMass, cells, contactCell, contactWeight, contactPoint, tableLoad, tableAnchor } = this.pool;
+    const { x, prev, invMass, cells, contactCell, contactWeight, contactPoint, contactArea, tableLoad, tableAnchor, tableGrip } = this.pool;
     for (let i = 0; i < this.tableCount; i++) {
       const id = this.table[i];
       const c = contactCell[id] * 8;
       const o = id * 8;
       let y = 0;
       for (let k = 0; k < 8; k++) y += contactWeight[o + k] * x[cells[c + k] * 3 + 1];
-      if (y > TOUCHING) {
+      if (y > (tableGrip[id] > 0 ? FILM : TOUCHING)) {
+        tableGrip[id] = 0;
         tableLoad[id] = 0;
         tableAnchor[2 * id] = NaN;
         continue;
@@ -163,15 +182,26 @@ export class Contacts {
         qz += b * prev[n * 3 + 2];
         w += b * b * invMass[n];
       }
-      const depth = Math.max(0, Math.min(-y, Math.max(0, qy - y) + TABLE_RECOVERY * dt));
-      tableLoad[id] += (depth - tableLoad[id]) * LOAD_BLEND;
+      let depth = Math.max(0, Math.min(-y, Math.max(0, qy - y) + TABLE_RECOVERY * dt));
+      if (y <= TOUCHING) tableGrip[id] = this.tableBody[i].welded ? tableGrip[id] : Math.min(1, tableGrip[id] + dt / FILM_TIME);
+      else tableGrip[id] = Math.max(0, tableGrip[id] - dt / PEEL_TIME);
+      const rise = y - Math.max(0, qy);
+      if (rise > 0) {
+        const hold = SUCTION * tableGrip[id] * (1 - Math.max(0, y) / FILM) ** 2 * contactArea[id] * w * dt;
+        depth = -Math.min((rise * hold) / (1 + hold), SUCTION_LIMIT * contactArea[id] * w * dt * dt);
+      }
+      tableLoad[id] += (Math.abs(depth) - tableLoad[id]) * LOAD_BLEND;
       if (Number.isNaN(tableAnchor[2 * id])) {
         tableAnchor[2 * id] = qx;
         tableAnchor[2 * id + 1] = qz;
       }
       const sx = px - tableAnchor[2 * id], sz = pz - tableAnchor[2 * id + 1];
-      const hold = friction(Math.sqrt(sx * sx + sz * sz), tableLoad[id], TABLE_STATIC, TABLE_KINETIC);
+      const slide = Math.sqrt(sx * sx + sz * sz);
+      const wet = this.tableBody[i].slick > 0 ? SLICK : 1;
+      const tack = TACK * tableGrip[id] * contactArea[id] * w * dt * dt;
+      const hold = slide <= tack ? 1 : friction(slide, tableLoad[id] + tack / TABLE_KINETIC, wet * TABLE_STATIC, wet * TABLE_KINETIC);
       if (hold < 1) {
+        tableGrip[id] = Math.max(0, tableGrip[id] - (slide * (1 - hold)) / SLIP);
         tableAnchor[2 * id] = px - sx * hold;
         tableAnchor[2 * id + 1] = pz - sz * hold;
       }

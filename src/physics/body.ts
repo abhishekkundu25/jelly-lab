@@ -26,6 +26,8 @@ export class Body implements BodyState {
   /** Surface vertices used as contact points. The first `sparseContacts` of them are well spread. */
   readonly contacts: Uint32Array;
   readonly sparseContacts: number;
+  /** Rest area of the skin around each contact point that faces the same way. */
+  readonly contactArea: Float64Array;
   /** The first vertex at the same rest position, which closes the seams between Skin and Cut. */
   readonly seamless: Uint32Array;
   /** Triangles around each seamless vertex: ringTriangles[ringStart[v] .. ringStart[v + 1]). */
@@ -52,6 +54,12 @@ export class Body implements BodyState {
   /** Contact points when `quietTime` was last zero. */
   readonly stillPosition: Float64Array;
   held = false;
+  /** Still joined to another piece by the rest of a cut. */
+  welded = false;
+  /** Seconds for which the foot still glides on the water that a finished cut let in. */
+  slick = 0;
+  /** How well each contact point stuck to the table before the cut that made this body. */
+  readonly startGrip: Float64Array;
   tearCooldown = 0;
   /** Seconds since the body last touched the table, jelly or a tool, indexed by `Against`. */
   readonly sinceTouch = new Float64Array([1, 1, 1]);
@@ -93,6 +101,8 @@ export class Body implements BodyState {
       triangleCount, this.cellCount, (t) => embedding.cell[corners[t * 3]], (t) => t,
     );
     [this.contacts, this.sparseContacts] = pickContacts(shape, this.cellCount, this.vertexCount);
+    this.contactArea = measureContacts(shape, this.contacts, this.cellCount);
+    this.startGrip = new Float64Array(this.contacts.length);
     this.stillPosition = new Float64Array(3 * this.contacts.length);
   }
 
@@ -196,6 +206,21 @@ function pickContacts(shape: BodyShape, cellCount: number, vertexCount: number):
     spots.add(key);
     return true;
   }
+}
+
+/** Shares the skin of each cell among its contact points with the same facing. */
+function measureContacts({ surface, embedding }: BodyShape, contacts: Uint32Array, cellCount: number): Float64Array {
+  const { rest: p, restNormal: n, indices } = surface;
+  const area = new Float64Array(6 * cellCount), count = new Uint32Array(6 * cellCount);
+  const keyOf = (v: number) => 6 * embedding.cell[v] + facing(n[3 * v], n[3 * v + 1], n[3 * v + 2]);
+  for (let t = 0; t < indices.length; t += 3) {
+    const a = 3 * indices[t], b = 3 * indices[t + 1], c = 3 * indices[t + 2];
+    const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+    const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+    area[keyOf(indices[t])] += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+  }
+  for (const v of contacts) count[keyOf(v)]++;
+  return Float64Array.from(contacts, (v) => area[keyOf(v)] / count[keyOf(v)]);
 }
 
 function spotKey(x: number, y: number, z: number, spacing: number): number {

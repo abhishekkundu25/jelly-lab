@@ -171,7 +171,7 @@ function frame(now: number): void {
   const tool = tools[toolId];
   tool.update(dt, hover);
   lab.physics.tools = tool.colliders;
-  lab.step(dt, tool.slice === 0);
+  lab.step(dt, toolId === "hand");
   stage.setTool(tool.visual);
   audio.setSquish(tool.squish);
   audio.setSlice(tool.slice);

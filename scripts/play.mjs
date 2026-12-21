@@ -96,6 +96,36 @@ const scenarios = {
     await page.waitForTimeout(1500);
     await shot();
   },
+  /** The same pull as `tear`, frame by frame around the moment it gives way. */
+  async rip({ page, shot }) {
+    await page.mouse.move(cx + 60, cy - 60);
+    await page.waitForTimeout(150);
+    await page.mouse.down();
+    await page.evaluate(({ from, to }) => {
+      const canvas = document.querySelector("#scene");
+      const start = performance.now();
+      const pieces = window.lab.pieces.size;
+      const step = window.lab.step.bind(window.lab);
+      let torn = 0;
+      window.lab.step = (dt, canTear) => {
+        if (window.hold) return;
+        step(dt, canTear);
+        const t = Math.min(1, (performance.now() - start - (window.held ?? 0)) / 500);
+        canvas.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, pointerType: "mouse", clientX: from[0] + (to[0] - from[0]) * t, clientY: from[1] + (to[1] - from[1]) * t }));
+        if (window.lab.pieces.size > pieces) torn++;
+        window.tornFrames = torn;
+        window.frameCount = (window.frameCount ?? 0) + 1;
+        if (window.frameCount % 5 === 0) (window.hold = true), (window.holdFrom = performance.now());
+      };
+    }, { from: [cx + 60, cy - 60], to: [cx + 520, cy - 330] });
+    for (let i = 0; i < 14; i++) {
+      await page.waitForFunction(() => window.hold);
+      await shot();
+      await page.evaluate(() => ((window.held = (window.held ?? 0) + performance.now() - window.holdFrom), (window.hold = false)));
+    }
+    await page.mouse.up();
+    for (const ms of [300, 1500]) await page.waitForTimeout(ms), await page.evaluate(() => ((window.lab.pieces, (window.frameCount = 1)), (window.hold = false))), await shot();
+  },
   async poke({ page, shot }) {
     await page.keyboard.press("2");
     await page.mouse.move(cx + 20, cy - 120);

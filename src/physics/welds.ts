@@ -2,6 +2,8 @@ import type { CutResult } from "../core/types.ts";
 import type { Body } from "./body.ts";
 import type { Pool } from "./pool.ts";
 
+const SLICK_TIME = 0.35;
+
 interface Weld {
   readonly a: Body;
   readonly nodeA: number;
@@ -99,6 +101,11 @@ export class Welds {
     }
 
     pool.cellWelded.fill(0);
+    const joined = new Set(this.list.flatMap(({ a, b }) => [a, b]));
+    for (const body of bodies) {
+      if (body.welded && !joined.has(body)) body.slick = SLICK_TIME;
+      body.welded = joined.has(body);
+    }
     if (nodes.length === 0) return;
     for (const body of bodies) {
       for (let c = 8 * body.firstCell; c < 8 * (body.firstCell + body.cellCount); c++) {
