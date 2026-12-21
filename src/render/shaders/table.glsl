@@ -6,8 +6,8 @@ uniform samplerCube uEnvironment;
 uniform samplerCube uSoftEnvironment;
 uniform vec3 uRegion;
 
-const float KEY = 0.74;
-const float FILL = 0.29;
+const vec3 KEY = 0.80 * vec3(1.0, 0.965, 0.905);
+const vec3 FILL = 0.25 * vec3(0.96, 1.0, 1.06);
 const float TABLE_RADIUS = 9.0;
 const float STONE_SIZE = 6.5;
 const float WET_HALF = 7.5;

@@ -5,6 +5,7 @@ in vec3 position;
 in vec3 normal;
 in float code;
 flat out int vFlavour;
+flat out float vStrength;
 #endif
 out float vHeight;
 out vec3 vNormal;
@@ -19,7 +20,9 @@ void main() {
   vec3 p = (modelMatrix * vec4(position, 1.0)).xyz;
 #ifdef JELLY
   vNormal = normal;
-  vFlavour = int(code + 0.5) >> 2;
+  int packed = int(code + 0.5);
+  vFlavour = packed >> 2;
+  vStrength = (packed & 3) == 3 ? 6.0 : 1.0;
 #else
   vNormal = vec3(0.0);
 #endif

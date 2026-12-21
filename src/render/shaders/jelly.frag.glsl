@@ -26,9 +26,12 @@ uniform vec3 uScatter[FLAVOURS];
 uniform vec4 uTexture[FLAVOURS]; // haze, bubbles, anisotropy, unused
 
 const float IOR = 1.36;
+const int DROP = 3;
+// Drops and crumbs are tiny, so at true strength they would look like water.
+const float DROP_STRENGTH = 6.0;
 // How far in front of the front face a ray may stray before it counts as having left.
 const float FRONT_SLACK = 0.009;
-const vec3 KEY_COLOR = vec3(1.0, 0.965, 0.9) * KEY * 5.1;
+const vec3 KEY_COLOR = KEY * 5.1;
 const vec3 SKY = vec3(0.36, 0.37, 0.38);
 
 vec2 project(vec3 p) {
@@ -151,7 +154,7 @@ vec3 traceOutside(vec3 origin, vec3 dir, float blur, float roomBlur) {
 }
 
 vec3 microNormal(vec3 n, vec3 rest, int kind, vec3 view) {
-  if (kind == 0) {
+  if (kind == 0 || kind == DROP) {
     vec3 q = rest * 2.6;
     vec3 slow = vec3(noise3(q), noise3(q + 17.0), noise3(q + 41.0)) - 0.5;
     return normalize(n + slow * 0.025);
@@ -274,6 +277,7 @@ void main() {
   int kind = code & 3;
   int flavour = code >> 2;
   Medium medium = Medium(uAbsorb[flavour], uScatter[flavour], uTexture[flavour].z);
+  if (kind == DROP) medium.absorb *= DROP_STRENGTH;
   float haze = uTexture[flavour].x;
 
   vec3 ray = uForward + uRayX * (vUv.x * 2.0 - 1.0) + uRayY * (vUv.y * 2.0 - 1.0);
@@ -289,7 +293,7 @@ void main() {
   float reflectance = fresnel(cosView, IOR);
 
   vec3 mirrored = reflect(view, normal);
-  float gloss = kind == 2 ? 1.5 : kind == 1 ? 0.0 : 0.6;
+  float gloss = kind == 2 ? 1.2 : kind == 1 ? 0.0 : 0.6;
   float turn = 2.0 * max(length(dFdx(front.xyz)), length(dFdy(front.xyz)));
   gloss = max(gloss, log2(max(turn, 1e-5) * 650.0));
   vec3 reflection = traceOutside(point + smoothNormal * 0.01, mirrored, 0.0, gloss);
@@ -336,7 +340,7 @@ void main() {
   vec3 inner = beyond * through + scattered;
 
   float pixel = 2.0 * length(uRayY) * eyeDistance / float(textureSize(uFrontNormal, 0).y);
-  vec4 bubble = bubbles(frontRest.xyz, hit.rest, uTexture[flavour].y, normalize(uToKey - view * 0.4), pixel);
+  vec4 bubble = bubbles(frontRest.xyz, hit.rest, kind == DROP ? 0.0 : uTexture[flavour].y, normalize(uToKey - view * 0.4), pixel);
   if (bubble.w > 0.0) {
     vec3 veil = exp(-extinction * bubble.z);
     vec3 lit = lightInside(point + inward * bubble.z, extinction, 0.16) + SKY;

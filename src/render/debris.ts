@@ -4,6 +4,8 @@ import type { Vec3 } from "../core/types";
 import { jellyGeometry } from "./jellyGeometry";
 
 const CAPACITY = 260;
+/** Surface kind that only the shaders know. See DROP in jelly.frag.glsl. */
+const DROP = 3;
 const GRAVITY = 24;
 const TABLE_RADIUS = 9;
 
@@ -87,7 +89,7 @@ export class Debris {
       particle.velocity.y = Math.abs(particle.velocity.y) * 0.8 + 1.5 * Math.random();
       particle.rotation.random();
       particle.spin.randomDirection().multiplyScalar(14 * Math.random());
-      (this.code.array as Float32Array).fill(flavour * 4, this.next * this.stride, (this.next + 1) * this.stride);
+      (this.code.array as Float32Array).fill(flavour * 4 + DROP, this.next * this.stride, (this.next + 1) * this.stride);
       this.next = (this.next + 1) % CAPACITY;
     }
     this.code.needsUpdate = true;

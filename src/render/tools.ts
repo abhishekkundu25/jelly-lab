@@ -39,10 +39,10 @@ function brushedTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 512;
   const context = canvas.getContext("2d")!;
-  context.fillStyle = "#808080";
+  context.fillStyle = "#a6a6a6";
   context.fillRect(0, 0, 512, 512);
   for (let i = 0; i < 2600; i++) {
-    const shade = 90 + 90 * Math.random();
+    const shade = 110 + 130 * Math.random();
     context.fillStyle = `rgba(${shade},${shade},${shade},0.22)`;
     context.fillRect(Math.random() * 512, 0, 0.6 + Math.random(), 512);
   }
@@ -171,6 +171,14 @@ function plateGeometry(): THREE.BufferGeometry {
   }
   const geometry = new THREE.ExtrudeGeometry(shape, { depth: 0.012, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 16 });
   geometry.rotateX(-Math.PI / 2);
+  const position = geometry.attributes.position!;
+  const normal = geometry.attributes.normal!;
+  // Slightly dished, so that it mirrors a gradient and not one flat tone.
+  for (let i = 0; i < normal.count; i++) {
+    if (normal.getY(i) < 0.9) continue;
+    const dished = new THREE.Vector3(position.getX(i) * -0.5, 1, position.getZ(i) * -0.45).normalize();
+    normal.setXYZ(i, dished.x, dished.y, dished.z);
+  }
   return geometry;
 }
 
@@ -193,7 +201,7 @@ export class Tools {
     const brushed = brushedTexture();
     const ground = bladeTexture();
     this.textures.push(beech, walnut, brushed, ground);
-    const polished = new THREE.MeshPhysicalMaterial({ color: 0xd6d8da, metalness: 1, roughness: 0.17, roughnessMap: brushed, bumpMap: brushed, bumpScale: 0.35 });
+    const polished = new THREE.MeshPhysicalMaterial({ color: 0xf0f3f5, map: brushed, metalness: 1, roughness: 0.24 });
     const steel = new THREE.MeshPhysicalMaterial({ color: 0xcfd1d3, metalness: 1, roughness: 0.24 });
     const dark = new THREE.MeshPhysicalMaterial({ map: walnut, roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.3 });
     const pale = new THREE.MeshPhysicalMaterial({ map: beech, roughness: 0.55, clearcoat: 0.12, clearcoatRoughness: 0.4 });
