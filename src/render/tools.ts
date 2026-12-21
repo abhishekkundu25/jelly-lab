@@ -52,6 +52,32 @@ function brushedTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+/** Colour of a used steel blade over its length and height: grind line, bright edge, fine scratches. */
+function bladeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 2048;
+  canvas.height = 512;
+  const context = canvas.getContext("2d")!;
+  const face = context.createLinearGradient(0, 0, 0, 512);
+  const stops: [number, string][] = [[0, "#8f9294"], [0.08, "#d2d5d7"], [0.3, "#b9bdc0"], [0.55, "#92979b"], [0.72, "#6f7478"], [0.735, "#c9cdd0"], [0.86, "#a4a9ad"], [0.915, "#8a8f93"], [0.925, "#f4f6f7"], [1, "#ffffff"]];
+  for (const [at, colour] of stops) face.addColorStop(at, colour);
+  context.fillStyle = face;
+  context.fillRect(0, 0, 2048, 512);
+  const sheen = context.createLinearGradient(0, 0, 2048, 260);
+  for (const [at, strength] of [[0, 0.25], [0.22, 0], [0.34, 0.3], [0.45, 0.02], [0.7, 0.2], [0.82, 0], [1, 0.3]] as const) sheen.addColorStop(at, `rgba(20,24,28,${strength})`);
+  context.fillStyle = sheen;
+  context.fillRect(0, 0, 2048, 512);
+  for (let i = 0; i < 5200; i++) {
+    const shade = Math.random() < 0.5 ? 30 : 255;
+    context.fillStyle = `rgba(${shade},${shade},${shade},${0.05 * Math.random()})`;
+    context.fillRect(Math.random() * 2048, Math.random() * 512 - 160, 0.7 + Math.random(), 120 + 260 * Math.random());
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+
 /** Straight cutting edge on y = 0 from x = -0.5 to 0.5, spine curving down to the tip at +x. */
 function bladeGeometry(length: number): THREE.BufferGeometry {
   const COLUMNS = 72, ROWS = 20;
@@ -73,7 +99,7 @@ function bladeGeometry(length: number): THREE.BufferGeometry {
         const lean = y < 0.05 ? -0.42 : -0.26 + 0.3 * Math.min(1, y / 0.55);
         const norm = Math.hypot(lean, 1);
         normals.push(0, lean / norm, side / norm);
-        uvs.push(u * length, y);
+        uvs.push(u, y / height);
       }
     }
     for (let c = 0; c < COLUMNS; c++) {
@@ -165,7 +191,8 @@ export class Tools {
     const beech = woodTexture("#d3a772", "#7d4d22");
     const walnut = woodTexture("#4a2e1d", "#170b05");
     const brushed = brushedTexture();
-    this.textures.push(beech, walnut, brushed);
+    const ground = bladeTexture();
+    this.textures.push(beech, walnut, brushed, ground);
     const polished = new THREE.MeshPhysicalMaterial({ color: 0xd6d8da, metalness: 1, roughness: 0.17, roughnessMap: brushed, bumpMap: brushed, bumpScale: 0.35 });
     const steel = new THREE.MeshPhysicalMaterial({ color: 0xcfd1d3, metalness: 1, roughness: 0.24 });
     const dark = new THREE.MeshPhysicalMaterial({ map: walnut, roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.3 });
@@ -181,7 +208,8 @@ export class Tools {
     mesh(new THREE.CylinderGeometry(0.66, 0.66, 0.26, 40).translate(0, 1.7, 0), steel, this.finger);
     mesh(grip(11, 1.15, 1.15, 0.12).translate(0, 1.75, 0), pale, this.finger);
 
-    this.blade = mesh(new THREE.BufferGeometry(), polished, this.knife);
+    const blade = new THREE.MeshPhysicalMaterial({ map: ground, metalness: 1, roughness: 0.16 });
+    this.blade = mesh(new THREE.BufferGeometry(), blade, this.knife);
     this.knife.add(this.knifeHandle);
     mesh(new THREE.BoxGeometry(0.12, 0.3, 0.075).translate(-0.05, 0.44, 0), steel, this.knifeHandle);
     mesh(grip(1.55, 0.27, 0.16, 0.1).rotateZ(Math.PI / 2).translate(-0.09, 0.44, 0), dark, this.knifeHandle);

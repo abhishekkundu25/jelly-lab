@@ -209,8 +209,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     const innerScale = 0.5;
     const iw = Math.ceil(w * innerScale), ih = Math.ceil(h * innerScale);
     const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
-    for (const target of [opaque, graded, lastPicture, layers[0]!.front, layers[0]!.color]) target.setSize(w, h);
-    for (const target of [behind, ...layers.map((l) => l.back), ...layers.slice(1).flatMap((l) => [l.front, l.color])]) target.setSize(iw, ih);
+    for (const target of [opaque, graded, lastPicture, layers[0]!.front, layers[0]!.back, layers[0]!.color]) target.setSize(w, h);
+    for (const target of [behind, ...layers.slice(1).flatMap((l) => [l.front, l.back, l.color])]) target.setSize(iw, ih);
     for (const target of [mirror, focused, soft]) target.setSize(hw, hh);
     mirrorSoft.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
     bloom.forEach((target, i) => target.setSize(Math.max(1, w >> (i + 1)), Math.max(1, h >> (i + 1))));

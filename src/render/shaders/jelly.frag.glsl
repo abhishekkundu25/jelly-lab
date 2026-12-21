@@ -26,6 +26,8 @@ uniform vec3 uScatter[FLAVOURS];
 uniform vec4 uTexture[FLAVOURS]; // haze, bubbles, anisotropy, unused
 
 const float IOR = 1.36;
+// How far in front of the front face a ray may stray before it counts as having left.
+const float FRONT_SLACK = 0.009;
 const vec3 KEY_COLOR = vec3(1.0, 0.965, 0.9) * KEY * 5.1;
 const vec3 SKY = vec3(0.36, 0.37, 0.38);
 
@@ -62,7 +64,7 @@ struct Hit {
 bool insideJelly(vec3 p, out vec2 uv, out float z) {
   uv = project(p);
   z = zOf(p);
-  return z < textureLod(uBackNormal, uv, 0.0).w && z > textureLod(uFrontNormal, uv, 0.0).w - 0.009;
+  return z < textureLod(uBackNormal, uv, 0.0).w && z > textureLod(uFrontNormal, uv, 0.0).w - FRONT_SLACK;
 }
 
 Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
@@ -102,9 +104,23 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
   vec4 back = textureLod(uBackNormal, uv, 0.0);
   vec4 front = textureLod(uFrontNormal, uv, 0.0);
   hit.solid = !hit.table && crossed && abs(z - opaqueZ(uv)) < 0.06;
-  bool throughBack = back.w > -50.0 && abs(z - back.w) <= abs(z - front.w);
+  bool throughBack = back.w > -50.0 && abs(z - back.w) <= abs(z - front.w + FRONT_SLACK);
   vec3 n = throughBack ? back.xyz : front.xyz;
   hit.rest = throughBack ? textureLod(uBackRest, uv, 0.0).xyz : textureLod(uFrontRest, uv, 0.0).xyz;
+  // Where the depth jumps the ray left through a wall seen edge-on. No texel holds its normal, so
+  // blend what surrounds it, or single texels would flicker between unrelated directions.
+  if (min(abs(z - back.w), abs(z - front.w)) > 0.012 && !hit.table) {
+    vec2 texel = 1.0 / vec2(textureSize(uBackNormal, 0));
+    n = vec3(0.0);
+    for (int i = 0; i < 10; i++) {
+      float a = float(i) * 2.399963;
+      vec2 q = uv + vec2(cos(a), sin(a)) * sqrt(float(i) + 0.5) * 2.6 * texel;
+      vec4 b = textureLod(uBackNormal, q, 0.0);
+      vec4 f = textureLod(uFrontNormal, q, 0.0);
+      n += b.xyz / (0.05 + abs(b.w - z)) + f.xyz / (0.05 + abs(f.w - z));
+    }
+    n = normalize(n + 1e-4);
+  }
   float len = length(n);
   hit.normal = len > 0.2 ? n / len : dir;
   if (dot(hit.normal, dir) < 0.0) hit.normal = normalize(hit.normal - 1.02 * dot(hit.normal, dir) * dir);
