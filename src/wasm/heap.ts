@@ -18,13 +18,17 @@ export interface Kernel {
   update_gradients(body: number): void;
   update_contact_points(body: number, normals: number): void;
   detect_table(span: number): void;
+  deform(
+    around: number, nodeCount: number, nodePosition: number, cellSize: number, scratch: number,
+    cells: number, cell: number, uvw: number, restNormal: number, count: number, position: number, normal: number,
+  ): void;
 }
 
 export interface Callbacks {
   impact(body: number, against: number, speed: number, x: number, y: number, z: number): void;
 }
 
-type Block = Float64Array | Uint32Array | Uint8Array;
+type Block = Float64Array | Float32Array | Uint32Array | Uint8Array;
 type BlockType<T> = new (buffer: ArrayBufferLike, offset: number, length: number) => T;
 
 let compiled: WebAssembly.Module | undefined;
@@ -43,11 +47,15 @@ export class Heap {
   private readonly owner: object;
   private top = 0;
 
-  constructor(owner: object, callbacks: Callbacks) {
+  constructor(owner: object, callbacks: Callbacks = { impact() {} }) {
     const env = { hypot2: Math.hypot, hypot3: Math.hypot, ...callbacks };
     this.kernel = new WebAssembly.Instance(compile(), { env }).exports as unknown as Kernel;
     this.owner = owner;
     this.reset();
+  }
+
+  get used(): number {
+    return this.top;
   }
 
   reset(): void {

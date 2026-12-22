@@ -1,12 +1,13 @@
 //! The inner loops of the jelly in WebAssembly SIMD. `npm run native` compiles them into src/wasm.
 //!
-//! The results must equal those of the JavaScript in bench/reference to the last bit. So there is no fused
-//! multiply-add, no relaxed SIMD and no reordering of sums, however tempting.
+//! The simulation must equal the JavaScript in bench/reference to the last bit. So there is no fused
+//! multiply-add, no relaxed SIMD and no reordering of sums, however tempting. Only `deform` is free of that.
 #![no_std]
 #![allow(clippy::missing_safety_doc)]
 
 mod cells;
 mod contacts;
+mod deform;
 mod lane;
 mod nodes;
 mod surface;
@@ -146,5 +147,17 @@ pub unsafe extern "C" fn detect_table(span: f64) {
                 surface::detect_table(w, i, span);
             }
         }
+    }
+}
+
+/// `scratch` holds twelve floats per node.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn deform(
+    around: *const deform::Around, node_count: usize, node_position: *const f32, cell_size: f64, scratch: *mut [f32; 12],
+    cells: *const [u32; 8], cell: *const u32, uvw: *const f32, rest_normal: *const f32, count: usize, position: *mut f32, normal: *mut f32,
+) {
+    unsafe {
+        deform::frames(core::slice::from_raw_parts(around, node_count), node_position, cell_size, scratch);
+        deform::skin(&deform::Skin { cells, cell, uvw, rest_normal }, scratch, count, position, normal);
     }
 }

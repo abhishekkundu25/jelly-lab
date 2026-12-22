@@ -1,3 +1,4 @@
 export { createMould, createNugget } from "./mould.ts";
-export { deformSurface, surfaceVolume } from "./deform.ts";
+export { surfaceVolume } from "./deform.ts";
+export { deformSurface } from "./skin.ts";
 export { cutBody } from "./cut.ts";

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
+import { deformSurface as deformReference } from "../bench/reference/deform.ts";
 import { createPhysics as createReference } from "../bench/reference/physics/index.ts";
 import type { Physics, ToolCollider, Vec3 } from "../src/core/types.ts";
-import { createMould, createNugget, cutBody } from "../src/geometry/index.ts";
+import { createMould, createNugget, cutBody, deformSurface } from "../src/geometry/index.ts";
 import { createPhysics } from "../src/physics/index.ts";
 
 type State = Record<"x" | "v" | "creep" | "tableGrip" | "tableLoad" | "tableAnchor" | "stretch" | "nodeStretch", Float64Array>;
@@ -86,5 +87,27 @@ describe("the compiled solver", () => {
       expect(worlds[1].drainTears()).toEqual(worlds[0].drainTears());
     }
     expect([...worlds[1].bodies.keys()]).toEqual([...worlds[0].bodies.keys()]);
+  });
+});
+
+describe("deformSurface", () => {
+  test.each(["pudding", "bear"] as const)("follows the reference within 1e-6 units on a cut %s", (id) => {
+    const whole = createMould(id);
+    const cut = cutBody(
+      { id: 1, shape: whole, position: whole.lattice.nodeRest, velocity: whole.lattice.nodeRest },
+      { origin: [0.05, 0.5, 0], normal: [0.6, 0, 0.8], roughness: 0.03, seed: 3 },
+    )!;
+    for (const shape of [whole, ...cut.pieces.map((piece) => piece.shape)]) {
+      const nodes = shape.lattice.nodeRest.map((p, i) => 1.1 * p + 0.05 * Math.sin(1.7 * i));
+      const size = shape.surface.rest.length;
+      const [a, b] = [deformReference, deformSurface].map((deform) => {
+        const out = { position: new Float32Array(size), normal: new Float32Array(size) };
+        deform(shape, nodes, out);
+        return out;
+      });
+      const worst = (p: Float32Array, q: Float32Array) => p.reduce((most, value, i) => Math.max(most, Math.abs(value - q[i])), 0);
+      expect(worst(a.position, b.position)).toBeLessThan(1e-6);
+      expect(worst(a.normal, b.normal)).toBeLessThan(1e-6);
+    }
   });
 });
