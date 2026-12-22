@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { BodyState, MouldId, Vec3 } from "../core/types";
 import { CORES, coreField } from "../geometry/core";
+import type { Air } from "./air";
 
 /** Edge of the cubes that a pocket is made of, one point in each, and the volume of one. */
 export const GRAIN = 0.08;
@@ -114,12 +115,9 @@ export interface Pocket {
   readonly openings: readonly Opening[];
   /** Every cut that has made the piece. */
   readonly sides: readonly Side[];
+  /** What it holds as one body of liquid. In an open one all of it can be particles, and then this is 0. */
   volume: number;
-  /** Slope of the liquid along x and z, and its change per second. */
-  leanX: number;
-  leanZ: number;
-  swingX: number;
-  swingZ: number;
+  readonly air: Air;
 }
 
 /** The cubes of the lattice that a body fills, which tells to which piece a point belongs. */

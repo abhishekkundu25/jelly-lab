@@ -321,8 +321,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     faces: floatTarget(1, 1, { format: THREE.RGFormat }),
     color: floatTarget(1, 1, i === 0 ? {} : mipmapped),
     pane: i === 0 ? pane : innerPane,
-    shade: new ScreenPass(jellyShader, uniforms, {}, [cores.block]),
-    shadePane: new ScreenPass(jellyShader, uniforms, { PANE: 1 }, [cores.block]),
+    shade: new ScreenPass(jellyShader, uniforms, {}, [cores.block, cores.shares]),
+    shadePane: new ScreenPass(jellyShader, uniforms, { PANE: 1 }, [cores.block, cores.shares]),
     };
   });
   layers.forEach((layer) => {
@@ -705,13 +705,13 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   /** Returns whether anything on its way down has changed, and whether a puddle has. Those cast no shadow, nor does a level. */
   function showLiquid(): [falls: boolean, pours: boolean] {
-    const { version, loose, puddle } = liquids!;
+    const { version, drops, puddle } = liquids!;
     shownLiquid = version;
     cores.update((id) => liquids!.viewOf(id));
     const pours = puddle.version !== shownPuddle;
     shownPuddle = puddle.version;
-    if (pours) pool.show(puddle, loose);
-    return [flow.show(loose, bodies.values()), pours];
+    if (pours) pool.show(puddle, drops);
+    return [flow.show(drops, bodies.values()), pours];
   }
 
   function render(dt: number): void {
