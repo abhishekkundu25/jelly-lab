@@ -5,11 +5,17 @@
 #![no_std]
 #![allow(clippy::missing_safety_doc)]
 
+extern crate alloc;
+
+mod arena;
+mod body;
 mod cells;
 mod contacts;
+mod cut;
 mod deform;
 mod lane;
 mod nodes;
+mod number;
 mod surface;
 mod world;
 

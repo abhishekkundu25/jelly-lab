@@ -1,5 +1,3 @@
-import type { Lattice } from "../core/types.ts";
-
 /** Integer addressing of a lattice. Within one body every rest cube holds at most one cell. */
 export interface CellGrid {
   readonly origin: readonly [number, number, number];
@@ -11,31 +9,8 @@ export interface CellGrid {
   readonly cellAt: Int32Array;
 }
 
-/** Cells with less jelly than this are dropped unless a surface vertex needs them. */
+/** Cells with less jelly than this are dropped unless a surface vertex needs them. The same number is in native/src/cut/mod.rs. */
 export const MIN_FILL = 1e-4;
-
-export function gridOfLattice(lattice: Lattice): CellGrid {
-  const { nodeRest, cells, cellSize } = lattice;
-  const low: [number, number, number] = [Infinity, Infinity, Infinity];
-  const high = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < nodeRest.length; i++) {
-    const k = i % 3;
-    if (nodeRest[i] < low[k]) low[k] = nodeRest[i];
-    if (nodeRest[i] > high[k]) high[k] = nodeRest[i];
-  }
-  const nx = Math.round((high[0] - low[0]) / cellSize);
-  const ny = Math.round((high[1] - low[1]) / cellSize);
-  const nz = Math.round((high[2] - low[2]) / cellSize);
-  const cellAt = new Int32Array(nx * ny * nz).fill(-1);
-  for (let c = 0; c * 8 < cells.length; c++) {
-    const node = cells[c * 8] * 3;
-    const i = Math.round((nodeRest[node] - low[0]) / cellSize);
-    const j = Math.round((nodeRest[node + 1] - low[1]) / cellSize);
-    const k = Math.round((nodeRest[node + 2] - low[2]) / cellSize);
-    cellAt[i + nx * (j + ny * k)] = c;
-  }
-  return { origin: low, cellSize, nx, ny, nz, cellAt };
-}
 
 const nearest = { cube: -1, excess: 0 };
 

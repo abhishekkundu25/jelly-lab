@@ -75,7 +75,7 @@ function load(heap: Heap, shape: BodyShape): Skin {
 }
 
 /**
- * For every node the lattice edges that `computeNodeFrames` ends up with: the other end forward and backward
+ * For every node the lattice edges that `node_frames` in native/src/cut/frames.rs ends up with: the other end forward and backward
  * along each axis, or the node itself where there is none, and one over the number of edges per axis.
  */
 function neighbours({ cells, nodeRest }: Lattice): Uint32Array {

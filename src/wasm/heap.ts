@@ -35,8 +35,11 @@ type BlockType<T> = new (buffer: ArrayBufferLike, offset: number, length: number
 
 let compiled: WebAssembly.Module | undefined;
 
-function compile(): WebAssembly.Module {
-  return (compiled ??= new WebAssembly.Module(Uint8Array.from(atob(MODULE), (c) => c.charCodeAt(0))));
+/** A new instance of the compiled code, with a memory of its own. */
+export function instantiate(callbacks: Callbacks = { impact() {} }): WebAssembly.Exports {
+  compiled ??= new WebAssembly.Module(Uint8Array.from(atob(MODULE), (c) => c.charCodeAt(0)));
+  const env = { hypot2: Math.hypot, hypot3: Math.hypot, sin: Math.sin, ...callbacks };
+  return new WebAssembly.Instance(compiled, { env }).exports;
 }
 
 /**
@@ -49,9 +52,8 @@ export class Heap {
   private readonly owner: object;
   private top = 0;
 
-  constructor(owner: object, callbacks: Callbacks = { impact() {} }) {
-    const env = { hypot2: Math.hypot, hypot3: Math.hypot, ...callbacks };
-    this.kernel = new WebAssembly.Instance(compile(), { env }).exports as unknown as Kernel;
+  constructor(owner: object, callbacks?: Callbacks) {
+    this.kernel = instantiate(callbacks) as unknown as Kernel;
     this.owner = owner;
     this.reset();
   }
