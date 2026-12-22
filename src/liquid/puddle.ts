@@ -1,22 +1,45 @@
+import { MODULE } from "../wasm/puddle";
 import type { Thickness } from "./kinds";
+import type { Loose } from "./loose";
 
 /** Half the edge of the square of table that puddles can cover, and the cells across it. */
 export const PUDDLE_HALF = 7.5;
 export const PUDDLE_CELLS = 240;
-const CELL = (2 * PUDDLE_HALF) / PUDDLE_CELLS;
-const AREA = CELL * CELL;
+/** Edge of a cell. */
+export const PUDDLE_CELL = (2 * PUDDLE_HALF) / PUDDLE_CELLS;
+const CELL = PUDDLE_CELL, AREA = CELL * CELL;
 /** Seconds of one step. */
 const STEP = 1 / 240;
-/** The largest part of a difference in depth that may even out in one step. With more, a deep puddle would shake. */
-const FASTEST = 0.14;
-/** Weights of the four nearest neighbours and of the four beyond the corners, which make it spread evenly to all sides. */
-const NEAR = 2 / 3, FAR = 1 / 6;
-/** When no more than this goes between any two cells in a step, nobody sees it move any more. */
-const STILL = 1.5e-5;
-/** How much may go between two cells before the picture of it is out of date. */
-const SEEN = 3e-4;
+/** When no more than this goes between any two cells in a step, it is at rest. */
+const STILL = 4.5e-5;
+/** What goes from cell to cell in a step comes to rest at this. Nobody sees it move any more. */
+const CREEP = 1e-7;
 /** Cells around the puddle in which it may spread before the next look. */
 const MARGIN = 2;
+/** Numbers for a cell of the chart, one for each liquid, and the loose particles that there is room for. */
+const KINDS = 4, MOST_DROPS = 4096;
+
+/** The compiled code in native/puddle. The first functions give addresses. */
+interface Kernel {
+  readonly memory: WebAssembly.Memory;
+  cells(): number;
+  total(): number;
+  grip(): number;
+  blocked(): number;
+  area(): number;
+  place(): number;
+  volume(): number;
+  kind(): number;
+  frame(): number;
+  tops(): number;
+  tiles(): number;
+  chart(): number;
+  stride(): number;
+  hold(kinds: number): void;
+  flow(steps: number, spread: number, stand: number, creep: number): number;
+  draw(count: number): number;
+}
+let compiled: WebAssembly.Module | null = null;
 
 export interface Area {
   readonly x0: number;
@@ -34,46 +57,109 @@ export interface PuddleShot {
   readonly bytes: number;
 }
 
+/** The puddles as they are drawn: on a piece of the grid around them, and smooth. */
+export interface Chart {
+  /** All cells of the grid with liquid. */
+  readonly area: Area;
+  /** The first cell. It can lie outside the grid. */
+  readonly x0: number;
+  readonly z0: number;
+  /** Cells along the edges. */
+  readonly wide: number;
+  readonly high: number;
+  /** No surface is higher. */
+  readonly top: number;
+  /** The depth of each liquid in each cell, four numbers for a cell. */
+  readonly cells: Float32Array;
+  /** The greatest height in each tile and those around it. */
+  readonly tops: Float32Array;
+  /** The places of the tiles that matter, two numbers for each. The first `near` show liquid or its light, the others send light there. */
+  readonly tiles: Uint16Array;
+  readonly near: number;
+}
+/** Cells across a tile, as in native/puddle/src/chart.rs. */
+export const PUDDLE_TILE = 4;
+/** The most tiles. */
+export const PUDDLE_TILES = 64 ** 2;
+
 const NOTHING: PuddleShot = { area: null, kinds: [], depths: new Float32Array(0), bytes: 0 };
 
 /**
  * Liquid on the table, as its depth in the cells of a grid. It follows the equation of a thin film that sinks under its
  * own weight: what goes from cell to cell grows with the cube of the depth, so a deep puddle runs and a thin one creeps.
- * Below a certain depth it stands. It goes around jelly and never gets more or less.
+ * Below a certain depth it stands. It goes around jelly and never gets more or less. The compiled code in native/puddle
+ * moves it. All lists are views on its memory, which never grows.
  */
 export class Puddle {
-  /** One list of depths for each liquid. */
-  readonly depths: Float32Array[];
-  /** All cells with liquid lie in it, and all that may get some in the next step. Null when there is none. */
-  area: Area | null = null;
   /** Whether it is still on its way. */
   moves = false;
-  /** Grows with every change. */
+  /** Grows when the chart changes. Changes that nobody would see wait until there are more of them. */
   version = 0;
-  private readonly total = new Float32Array(PUDDLE_CELLS ** 2);
+  /** Where the puddles are and look like. Null when there are none. */
+  chart: Chart | null = null;
+  private readonly kernel: Kernel;
+  /** The depths of each liquid, and of all together. */
+  private readonly depths: readonly Float32Array[];
+  private readonly total: Float32Array;
   /** 1 where jelly stands. */
-  readonly blocked = new Uint8Array(PUDDLE_CELLS ** 2);
-  /** The depth at which it stands, a little different everywhere, as on real stone. */
-  private readonly grip = new Float32Array(PUDDLE_CELLS ** 2);
+  private readonly blocked: Uint8Array;
+  private readonly bounds: Int32Array;
+  private readonly place: Float32Array;
+  private readonly volumes: Float32Array;
+  private readonly kind: Uint8Array;
+  /** The liquids in it. */
+  private present: ReadonlySet<number> = new Set();
   private late = 0;
-  /** What has gone between the two cells with the most flow since the last change of `version`. */
-  private unseen = 0;
   private shot: PuddleShot = NOTHING;
   private shotVersion = 0;
 
   constructor(private readonly kinds: readonly Thickness[]) {
-    this.depths = kinds.map(() => new Float32Array(PUDDLE_CELLS ** 2));
-    for (let i = 0; i < this.grip.length; i++) {
+    compiled ??= new WebAssembly.Module(Uint8Array.from(atob(MODULE), (c) => c.charCodeAt(0)));
+    const kernel = (this.kernel = new WebAssembly.Instance(compiled).exports as unknown as Kernel);
+    const { buffer } = kernel.memory, all = PUDDLE_CELLS ** 2;
+    this.depths = kinds.map((_, kind) => new Float32Array(buffer, kernel.cells() + 4 * kind * kernel.stride(), all));
+    this.total = new Float32Array(buffer, kernel.total(), all);
+    this.blocked = new Uint8Array(buffer, kernel.blocked(), all);
+    this.bounds = new Int32Array(buffer, kernel.area(), 4);
+    this.place = new Float32Array(buffer, kernel.place(), 3 * MOST_DROPS);
+    this.volumes = new Float32Array(buffer, kernel.volume(), MOST_DROPS);
+    this.kind = new Uint8Array(buffer, kernel.kind(), MOST_DROPS);
+    this.area = null;
+    // The depth at which it stands is a little different everywhere, as on real stone.
+    const grip = new Float32Array(buffer, kernel.grip(), all);
+    for (let i = 0; i < all; i++) {
       const x = i % PUDDLE_CELLS, z = Math.floor(i / PUDDLE_CELLS);
-      this.grip[i] = 1 + 0.16 * Math.sin(0.31 * x + 1.7 * Math.sin(0.13 * z)) + 0.16 * Math.sin(0.37 * z + 1.9 * Math.sin(0.17 * x) + 2);
+      grip[i] = 1 + 0.16 * Math.sin(0.31 * x + 1.7 * Math.sin(0.13 * z)) + 0.16 * Math.sin(0.37 * z + 1.9 * Math.sin(0.17 * x) + 2);
     }
   }
 
+  /** All cells with liquid lie in it, and all that may get some in the next step. Null when there is none. */
+  get area(): Area | null {
+    const [x0, z0, x1, z1] = this.bounds as unknown as [number, number, number, number];
+    return x1 < x0 ? null : { x0, z0, x1, z1 };
+  }
+
+  private set area(area: Area | null) {
+    this.bounds.set(area ? [area.x0, area.z0, area.x1, area.z1] : [0, 0, -1, -1]);
+  }
+
   clear(): void {
-    for (const list of [...this.depths, this.total]) list.fill(0);
+    const { area } = this;
+    for (let j = area?.z0 ?? 0; area && j <= area.z1; j++) {
+      const from = area.x0 + PUDDLE_CELLS * j, to = area.x1 + 1 + PUDDLE_CELLS * j;
+      for (const list of [...this.depths, this.total]) list.fill(0, from, to);
+    }
     this.area = null;
+    this.hold();
     this.moves = false;
-    this.version++;
+    this.shot = NOTHING;
+    this.shotVersion = this.version;
+  }
+
+  /** Says which liquids there are. */
+  private hold(...kinds: number[]): void {
+    this.present = new Set(kinds);
+    this.kernel.hold(kinds.reduce((bits, kind) => bits | (1 << kind), 0));
   }
 
   /** Whether a place is on the grid, less a border that no puddle reaches. */
@@ -88,7 +174,7 @@ export class Puddle {
   /** Adds liquid at a place, spread over the cells around it. */
   add(kind: number, x: number, z: number, volume: number, radius: number): void {
     if (!this.reaches(x, z) || volume <= 0) return;
-    const reach = Math.max(CELL, radius), depths = this.depths[kind]!;
+    const reach = Math.max(CELL, radius);
     const x0 = cellAt(x - reach), x1 = cellAt(x + reach), z0 = cellAt(z - reach), z1 = cellAt(z + reach);
     const shareOf = (i: number, j: number) => Math.max(0, 1.2 - (((i + 0.5) * CELL - PUDDLE_HALF - x) ** 2 + ((j + 0.5) * CELL - PUDDLE_HALF - z) ** 2) / reach ** 2);
     let sum = 0;
@@ -96,13 +182,14 @@ export class Puddle {
     for (let j = z0; j <= z1; j++)
       for (let i = x0; i <= x1; i++) {
         const depth = (volume * shareOf(i, j)) / sum / AREA, at = i + PUDDLE_CELLS * j;
-        depths[at]! += depth;
+        this.depths[kind]![at]! += depth;
         this.total[at]! += depth;
       }
     const { area } = this;
     this.area = grown({ x0: Math.min(x0, area?.x0 ?? x0), z0: Math.min(z0, area?.z0 ?? z0), x1: Math.max(x1, area?.x1 ?? x1), z1: Math.max(z1, area?.z1 ?? z1) }, area ? 0 : MARGIN);
+    if (!this.present.has(kind)) this.hold(...this.present, kind);
     this.moves = true;
-    this.version++;
+    this.shotVersion = -1;
   }
 
   /** Says where jelly stands, as the vertices of its surface. Call it with every jelly after `unblock`. */
@@ -119,77 +206,37 @@ export class Puddle {
   }
 
   update(dt: number): void {
+    const { kinds } = this;
     if (!this.moves || !this.area) return;
     this.late = Math.min(this.late + dt, 6 * STEP);
-    let steps = 0, most = 0;
-    for (; this.late >= STEP; this.late -= STEP, steps++) most = Math.max(most, this.step());
+    const steps = Math.floor(this.late / STEP);
     if (steps === 0) return;
-    this.unseen += steps * most;
-    this.moves = most >= STILL;
-    if (this.unseen > SEEN || !this.moves) this.version++, (this.unseen = 0);
-    this.measure();
-  }
-
-  /** Returns the greatest change of depth. */
-  private step(): number {
-    const { total, blocked, grip, depths, kinds } = this, { x0, z0, x1, z1 } = this.area!;
-    const width = PUDDLE_CELLS;
-    let most = 0;
-    const present = this.kindsIn(this.area!), lists = present.map((kind) => depths[kind]!);
+    this.late -= steps * STEP;
     // The thickest liquid of a mixture has the say.
-    const { spread, stand } = kinds[present[0] ?? 0]!;
-    for (let j = z0; j < z1; j++)
-      for (let i = x0; i < x1; i++) {
-        const a = i + width * j;
-        const here = total[a]!;
-        // To the right, and to the three below.
-        for (let k = 0; k < 4; k++) {
-          const b = a + (k === 0 ? 1 : width + k - 2);
-          if (k === 1 && i === x0) continue;
-          const there = total[b]!;
-          if (here === there) continue;
-          const from = here > there ? a : b, to = here > there ? b : a, deep = total[from]!;
-          const loose = deep - stand * grip[from]!;
-          if (loose <= 0 || (blocked[to] && !blocked[from])) continue;
-          const share = Math.min(FASTEST, spread * loose * loose * deep * (STEP / AREA));
-          const flow = share * (k === 0 || k === 2 ? NEAR : FAR) * Math.min(Math.abs(here - there), loose);
-          if (flow < 1e-7) continue;
-          most = Math.max(most, flow);
-          for (const list of lists) {
-            const part = (flow * list[from]!) / deep;
-            list[from]! -= part;
-            list[to]! += part;
-          }
-        }
-      }
-    // All flows above were worked out from the depths before the step.
-    for (let j = z0; j <= z1; j++)
-      for (let a = x0 + width * j; a <= x1 + width * j; a++) {
-        let sum = 0;
-        for (const list of lists) sum += list[a]!;
-        total[a] = sum;
-      }
-    return most;
+    const { spread, stand } = kinds[Math.min(...this.present)]!;
+    this.moves = this.kernel.flow(steps, (spread * STEP) / AREA, stand, CREEP) >= STILL;
   }
 
-  /** The liquids that are in an area, the thickest first. */
-  private kindsIn({ x0, z0, x1, z1 }: Area): number[] {
-    return [...this.depths.keys()].filter((kind) => {
-      const list = this.depths[kind]!;
-      for (let j = z0; j <= z1; j++) for (let i = x0; i <= x1; i++) if (list[i + PUDDLE_CELLS * j]! > 0) return true;
-      return false;
-    });
-  }
-
-  private measure(): void {
-    const { total } = this, { x0, z0, x1, z1 } = this.area!;
-    let a = PUDDLE_CELLS, b = PUDDLE_CELLS, c = 0, d = 0;
-    for (let j = z0; j <= z1; j++)
-      for (let i = x0; i <= x1; i++) {
-        if (total[i + PUDDLE_CELLS * j]! < 1e-6) continue;
-        a = Math.min(a, i), c = Math.max(c, i), b = Math.min(b, j), d = Math.max(d, j);
-      }
-    this.area = c < a ? null : grown({ x0: a, z0: b, x1: c, z1: d }, MARGIN);
+  /** Brings the chart up to date. Loose liquid that touches a puddle lifts it, so that a stream stands on a foot and not in a sharp corner. */
+  show(loose?: Pick<Loose, "count" | "place" | "volume" | "kind">): void {
+    const { kernel } = this, count = Math.min(loose?.count ?? 0, MOST_DROPS);
+    if (loose && count > 0) {
+      this.place.set(loose.place.subarray(0, 3 * count));
+      this.volumes.set(loose.volume.subarray(0, count));
+      this.kind.set(loose.kind.subarray(0, count));
+    }
+    if (!kernel.draw(count)) return;
+    this.version++;
+    const { buffer } = kernel.memory, at = kernel.frame();
+    const [x0, z0, wide, high, , near, tiles] = new Int32Array(buffer, at, 7) as unknown as [number, number, number, number, number, number, number];
+    const [top] = new Float32Array(buffer, at + 28, 1) as unknown as [number];
+    const { area } = this;
+    this.chart = area && {
+      area, x0, z0, wide, high, top, near,
+      cells: new Float32Array(buffer, kernel.chart(), KINDS * wide * high),
+      tops: new Float32Array(buffer, kernel.tops(), (wide * high) / PUDDLE_TILE ** 2),
+      tiles: new Uint16Array(buffer, kernel.tiles(), 2 * tiles),
+    };
   }
 
   /** All liquid on the table. */
@@ -198,17 +245,17 @@ export class Puddle {
   }
 
   save(): PuddleShot {
+    // It may have crept on since, but nobody would see that, and it holds as much.
     if (this.shotVersion === this.version) return this.shot;
     this.shotVersion = this.version;
     const { area } = this;
     if (!area) return (this.shot = NOTHING);
     const wide = area.x1 - area.x0 + 1, high = area.z1 - area.z0 + 1;
-    const kinds = this.kindsIn(area), depths = new Float32Array(wide * high * kinds.length);
+    const kinds = [...this.present], depths = new Float32Array(wide * high * kinds.length);
     kinds.forEach((kind, k) => {
-      const list = this.depths[kind]!;
       for (let j = 0; j < high; j++) {
         const from = area.x0 + PUDDLE_CELLS * (area.z0 + j);
-        depths.set(list.subarray(from, from + wide), wide * (j + high * k));
+        depths.set(this.depths[kind]!.subarray(from, from + wide), wide * (j + high * k));
       }
     });
     return (this.shot = { area, kinds, depths, bytes: depths.byteLength });
@@ -219,6 +266,7 @@ export class Puddle {
     this.clear();
     const { area, kinds, depths } = shot;
     this.area = area;
+    this.hold(...kinds);
     this.shot = shot;
     this.shotVersion = this.version;
     if (!area) return;

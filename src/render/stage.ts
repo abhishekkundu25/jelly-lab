@@ -712,7 +712,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     cores.update((id) => liquids!.viewOf(id));
     const pours = puddle.version !== shownPuddle;
     shownPuddle = puddle.version;
-    if (pours) pool.show(puddle, drops);
+    if (pours) pool.show(puddle.chart);
     return [flow.show(drops, bodies.values()), pours];
   }
 
@@ -768,14 +768,14 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     tools.showAll();
     const drop = new Puddle(LIQUIDS.map(({ id }) => thicknessOf(id)));
     drop.add(0, 0, 0, 0.01, 0.1);
-    pool.show(drop);
+    drop.show();
+    pool.show(drop.chart);
     render(0);
     layers[0]!.shadePane.draw(renderer, layers[0]!.color);
     hole.visual = stone.visual = grinder = null;
     tools.set({ type: "none" });
     lights.clearWet();
-    drop.clear();
-    pool.show(drop);
+    pool.show(null);
     focus = null;
     toolsMoved = true;
   }

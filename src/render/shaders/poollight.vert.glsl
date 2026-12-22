@@ -4,6 +4,7 @@
 precision highp float;
 precision highp int;
 precision highp sampler2D;
+in vec2 aTile;
 out vec3 vEnergy;
 uniform sampler2D uPool;
 uniform sampler2D uPoolDye;
@@ -23,8 +24,7 @@ vec2 landing(vec2 at, vec4 shape, out float way) {
 }
 
 void main() {
-  int across = textureSize(uPool, 0).x;
-  vec2 size = vec2(textureSize(uPool, 0)), at = vec2(gl_VertexID % across, gl_VertexID / across) + 0.5;
+  vec2 size = vec2(textureSize(uPool, 0)), at = aTile * float(TILE) + vec2(gl_VertexID % TILE, gl_VertexID / TILE) + 0.5;
   vec4 shape = shapeAt(at);
   float height = heightOf(shape.x), way, unused;
   vec2 lands = landing(at, shape, way);
