@@ -66,11 +66,6 @@ impl V {
     pub unsafe fn load(from: *const f64) -> V {
         unsafe { V(v128_load(from as *const v128)) }
     }
-    /// The same double in both lanes.
-    #[inline(always)]
-    pub unsafe fn load_splat(from: *const f64) -> V {
-        unsafe { V(v128_load64_splat(from as *const u64)) }
-    }
     /// One double in the first lane.
     #[inline(always)]
     pub unsafe fn load_first(from: *const f64) -> V {
