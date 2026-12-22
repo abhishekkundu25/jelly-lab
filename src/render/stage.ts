@@ -4,6 +4,8 @@ import { Cores } from "./cores";
 import { Debris } from "./debris";
 import { bakeStone, createRoom, TO_KEY } from "./environment";
 import type { Liquids } from "../liquid";
+import { thicknessOf } from "../liquid/kinds";
+import { Puddle } from "../liquid/puddle";
 import { Skin } from "./skin";
 import { LIQUIDS, MEDIA, juiceIndex, mediumIndex, type Flavour } from "./flavours";
 import { Hole, type HoleVisual } from "./hole";
@@ -13,6 +15,7 @@ import { alike } from "./alike";
 import { areaOf } from "./area";
 import { grainOf, intoGrain, mediumUniforms } from "./media";
 import { LightMaps, type Bounds, type LightDetail } from "./lightmaps";
+import { Pool } from "./pool";
 import { clear, floatTarget, screenMesh, ScreenPass, screenShader, shader, type Uniforms } from "./passes";
 import { Guide, Pane, PaneSize } from "./window";
 import { Seams } from "../geometry/seams";
@@ -21,7 +24,9 @@ import { Tools, type ToolVisual } from "./tools";
 import mediumChunk from "./shaders/medium.glsl?raw";
 import coreChunk from "./shaders/core.glsl?raw";
 import pocketsChunk from "./shaders/pockets.glsl?raw";
-import tableChunk from "./shaders/table.glsl?raw";
+import opticsChunk from "./shaders/optics.glsl?raw";
+import tableOnlyChunk from "./shaders/table.glsl?raw";
+import puddleChunk from "./shaders/puddle.glsl?raw";
 import tableVertex from "./shaders/table.vert.glsl?raw";
 import tableFragment from "./shaders/table.frag.glsl?raw";
 import mirrorVertex from "./shaders/mirror.vert.glsl?raw";
@@ -29,6 +34,8 @@ import mirrorFragment from "./shaders/mirror.frag.glsl?raw";
 import surfaceVertex from "./shaders/surface.vert.glsl?raw";
 import surfaceFragment from "./shaders/surface.frag.glsl?raw";
 import jellyFragment from "./shaders/jelly.frag.glsl?raw";
+import liquidFragment from "./shaders/liquid.frag.glsl?raw";
+import copyFragment from "./shaders/copy.frag.glsl?raw";
 import backdropFragment from "./shaders/backdrop.frag.glsl?raw";
 import facesFragment from "./shaders/faces.frag.glsl?raw";
 import solidVertex from "./shaders/solid.vert.glsl?raw";
@@ -43,6 +50,8 @@ import focusFragment from "./shaders/focus.frag.glsl?raw";
 import lensFragment from "./shaders/lens.frag.glsl?raw";
 import gradeFragment from "./shaders/grade.frag.glsl?raw";
 import antialiasFragment from "./shaders/antialias.frag.glsl?raw";
+
+const tableChunk = `${opticsChunk}\n${tableOnlyChunk}`;
 
 /** From best looking to fastest. */
 export type Quality = "high" | "medium" | "low";
@@ -103,7 +112,7 @@ const DETAIL: Record<Quality, Detail> = {
 };
 const NOTHING_IN_FRONT = 100;
 /** Drops and crumbs are tiny, so at true strength they would look like water. Liquids are strong already. */
-const DROP = 6, LIQUID_DROP = 1.8;
+const DROP = 6, LIQUID_DROP = 1.2;
 /** Jelly that stands beside other jelly shows it as it was in the last picture, so a few more settle it. */
 const SETTLING = 4;
 /** Changes below these cannot be seen: a tool or the machine, the matrix of the camera, the focus. */
@@ -143,6 +152,12 @@ interface Layer {
   shadePane: ScreenPass;
 }
 
+/** What two areas of the screen share. */
+function common(a: THREE.Vector4, b: THREE.Vector4): THREE.Vector4 {
+  const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+  return new THREE.Vector4(x, y, Math.max(0, Math.min(a.x + a.z, b.x + b.z) - x), Math.max(0, Math.min(a.y + a.w, b.y + b.w) - y));
+}
+
 function tableGeometry(): THREE.BufferGeometry {
   const profile = [[0, 0], [8.94, 0], [8.98, -0.015], [9, -0.05], [9, -0.35], [8.96, -0.39], [0, -0.39]];
   return new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)).reverse(), 160);
@@ -161,10 +176,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const room = createRoom(renderer);
   const marble = bakeStone(renderer);
   const cores = new Cores();
-  const lights = new LightMaps(renderer, cores);
+  const liquidMedia = LIQUIDS.map(mediumIndex);
+  const pool = new Pool(renderer, liquidMedia);
+  const lights = new LightMaps(renderer, cores, pool);
   const tools = new Tools(room.prefiltered.texture);
   const debris = new Debris();
-  const liquidMedia = LIQUIDS.map(mediumIndex);
   const flow = new Skin(liquidMedia);
   let liquids: Liquids | null = null;
   /** The state of the liquid, and of its puddles, in the last picture. */
@@ -217,9 +233,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     uPower: { value: 0 },
   } satisfies Uniforms;
 
-  const tableMesh = new THREE.Mesh(tableGeometry(), shader({
-    vertex: tableVertex, fragment: `${tableChunk}\n${tableFragment}`, uniforms: shared,
-  }));
+  const dryTable = shader({ vertex: tableVertex, fragment: `${tableChunk}\n${tableFragment}`, uniforms: shared });
+  const wetTable = shader({
+    vertex: tableVertex, fragment: `${tableChunk}\n${puddleChunk}\n${tableFragment}`, uniforms: { ...shared, ...pool.uniforms }, defines: { PUDDLE: 1 },
+  });
+  const tableMesh = new THREE.Mesh(tableGeometry(), dryTable);
   const backdrop = screenMesh(screenShader(backdropFragment, shared));
   backdrop.renderOrder = -1;
   const mipmapped = { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter } as const;
@@ -293,6 +311,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       ...guides[Math.min(i, 1)]!.uniforms,
       uScreen: { value: i === 0 ? screenSize : innerSize }, uCorner: { value: (i === 0 ? pane : innerPane).corner },
       uTargetCorner: { value: i === 0 ? pane.corner : new THREE.Vector2() },
+      uLiquidLater: { value: i === 0 },
     };
     return {
     front: floatTarget(1, 1, { depthBuffer: true, count: 2 }),
@@ -313,6 +332,13 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     u.uFaces!.value = layer.faces.texture;
   });
   shared.uFrontNormal.value = layers[0]!.front.textures[0]!;
+  /** The first layer before liquid is drawn over it. */
+  const under = floatTarget(1, 1);
+  const copyUnder = new ScreenPass(copyFragment, { uSource: { value: null } });
+  const liquidPass = new ScreenPass([tableChunk, puddleChunk, liquidFragment].join("\n"), {
+    ...shared, ...pool.uniforms, uToPane: { value: pane.toPane }, uUnder: { value: under.texture }, uScene: { value: null },
+    uFrontRest: { value: layers[0]!.front.textures[1] }, uBackNormal: { value: layers[0]!.back.textures[0] },
+  });
 
   const hole = new Hole(shared);
   const stone = new TimeStone(shared);
@@ -480,9 +506,10 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     shared.uPull.value.set(jellyCentre.x, jellyCentre.z, (-(stone.visual?.turn ?? 0) * 0.075) % 1, stone.power);
   }
 
-  /** Where everything is that stands on the table or above it. */
+  /** Where everything is that needs the full size of the picture. */
   function* things(): Iterable<THREE.Box3> {
     yield* jellies();
+    yield* pool.present ? [pool.bounds] : [];
     yield* tools.boxes();
   }
 
@@ -523,6 +550,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     }
     shared.uOpaqueDepth.value = null;
     overlay.visible = tools.present;
+    tableMesh.material = pool.present ? wetTable : dryTable;
     clear(renderer, behind, 1);
     draw(surroundings, behind);
     shared.uOpaqueDepth.value = (exact ? solids : behind).depthTexture;
@@ -579,6 +607,20 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       layer.shade.uniforms.uPicture!.value = lastPicture.texture;
       (whole ? layer.shade : layer.shadePane).draw(renderer, layer.color, layer === layers[0] && area ? pane.inside(area) : null);
     }
+  }
+
+  /** Draws puddles and loose liquid over the jelly, `area` being the part of the screen that is drawn at all. */
+  function drawLiquid(area: THREE.Vector4 | null): void {
+    const boxes = [pool.bounds, flow.bounds].filter((box) => !box.isEmpty());
+    if (boxes.length === 0) return;
+    const { x, y } = screenSize, wet = areaOf(boxes, shared.uViewProjection.value, x, y, 2);
+    const part = wet && pane.inside(area ? common(wet, area) : wet);
+    const { color } = layers[0]!;
+    if (under.width !== color.width || under.height !== color.height) under.setSize(color.width, color.height);
+    copyUnder.uniforms.uSource!.value = color.texture;
+    copyUnder.draw(renderer, under, part);
+    liquidPass.uniforms.uScene!.value = layers[0]!.shade.uniforms.uScene!.value;
+    liquidPass.draw(renderer, color, part);
   }
 
   function develop(area: THREE.Vector4 | null): void {
@@ -665,7 +707,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     cores.update((id) => liquids!.viewOf(id));
     const pours = puddle.version !== shownPuddle;
     shownPuddle = puddle.version;
-    if (pours) lights.pour(puddle, liquidMedia);
+    if (pours) pool.show(puddle);
     return [flow.show(loose), pours];
   }
 
@@ -707,6 +749,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     placePanes(area);
     guideRays();
     drawJelly(area);
+    drawLiquid(area);
     hole.draw(renderer, layers[0]!.color, dt);
     stone.draw(renderer, layers[0]!.color, jellyCentre);
     develop(area);
@@ -718,12 +761,16 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     stone.visual = { position: [0, 1, 1], turn: 0, power: 1 };
     grinder = { position: [0, 0, 0], turn: 0, load: 0, presence: 1 };
     tools.showAll();
-    lights.pour({ area: { x0: 0, z0: 0, x1: 0, z1: 0 }, depths: [] }, []);
+    const drop = new Puddle(LIQUIDS.map(({ id }) => thicknessOf(id)));
+    drop.add(0, 0, 0, 0.01, 0.1);
+    pool.show(drop);
     render(0);
     layers[0]!.shadePane.draw(renderer, layers[0]!.color);
     hole.visual = stone.visual = grinder = null;
     tools.set({ type: "none" });
     lights.clearWet();
+    drop.clear();
+    pool.show(drop);
     focus = null;
     toolsMoved = true;
   }
@@ -791,19 +838,21 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       herd.dispose();
       debris.mesh.geometry.dispose();
       flow.mesh.geometry.dispose();
-      for (const mesh of [backdrop, tableMesh, overlay, ...hiding.children as THREE.Mesh[]]) {
+      for (const mesh of [backdrop, overlay, ...hiding.children as THREE.Mesh[]]) {
         mesh.geometry.dispose();
         (mesh.material as THREE.Material).dispose();
       }
-      for (const material of [mirrorMaterial, firstFront, nextFront, nextBack]) material.dispose();
-      for (const pass of [faces, enlarge, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.flatMap((l) => [l.shade, l.shadePane])]) pass.dispose();
-      for (const target of [behind, solids, gradedBehind, lastPicture, mirror, mirrorSoft, focused, soft, graded, marble, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.faces, l.color])]) target.dispose();
+      tableMesh.geometry.dispose();
+      for (const material of [dryTable, wetTable, mirrorMaterial, firstFront, nextFront, nextBack]) material.dispose();
+      for (const pass of [copyUnder, liquidPass, faces, enlarge, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.flatMap((l) => [l.shade, l.shadePane])]) pass.dispose();
+      for (const target of [under, behind, solids, gradedBehind, lastPicture, mirror, mirrorSoft, focused, soft, graded, marble, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.faces, l.color])]) target.dispose();
       nothing.dispose();
       nothingBehind.dispose();
       hole.dispose();
       stone.dispose();
       tools.dispose();
       lights.dispose();
+      pool.dispose();
       renderer.dispose();
     },
   };

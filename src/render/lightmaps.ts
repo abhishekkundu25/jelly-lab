@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { TO_KEY } from "./environment";
 import type { Cores } from "./cores";
-import { PUDDLE_CELLS, type Puddle } from "../liquid/puddle";
 import { mediumUniforms } from "./media";
+import type { Pool } from "./pool";
+import opticsChunk from "./shaders/optics.glsl?raw";
 import mediumChunk from "./shaders/medium.glsl?raw";
 import pocketsChunk from "./shaders/pockets.glsl?raw";
-import poolFragment from "./shaders/pool.frag.glsl?raw";
 import { clear, floatTarget, PointPass, ScreenPass, shader, type Uniforms } from "./passes";
 import lightVertex from "./shaders/lightspace.vert.glsl?raw";
 import depthFragment from "./shaders/lightdepth.frag.glsl?raw";
@@ -31,10 +31,6 @@ const FIRST_BLOCK = 4;
 const SOFT_SIZE = 256;
 const WET_SIZE = 768;
 const WET_HALF = 7.5;
-/** The cells of a puddle that go to the graphics chip are a multiple of this, so that it seldom needs a new texture. */
-const POOL_BLOCK = 32;
-/** The colour that the depth of a pool counts, as in contact.frag. */
-const POOL_COLOUR = 0.22;
 const DRYING_SECONDS = 7;
 const CREEP_RATE = 6;
 /** Seconds between two looks at the film while nothing moves, and the longest step it takes. */
@@ -71,10 +67,6 @@ export class LightMaps {
   /** Moist film left on the table. */
   wet = floatTarget(WET_SIZE, WET_SIZE);
   private wetBefore = floatTarget(WET_SIZE, WET_SIZE);
-  /** Where what has run out of a jelly stands on the table: colour times amount, and amount. */
-  private readonly pool = floatTarget(1, 1);
-  private poolCells = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
-  private readonly poolPass = new ScreenPass(poolFragment, { uDepths: { value: null }, uFirst: { value: new THREE.Vector2() }, uCells: { value: PUDDLE_CELLS } });
   private readonly far = floatTarget(1, 1, { depthBuffer: true });
   private readonly photons = floatTarget(1, 1);
   private readonly softPhotons = floatTarget(1, 1);
@@ -109,7 +101,7 @@ export class LightMaps {
   /** Seconds that the film is behind, and how much of them it dries. */
   private due = { time: 0, drying: 0 };
 
-  constructor(private readonly renderer: THREE.WebGLRenderer, cores: Cores) {
+  constructor(private readonly renderer: THREE.WebGLRenderer, cores: Cores, pool: Pool) {
     const uRegion = { value: this.region };
     const base: Uniforms = { uLight: this.light, uRegion };
     const additive = {
@@ -170,12 +162,12 @@ export class LightMaps {
     this.mixPass = new ScreenPass(ambientMixFragment, {
       uTight: { value: this.tight.texture }, uWide: { value: this.wide.texture },
     });
-    this.dryPass = new ScreenPass(dryFragment, { uFilm: { value: null }, uCreep: { value: 0 }, uDried: { value: 0 }, uPool: { value: this.pool.texture } });
+    this.dryPass = new ScreenPass(`${opticsChunk}\n${dryFragment}`, { ...pool.uniforms, uFilm: { value: null }, uCreep: { value: 0 }, uDried: { value: 0 } });
     this.clearWet();
   }
 
   setDetail({ map, photons, softPhotons }: LightDetail): void {
-    for (const target of [this.pool, this.depth, this.near, this.far, this.key, this.photons]) target.setSize(map, map);
+    for (const target of [this.depth, this.near, this.far, this.key, this.photons]) target.setSize(map, map);
     this.softPhotons.setSize(SOFT_SIZE, SOFT_SIZE);
     this.finerCover.setSize(map / FIRST_BLOCK, map / FIRST_BLOCK);
     this.photonPass.uniforms.uMapSize!.value = map;
@@ -185,39 +177,6 @@ export class LightMaps {
   clearWet(): void {
     clear(this.renderer, this.wet, 0);
     clear(this.renderer, this.wetBefore, 0);
-    clear(this.renderer, this.pool, 0);
-  }
-
-  /** Shows the puddles as they are now, `media` being the numbers of the liquids. They show with the next `dry`. */
-  pour({ area, depths }: Pick<Puddle, "area" | "depths">, media: readonly number[]): void {
-    clear(this.renderer, this.pool, 0);
-    if (!area) return;
-    const { x0, z0, x1, z1 } = area, blocks = (cells: number) => POOL_BLOCK * Math.ceil(cells / POOL_BLOCK);
-    const wide = blocks(x1 - x0 + 1), high = blocks(z1 - z0 + 1), { image } = this.poolCells;
-    if (image.width !== wide || image.height !== high) {
-      this.poolCells.dispose();
-      this.poolCells = new THREE.DataTexture(new Float32Array(4 * wide * high), wide, high, THREE.RGBAFormat, THREE.FloatType);
-    }
-    const cells = this.poolCells.image.data as Float32Array;
-    cells.fill(0);
-    depths.forEach((list, k) => {
-      const colour = mediumUniforms.uAbsorb.value[media[k]!]!.clone().multiplyScalar(POOL_COLOUR).min(new THREE.Vector3(1, 1, 1));
-      for (let j = z0; j <= z1; j++)
-        for (let i = x0; i <= x1; i++) {
-          const depth = list[i + PUDDLE_CELLS * j]!, at = 4 * (i - x0 + wide * (j - z0));
-          if (depth === 0) continue;
-          cells[at]! += depth * colour.x;
-          cells[at + 1]! += depth * colour.y;
-          cells[at + 2]! += depth * colour.z;
-          cells[at + 3]! += depth;
-        }
-    });
-    this.poolCells.needsUpdate = true;
-    const { uDepths, uFirst } = this.poolPass.uniforms, texels = this.pool.width / PUDDLE_CELLS;
-    uDepths!.value = this.poolCells;
-    uFirst!.value.set(x0, z0);
-    const from = (cell: number) => Math.max(0, Math.floor((cell - 2) * texels)), to = (cell: number) => Math.min(this.pool.width, Math.ceil((cell + 3) * texels));
-    this.poolPass.draw(this.renderer, this.pool, new THREE.Vector4(from(x0), from(z0), to(x1) - from(x0), to(z1) - from(z0)));
   }
 
   /**
@@ -320,9 +279,8 @@ export class LightMaps {
   }
 
   dispose(): void {
-    this.poolCells.dispose();
-    for (const target of [this.pool, this.depth, this.near, this.far, this.key, this.ambient, this.wet, this.wetBefore, this.photons, this.softPhotons, this.finerCover, this.cover, this.penumbra, this.overhead, this.blurA, this.tight, this.wide]) target.dispose();
+    for (const target of [this.depth, this.near, this.far, this.key, this.ambient, this.wet, this.wetBefore, this.photons, this.softPhotons, this.finerCover, this.cover, this.penumbra, this.overhead, this.blurA, this.tight, this.wide]) target.dispose();
     for (const material of [this.depthMaterial, this.blockMaterial, this.nearMaterial, this.farMaterial, this.blockHeightMaterial, this.contactMaterial]) material.dispose();
-    for (const pass of [this.poolPass, this.photonPass, this.coverPass, this.penumbraPass, this.keyPass, this.blurPass, this.mixPass, this.dryPass]) pass.dispose();
+    for (const pass of [this.photonPass, this.coverPass, this.penumbraPass, this.keyPass, this.blurPass, this.mixPass, this.dryPass]) pass.dispose();
   }
 }

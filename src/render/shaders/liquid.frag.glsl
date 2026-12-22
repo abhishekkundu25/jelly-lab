@@ -1,0 +1,106 @@
+// Puddles and loose liquid at full size, over the finished jelly. Both are shaded alike and their surfaces blend where
+// they meet, so that a stream and the puddle it feeds are one body.
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uUnder; // the picture without them
+uniform sampler2D uScene; // what is behind the first layer
+uniform sampler2D uFrontNormal;
+uniform sampler2D uFrontRest;
+uniform sampler2D uBackNormal;
+uniform sampler2D uOpaqueDepth;
+uniform vec3 uAbsorb[MEDIA];
+uniform vec4 uToPane; // from a place on screen to the same in the first layer: scale and shift
+uniform vec3 uEye;
+uniform vec3 uForward;
+uniform vec3 uRayX;
+uniform vec3 uRayY;
+uniform vec2 uClip;
+uniform float uFocusZ;
+uniform bool uToolPresent;
+
+// Surfaces that are this near blend.
+const float MELT = 0.07;
+
+float depthOf(vec3 p) { return dot(p - uEye, uForward) - uFocusZ; }
+
+bool isLiquid(float packed) {
+  int code = codeOf(packed);
+  return KIND(code) == 3 && MEDIUM(code) >= FIRST_LIQUID;
+}
+
+// Whether a ray that has gone this far in liquid has run into jelly that stands in it, and where that is on screen.
+bool inJelly(vec3 from, vec3 dir, float way, out vec2 uv) {
+  vec3 p = from + dir * way;
+  uv = onScreenAt(p) * uToPane.xy + uToPane.zw;
+  float z = depthOf(p), jelly = textureLod(uFrontNormal, uv, 0.0).w;
+  return z > jelly && z < jelly + 0.5 && !isLiquid(textureLod(uFrontRest, uv, 0.0).w);
+}
+
+// Follows a ray to the stone. If jelly is in the way it ends there, and `way` gets shorter.
+bool meetJelly(vec3 from, vec3 dir, inout float way, out vec2 uv) {
+  for (int i = 1; i <= 5; i++) {
+    float high = way * float(i) / 5.0, low = high - way / 5.0;
+    if (!inJelly(from, dir, high, uv)) continue;
+    for (int k = 0; k < 4; k++) {
+      float middle = 0.5 * (low + high);
+      if (inJelly(from, dir, middle, uv)) high = middle; else low = middle;
+    }
+    way = high;
+    return inJelly(from, dir, way, uv);
+  }
+  return false;
+}
+
+void main() {
+  ivec2 texel = ivec2(gl_FragCoord.xy);
+  outColor = texelFetch(uUnder, texel, 0);
+  vec3 ray = uForward + uRayX * (vUv.x * 2.0 - 1.0) + uRayY * (vUv.y * 2.0 - 1.0);
+  float stretch = length(ray);
+  vec3 view = ray / stretch;
+  vec2 plane = uEye.xz - view.xz * uEye.y / min(view.y, -0.02), dx = dFdx(plane), dy = dFdy(plane);
+
+  vec4 front = texelFetch(uFrontNormal, texel, 0);
+  float code = texelFetch(uFrontRest, texel, 0).w, far = (front.w + uFocusZ) * stretch;
+  float turn = max(length(dFdx(front.xyz)), length(dFdy(front.xyz))), pixel = 0.7 * length(dx);
+  bool loose = front.w < 50.0 && isLiquid(code);
+  float along = uPoolTop > 0.0 ? meetPuddle(uEye, view) : -1.0;
+  bool lies = along > 0.0 && (loose || along < far);
+  if (!lies && !loose) return;
+
+  bool first = lies && (!loose || along < far);
+  vec3 point = uEye + view * (first ? along : far), normal = front.xyz, dye;
+  if (lies) {
+    vec3 level = levelAt(point.xz);
+    if (first) turn = turnAt(point, level, pixel);
+    normal = loose ? mix(level, normal, smoothstep(-MELT, MELT, along - far)) : level;
+    dye = dyeOf(point.xz);
+  }
+  if (loose && !first) dye = uAbsorb[MEDIUM(codeOf(code))];
+  normal = normalize(normal);
+  if (dot(normal, view) > -0.02) normal = normalize(normal - (dot(normal, view) + 0.02) * view);
+  if (uToolPresent) {
+    float d = textureLod(uOpaqueDepth, vUv, 0.0).r * 2.0 - 1.0;
+    if (2.0 * uClip.x * uClip.y / (uClip.y + uClip.x - d * (uClip.y - uClip.x)) - uFocusZ < depthOf(point) - 0.004) return;
+  }
+
+  vec3 inward = refract(view, normal, 1.0 / LIQUID_IOR);
+  float way = point.y / max(-inward.y, 0.05);
+  vec3 body;
+  vec4 back = texelFetch(uBackNormal, texel, 0);
+  float thick = max(back.w - front.w, 0.0) * stretch;
+  vec3 leaves = point + inward * thick;
+  if (!first && leaves.y > 0.03 && leaves.y > heightAt(leaves.xz)) {
+    // Out of the other side of a stream.
+    vec3 out2 = refract(inward, -normalize(back.xyz), LIQUID_IOR);
+    if (out2 == vec3(0.0)) out2 = inward;
+    float reach = out2.y < -0.01 ? min(leaves.y / -out2.y, 0.6) : 0.6;
+    body = textureLod(uScene, clamp(onScreenAt(leaves + out2 * reach), 0.0, 1.0), 0.0).rgb * passed(dye, thick) + cloudy(dye, thick, roomLight(leaves.xz));
+  } else {
+    vec2 uv;
+    bool stands = meetJelly(point, inward, way, uv);
+    vec2 foot = point.xz + inward.xz * way;
+    vec3 behind = stands ? textureLod(uUnder, uv, 0.0).rgb : stoneBy(foot, dx, dy, vec4(0.0), passed(dye, min(point.y, uPoolTop)), 0.0);
+    body = behind * passed(dye, way) + cloudy(dye, way, roomLight(foot));
+  }
+  outColor = mix(outColor, vec4(withShine(body, point, view, normal, blurOf(turn)), 1.0), first ? coverOf(point.y) : 1.0);
+}

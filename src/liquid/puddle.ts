@@ -51,7 +51,7 @@ export class Puddle {
   version = 0;
   private readonly total = new Float32Array(PUDDLE_CELLS ** 2);
   /** 1 where jelly stands. */
-  private readonly blocked = new Uint8Array(PUDDLE_CELLS ** 2);
+  readonly blocked = new Uint8Array(PUDDLE_CELLS ** 2);
   /** The depth at which it stands, a little different everywhere, as on real stone. */
   private readonly grip = new Float32Array(PUDDLE_CELLS ** 2);
   private late = 0;
