@@ -8,6 +8,7 @@ uniform vec3 uRegion;
 // Small lights: the hot disc of the black hole and the time stone.
 uniform vec3 uGlowAt[GLOWS];
 uniform vec3 uGlow[GLOWS];
+uniform bool uGlowing; // whether any of them shines
 uniform vec4 uPull; // where the time stone draws light to on the table, its phase and its strength
 
 const vec3 KEY = 0.80 * vec3(1.0, 0.965, 0.905);
@@ -48,6 +49,7 @@ vec4 filmAt(vec2 xz) {
   vec2 p = (xz / (2.0 * WET_HALF) + 0.5) * size - 0.5;
   vec2 f = fract(p);
   p -= f;
+  if (textureLod(uWetMap, (p + f + 0.5) / size, 0.0).w == 0.0) return vec4(0.0);
   vec2 g = 1.0 - f;
   vec2 w0 = g * g * g / 6.0;
   vec2 w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
@@ -66,6 +68,7 @@ vec4 filmAt(vec2 xz) {
 
 vec3 glowOn(vec3 p, vec3 n) {
   vec3 sum = vec3(0.0);
+  if (!uGlowing) return sum;
   for (int i = 0; i < GLOWS; i++) {
     vec3 to = uGlowAt[i] - p;
     float far = dot(to, to) + 0.05;

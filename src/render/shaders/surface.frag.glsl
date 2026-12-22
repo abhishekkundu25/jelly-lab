@@ -9,7 +9,10 @@ layout(location = 0) out vec4 outNormalZ;
 layout(location = 1) out vec4 outRestCode;
 uniform sampler2D uPrevious;
 uniform sampler2D uOpaqueDepth;
-uniform vec2 uTargetSize;
+uniform vec2 uTargetSize; // of the whole screen at this resolution
+uniform vec2 uCorner; // where the target begins on it
+uniform vec2 uPreviousSize; // the same for the layer before
+uniform vec2 uPreviousCorner;
 uniform vec2 uClip;
 uniform float uFocusZ;
 uniform vec3 uEye;
@@ -19,10 +22,9 @@ const float SEAM = 0.004;
 
 void main() {
   if (vGap < SEAM) discard;
-  vec2 uv = gl_FragCoord.xy / uTargetSize;
+  vec2 uv = (gl_FragCoord.xy + uCorner) / uTargetSize;
 #ifdef BEHIND
-  ivec2 size = textureSize(uPrevious, 0);
-  float previous = texelFetch(uPrevious, ivec2(uv * vec2(size)), 0).w;
+  float previous = texelFetch(uPrevious, ivec2(uv * uPreviousSize) - ivec2(uPreviousCorner), 0).w;
 #ifdef FRONT
   // The previous layer can have twice the resolution, so on a slope its depth is off by part of a pixel.
   if (previous < -50.0 || vZ < previous + 0.0015 + 0.75 * fwidth(vZ)) discard;

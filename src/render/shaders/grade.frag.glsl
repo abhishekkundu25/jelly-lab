@@ -1,6 +1,7 @@
 in vec2 vUv;
 out vec4 outColor;
 uniform sampler2D uSource;
+uniform vec4 uSourceFrame; // from a place on screen to the same in uSource: scale and shift
 uniform sampler2D uSoft;
 uniform sampler2D uBloom;
 uniform sampler2D uWideBloom; // all but the finest level
@@ -30,7 +31,7 @@ vec3 encode(vec3 c) {
 }
 
 void main() {
-  vec3 sharp = texture(uSource, vUv).rgb;
+  vec3 sharp = texture(uSource, vUv * uSourceFrame.xy + uSourceFrame.zw).rgb;
   vec4 soft = texture(uSoft, vUv);
   vec3 c = mix(sharp, soft.rgb, smoothstep(0.0012, 0.0032, soft.a));
   c = mix(c, (texture(uBloom, vUv).rgb + texture(uWideBloom, vUv).rgb) * uBloomGain, 0.03);

@@ -1,6 +1,7 @@
 in vec2 vUv;
 out vec4 outColor;
 uniform sampler2D uSource;
+uniform vec4 uSourceFrame; // from a place on screen to the same in uSource: scale and shift
 uniform float uPower; // of the time stone
 
 float lumaAt(vec2 uv) { return textureLod(uSource, uv, 0.0).a; }
@@ -51,12 +52,13 @@ vec3 smoothEdge(vec2 uv, vec2 t) {
 }
 
 void main() {
-  vec3 c = smoothEdge(vUv, 1.0 / vec2(textureSize(uSource, 0)));
+  vec2 at = vUv * uSourceFrame.xy + uSourceFrame.zw;
+  vec3 c = smoothEdge(at, 1.0 / vec2(textureSize(uSource, 0)));
   vec2 outward = vUv - 0.5;
   vec2 split = outward * dot(outward, outward) * 0.022 * uPower;
   if (uPower > 0.0) {
-    c.r = textureLod(uSource, vUv - split, 0.0).r;
-    c.b = textureLod(uSource, vUv + split, 0.0).b;
+    c.r = textureLod(uSource, at - split * uSourceFrame.xy, 0.0).r;
+    c.b = textureLod(uSource, at + split * uSourceFrame.xy, 0.0).b;
   }
   outColor = vec4(c + grain(gl_FragCoord.xy), 1.0);
 }

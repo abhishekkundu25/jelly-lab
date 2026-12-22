@@ -10,6 +10,7 @@ import { alike } from "./alike";
 import { areaOf } from "./area";
 import { LightMaps, type Bounds, type LightDetail } from "./lightmaps";
 import { clear, floatTarget, screenMesh, ScreenPass, screenShader, shader, type Uniforms } from "./passes";
+import { Guide, Pane, PaneSize } from "./window";
 import { Seams } from "../geometry/seams";
 import { TimeStone, type StoneVisual } from "./timestone";
 import { Tools, type ToolVisual } from "./tools";
@@ -114,7 +115,11 @@ interface Layer {
   faces: THREE.WebGLRenderTarget;
   /** This layer shaded over everything behind it. */
   color: THREE.WebGLRenderTarget;
+  /** Where on screen the first three are. The colour of the first layer is there too, the others are whole. */
+  pane: Pane;
   shade: ScreenPass;
+  /** The same where the first three are smaller than the screen. */
+  shadePane: ScreenPass;
 }
 
 function tableGeometry(): THREE.BufferGeometry {
@@ -179,9 +184,9 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     uTargetSize: { value: new THREE.Vector2() },
     uAspect: { value: 1 },
     uToolPresent: { value: false },
-    uToolArea: { value: new THREE.Vector4() },
     uGlowAt: { value: [new THREE.Vector3(), new THREE.Vector3()] },
     uGlow: { value: [new THREE.Color(0), new THREE.Color(0)] },
+    uGlowing: { value: false },
     uPull: { value: new THREE.Vector4() },
     uPower: { value: 0 },
   } satisfies Uniforms;
@@ -207,7 +212,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const mirrorMaterial = shader({
     vertex: mirrorVertex, fragment: `${tableChunk}\n${mirrorFragment}`, uniforms: shared, side: THREE.BackSide,
   });
-  const peelUniforms = { ...shared, uTargetSize: { value: new THREE.Vector2() }, uPrevious: { value: null as THREE.Texture | null } };
+  const peelUniforms = { ...shared, uTargetSize: { value: new THREE.Vector2() }, uCorner: { value: new THREE.Vector2() }, uPreviousSize: { value: new THREE.Vector2() }, uPreviousCorner: { value: new THREE.Vector2() }, uPrevious: { value: null as THREE.Texture | null } };
   const surface = (defines: Record<string, number>, side: THREE.Side) =>
     shader({ vertex: surfaceVertex, fragment: surfaceFragment, uniforms: peelUniforms, defines, side });
   const firstFront = surface({ FRONT: 1 }, THREE.FrontSide);
@@ -215,6 +220,16 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const nextBack = surface({ BEHIND: 1 }, THREE.BackSide);
 
   const uReach = { value: new THREE.Vector2(1, 1) };
+  /** Where the picture of the first layer lies on screen, and the one before it. */
+  const pane = new Pane(), lastPane = new Pane();
+  /** The same area at half size, for the layers behind. */
+  const innerPane = new Pane();
+  const paneSize = new PaneSize();
+  const screenSize = new THREE.Vector2(1, 1), innerSize = new THREE.Vector2(1, 1);
+  /** For the rays of the first layer, and for those of the layers behind it. */
+  const guides = [new Guide(pane), new Guide(innerPane)] as const;
+  const everywhere = new THREE.Vector4(1, 1, 0, 0);
+  const uSourceFrame = { value: everywhere };
   const uWindow = { value: new THREE.Vector4(0, 0, 1, 1) };
   const uBehind = { value: behind.texture };
   const faces = new ScreenPass(facesFragment, { uFront: { value: null }, uBack: { value: null } });
@@ -225,11 +240,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   bloomUp.material.blendSrc = THREE.OneFactor;
   bloomUp.material.blendDst = THREE.OneFactor;
   const mirrorBlur = new ScreenPass(mirrorBlurFragment, { uSource: { value: null } });
-  const focusPass = new ScreenPass(`${pictureChunk}\n${focusFragment}`, { ...shared, uSource: { value: null }, uBehind, uWindow });
+  const focusPass = new ScreenPass(`${pictureChunk}\n${focusFragment}`, { ...shared, uSource: { value: null }, uBehind, uWindow, uFrame: { value: pane.toPane } });
   const lens = new ScreenPass(lensFragment, { uSource: { value: null } });
-  const grade = new ScreenPass(gradeFragment, { ...shared, uSource: { value: null }, uSoft: { value: null }, uBloom: { value: bloom[0]!.texture }, uWideBloom: { value: bloom[1]!.texture }, uBloomGain: { value: 1 } });
+  const grade = new ScreenPass(gradeFragment, { ...shared, uSourceFrame, uSource: { value: null }, uSoft: { value: null }, uBloom: { value: bloom[0]!.texture }, uWideBloom: { value: bloom[1]!.texture }, uBloomGain: { value: 1 } });
   const enlarge = new ScreenPass(enlargeFragment, { uReach, uSource: { value: null } }, { BEYOND: 1 });
-  const antialias = new ScreenPass(antialiasFragment, { ...shared, uReach, uSource: { value: null } }, { BEYOND: 1 });
+  const antialias = new ScreenPass(antialiasFragment, { ...shared, uReach, uSource: { value: null }, uSourceFrame: { value: pane.toPane } }, { BEYOND: 1 });
 
   const mirror = floatTarget(1, 1, { depthBuffer: true });
   const mirrorSoft = floatTarget(1, 1);
@@ -243,17 +258,25 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   lens.uniforms.uSource!.value = focused.texture;
 
   let lastPicture = floatTarget(1, 1);
-  const layers: Layer[] = Array.from({ length: DETAIL.high.layers }, (_, i) => ({
+  const layers: Layer[] = Array.from({ length: DETAIL.high.layers }, (_, i) => {
+    const uniforms = {
+      ...shared,
+      uFrontNormal: { value: null }, uFrontRest: { value: null }, uBackNormal: { value: null }, uBackRest: { value: null },
+      uFaces: { value: null }, uNextFront: { value: nothing }, uNextBack: { value: nothingBehind }, uPicture: { value: null }, uScene: { value: null },
+      ...guides[Math.min(i, 1)]!.uniforms,
+      uScreen: { value: i === 0 ? screenSize : innerSize }, uCorner: { value: (i === 0 ? pane : innerPane).corner },
+      uTargetCorner: { value: i === 0 ? pane.corner : new THREE.Vector2() },
+    };
+    return {
     front: floatTarget(1, 1, { depthBuffer: true, count: 2 }),
     back: floatTarget(1, 1, { depthBuffer: true, count: 2 }),
     faces: floatTarget(1, 1, { format: THREE.RGFormat }),
     color: floatTarget(1, 1, i === 0 ? {} : mipmapped),
-    shade: new ScreenPass(`${tableChunk}\n${jellyFragment}`, {
-      ...shared,
-      uFrontNormal: { value: null }, uFrontRest: { value: null }, uBackNormal: { value: null }, uBackRest: { value: null },
-      uFaces: { value: null }, uNextFront: { value: nothing }, uNextBack: { value: nothingBehind }, uPicture: { value: null }, uScene: { value: null },
-    }),
-  }));
+    pane: i === 0 ? pane : innerPane,
+    shade: new ScreenPass(`${tableChunk}\n${jellyFragment}`, uniforms),
+    shadePane: new ScreenPass(`${tableChunk}\n${jellyFragment}`, uniforms, { PANE: 1 }),
+    };
+  });
   layers.forEach((layer) => {
     const u = layer.shade.uniforms;
     u.uFrontNormal!.value = layer.front.textures[0];
@@ -340,12 +363,14 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     camera.updateProjectionMatrix();
     shared.uTargetSize.value.set(Math.ceil(w / 2), Math.ceil(h / 2));
     shared.uAspect.value = w / h;
+    screenSize.set(w, h);
 
     const innerScale = 0.5;
     const iw = Math.ceil(w * innerScale), ih = Math.ceil(h * innerScale);
     const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
-    for (const target of [solids, graded, lastPicture, layers[0]!.front, layers[0]!.back, layers[0]!.faces, layers[0]!.color]) target.setSize(w, h);
-    for (const target of [behind, gradedBehind, ...layers.slice(1).flatMap((l) => [l.front, l.back, l.faces, l.color])]) target.setSize(iw, ih);
+    innerSize.set(iw, ih);
+    solids.setSize(w, h);
+    for (const target of [behind, gradedBehind, ...layers.slice(1).map((l) => l.color)]) target.setSize(iw, ih);
     for (const target of [focused, soft]) target.setSize(hw, hh);
     mirror.setSize(Math.ceil(w * detail.mirror), Math.ceil(h * detail.mirror));
     mirrorSoft.setSize(Math.ceil(mirror.width / 2), Math.ceil(mirror.height / 2));
@@ -421,21 +446,25 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       light.color.copy(shared.uGlow.value[i]!);
       light.intensity = Math.PI;
     });
+    shared.uGlowing.value = hole.visual !== null || stone.visual !== null;
     shared.uPower.value = stone.power;
     shared.uPull.value.set(jellyCentre.x, jellyCentre.z, (-(stone.visual?.turn ?? 0) * 0.075) % 1, stone.power);
   }
 
   /** Where everything is that stands on the table or above it. */
   function* things(): Iterable<THREE.Box3> {
-    for (const { bounds } of bodies.values()) yield bounds;
-    if (!debris.bounds.isEmpty()) yield debris.bounds;
+    yield* jellies();
     yield* tools.boxes();
   }
 
-  function markTools(): void {
-    const { width, height } = graded;
-    const { x, y, z, w } = areaOf(tools.boxes(), shared.uViewProjection.value, width, height, 4) ?? new THREE.Vector4(0, 0, width, height);
-    shared.uToolArea.value.set(x / width, y / height, (x + z) / width, (y + w) / height);
+  function* jellies(): Iterable<THREE.Box3> {
+    for (const { bounds } of bodies.values()) yield bounds;
+    if (!debris.bounds.isEmpty()) yield debris.bounds;
+  }
+
+  function guideRays(): void {
+    const { x, y } = screenSize, jellyArea = areaOf(jellies(), shared.uViewProjection.value, x, y, WINDOW_MARGIN);
+    for (const guide of guides) guide.point(shared.uViewProjection.value, jellyArea, screenSize, lastPane, innerPane);
   }
 
   function drawMirror(): void {
@@ -473,36 +502,58 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   function findWindow(): THREE.Vector4 | null {
     // Bent light and sparks can be anywhere.
     if (hole.visual || stone.visual) return null;
-    return areaOf(things(), shared.uViewProjection.value, graded.width, graded.height, WINDOW_MARGIN);
+    return areaOf(things(), shared.uViewProjection.value, screenSize.x, screenSize.y, WINDOW_MARGIN);
   }
 
-  function peel(target: THREE.WebGLRenderTarget, previous: THREE.WebGLRenderTarget | null, material: THREE.Material, empty: number): void {
+  /** `previous` lies in the pane `before`. */
+  function peel(layer: Layer, target: THREE.WebGLRenderTarget, previous: THREE.WebGLRenderTarget | null, before: Pane, material: THREE.Material, empty: number): void {
+    const { uPrevious, uTargetSize, uCorner, uPreviousSize, uPreviousCorner } = peelUniforms;
+    uPrevious.value = previous ? previous.textures[0]! : null;
+    uTargetSize.value.copy(layer.pane.screen);
+    uCorner.value.copy(layer.pane.corner);
+    uPreviousSize.value.copy(before.screen);
+    uPreviousCorner.value.copy(before.corner);
+    layer.pane.open(target);
     clear(renderer, target, empty);
-    peelUniforms.uPrevious.value = previous ? previous.textures[0]! : null;
-    peelUniforms.uTargetSize.value.set(target.width, target.height);
     draw(jelly, target, material);
   }
 
+  function placePanes(area: THREE.Vector4 | null): void {
+    lastPane.copy(pane);
+    // Beside a tool the jelly takes so long to shade that a pane saves nothing that can be measured.
+    const corner = paneSize.fit(tools.present ? null : area, screenSize);
+    pane.place(screenSize, corner, paneSize.size);
+    innerPane.place(innerSize, corner, paneSize.size, 0.5);
+  }
+
+  function drawFaces({ front, back, faces: target, pane: layerPane }: Layer): void {
+    faces.uniforms.uFront!.value = front.textures[0];
+    faces.uniforms.uBack!.value = back.textures[0];
+    layerPane.open(target);
+    faces.draw(renderer, target);
+  }
+
   function drawJelly(area: THREE.Vector4 | null): void {
-    let previous: THREE.WebGLRenderTarget | null = null;
+    let previous: THREE.WebGLRenderTarget | null = null, before = pane;
     for (const layer of layersInUse) {
-      peel(layer.front, previous, previous ? nextFront : firstFront, NOTHING_IN_FRONT);
-      peel(layer.back, layer.front, nextBack, -NOTHING_IN_FRONT);
+      peel(layer, layer.front, previous, before, previous ? nextFront : firstFront, NOTHING_IN_FRONT);
+      peel(layer, layer.back, layer.front, layer.pane, nextBack, -NOTHING_IN_FRONT);
       previous = layer.back;
-      faces.uniforms.uFront!.value = layer.front.textures[0];
-      faces.uniforms.uBack!.value = layer.back.textures[0];
-      faces.draw(renderer, layer.faces);
+      before = layer.pane;
+      drawFaces(layer);
     }
     [lastPicture, layers[0]!.color] = [layers[0]!.color, lastPicture];
+    pane.open(layers[0]!.color);
+    const whole = pane.whole && lastPane.whole;
     for (const layer of layersInUse.toReversed()) {
       layer.shade.uniforms.uPicture!.value = lastPicture.texture;
-      layer.shade.draw(renderer, layer.color, layer === layers[0] ? area : null);
+      (whole ? layer.shade : layer.shadePane).draw(renderer, layer.color, layer === layers[0] && area ? pane.inside(area) : null);
     }
   }
 
   function develop(area: THREE.Vector4 | null): void {
     const picture = layers[0]!.color.texture;
-    const { width, height } = graded;
+    const { x: width, y: height } = screenSize;
     const { x, y, z, w } = area ?? new THREE.Vector4(0, 0, width, height);
     // The reads at the border blend with what is beyond it, but beyond the screen there is nothing.
     uWindow.value.set(
@@ -524,12 +575,18 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     grade.uniforms.uSoft!.value = soft.texture;
     if (area) {
       grade.uniforms.uSource!.value = behind.texture;
+      uSourceFrame.value = everywhere;
       grade.draw(renderer, gradedBehind);
       enlarge.uniforms.uSource!.value = gradedBehind.texture;
-      enlarge.draw(renderer, null);
+      const { x, y, z, w } = inset(area), { width: wide, height: high } = canvas;
+      // The antialiased window goes over the middle.
+      for (const [left, low, right, top] of [[0, 0, wide, y], [0, y + w, wide, high], [0, y, x, y + w], [x + z, y, wide, y + w]] as const)
+        if (right > left && top > low) enlarge.draw(renderer, null, new THREE.Vector4(left, low, right - left, top - low));
     }
     grade.uniforms.uSource!.value = picture;
-    grade.draw(renderer, graded, area);
+    uSourceFrame.value = pane.toPane;
+    pane.open(graded);
+    grade.draw(renderer, graded, area && pane.inside(area));
     antialias.uniforms.uSource!.value = graded.texture;
     antialias.draw(renderer, null, area && beyond(inset(area)));
   }
@@ -537,14 +594,14 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   /** The window without its border, except where that is the border of the screen. */
   function inset({ x, y, z, w }: THREE.Vector4): THREE.Vector4 {
     const left = x === 0 ? 0 : x + WINDOW_BORDER, low = y === 0 ? 0 : y + WINDOW_BORDER;
-    const right = x + z === graded.width ? x + z : x + z - WINDOW_BORDER, high = y + w === graded.height ? y + w : y + w - WINDOW_BORDER;
+    const right = x + z === screenSize.x ? x + z : x + z - WINDOW_BORDER, high = y + w === screenSize.y ? y + w : y + w - WINDOW_BORDER;
     return new THREE.Vector4(left, low, Math.max(right - left, 0), Math.max(high - low, 0));
   }
 
   /** Where the area ends with the picture, the pixels beyond it belong to it as well. */
   function beyond(area: THREE.Vector4): THREE.Vector4 {
-    if (area.x + area.z === graded.width) area.z++;
-    if (area.y + area.w === graded.height) area.w++;
+    if (area.x + area.z === screenSize.x) area.z++;
+    if (area.y + area.w === screenSize.y) area.w++;
     return area;
   }
 
@@ -600,10 +657,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     pending--;
 
     shared.uWetMap.value = lights.wet.texture;
-    markTools();
     drawMirror();
     drawBehind();
     const area = findWindow();
+    placePanes(area);
+    guideRays();
     drawJelly(area);
     hole.draw(renderer, layers[0]!.color, dt);
     stone.draw(renderer, layers[0]!.color, jellyCentre);
@@ -688,7 +746,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
         (mesh.material as THREE.Material).dispose();
       }
       for (const material of [mirrorMaterial, firstFront, nextFront, nextBack]) material.dispose();
-      for (const pass of [faces, enlarge, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.map((l) => l.shade)]) pass.dispose();
+      for (const pass of [faces, enlarge, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.flatMap((l) => [l.shade, l.shadePane])]) pass.dispose();
       for (const target of [behind, solids, gradedBehind, lastPicture, mirror, mirrorSoft, focused, soft, graded, marble, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.faces, l.color])]) target.dispose();
       nothing.dispose();
       nothingBehind.dispose();

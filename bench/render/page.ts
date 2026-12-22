@@ -35,8 +35,9 @@ const stage = createStage(canvas);
 stage.setQuality((query.get("quality") ?? "high") as Quality);
 stage.resize(innerWidth, innerHeight, devicePixelRatio);
 
-function look(turned: number): void {
-  const { pitch, distance, target } = scene.camera, yaw = scene.camera.yaw + turned;
+function look(frame: number): void {
+  const { pitch, distance } = scene.camera, yaw = scene.camera.yaw + frame * (scene.turnPerFrame ?? 0);
+  const target = scene.camera.target.map((v, i) => v + frame * (scene.slidePerFrame?.[i] ?? 0)) as [number, number, number];
   stage.camera.position
     .set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
     .multiplyScalar(distance)
@@ -84,7 +85,7 @@ let uploads = 0;
 function draw(): void {
   const moves = frame < (scene.restsAfter ?? Infinity);
   if (moves) scene.actors.forEach((_, i) => deform(i, frame));
-  look(frame * (scene.turnPerFrame ?? 0));
+  look(frame);
   const start = performance.now();
   if (moves) scene.actors.forEach((_, i) => stage.updateBody(i));
   stage.setHole(scene.hole ?? null);

@@ -23,7 +23,32 @@ uniform vec3 uRayY;
 uniform vec2 uClip;
 uniform float uFocusZ;
 uniform vec3 uToKey;
-uniform vec4 uToolArea; // lowest and highest corner of the tools on screen, empty without any
+uniform bool uToolPresent;
+#ifdef PANE
+// The targets of the jelly are only as large as it is on screen. Rays are followed in coordinates of this pane.
+uniform mat4 uToPane; // from the world to clip coordinates of the pane
+uniform vec4 uOnScreen; // from a place in the pane to the same on screen, as a scale and a shift
+uniform vec4 uLast; // the same to uPicture
+uniform vec4 uNext; // the same to the targets of the next layer, which can have half the resolution
+uniform vec4 uEdge; // lowest and highest corner of the screen, seen from the pane
+uniform vec2 uScreen; // pixels across the whole screen at the resolution of this layer
+uniform ivec2 uCorner; // where the targets of this layer begin, and where the one that is drawn does
+uniform ivec2 uTargetCorner;
+#define TO_CLIP uToPane
+#define LOW uEdge.xy
+#define HIGH uEdge.zw
+vec2 onScreen(vec2 uv) { return uv * uOnScreen.xy + uOnScreen.zw; }
+vec2 inPicture(vec2 uv) { return uv * uLast.xy + uLast.zw; }
+vec2 inNext(vec2 uv) { return uv * uNext.xy + uNext.zw; }
+#else
+#define TO_CLIP uViewProjection
+#define LOW vec2(0.0)
+#define HIGH vec2(1.0)
+#define onScreen(uv) uv
+#define inPicture(uv) uv
+#define inNext(uv) uv
+#endif
+uniform vec4 uJellyArea; // the same of all jelly, with a margin
 uniform vec3 uAbsorb[FLAVOURS];
 uniform vec3 uScatter[FLAVOURS];
 uniform vec4 uTexture[FLAVOURS]; // haze, bubbles, anisotropy, unused
@@ -46,11 +71,11 @@ struct Track {
 };
 
 Track trackOf(vec3 origin, vec3 dir) {
-  vec4 a = uViewProjection * vec4(origin, 1.0), b = uViewProjection * vec4(dir, 0.0);
+  vec4 a = TO_CLIP * vec4(origin, 1.0), b = TO_CLIP * vec4(dir, 0.0);
   return Track(vec3(a.xy * 0.5 + 0.5 * a.w, a.w), vec3(b.xy * 0.5 + 0.5 * b.w, b.w));
 }
 
-// Where a ray is on screen after a distance t, and its depth from the focus plane.
+// Where a ray is in the pane after a distance t, and its depth from the focus plane.
 vec3 screenAt(Track track, float t) {
   vec3 p = track.start + track.change * t;
   return vec3(p.xy / p.z, p.z - uFocusZ);
@@ -61,18 +86,9 @@ vec2 project(vec3 p) {
   return clip.xy / clip.w * 0.5 + 0.5;
 }
 
-// Whether the ray in hand comes near a tool on screen. All others need no look at the opaque depth.
-bool nearTool = false;
-
-void lookForTool(Track track, float reach) {
-  vec3 end = track.start + track.change * reach;
-  vec2 a = track.start.xy / track.start.z, b = end.xy / end.z;
-  nearTool = end.z < 0.1 || (all(lessThan(min(a, b), uToolArea.zw)) && all(greaterThan(max(a, b), uToolArea.xy)));
-}
-
 float opaqueZ(vec2 uv) {
-  if (!nearTool) return 90.0;
-  float d = textureLod(uOpaqueDepth, uv, 0.0).r * 2.0 - 1.0;
+  if (!uToolPresent) return 90.0;
+  float d = textureLod(uOpaqueDepth, onScreen(uv), 0.0).r * 2.0 - 1.0;
   return 2.0 * uClip.x * uClip.y / (uClip.y + uClip.x - d * (uClip.y - uClip.x)) - uFocusZ;
 }
 
@@ -102,7 +118,7 @@ bool betweenFaces(vec2 uv, float z, float previousZ) {
   vec2 faces = textureLod(uFaces, uv, 0.0).xy;
   if (z < faces.y) return z > faces.x - FRONT_SLACK;
   if (faces.y > previousZ - 0.002) return false;
-  return z < textureLod(uNextBack, uv, 0.0).w && z > textureLod(uNextFront, uv, 0.0).w - FRONT_SLACK;
+  return z < textureLod(uNextBack, inNext(uv), 0.0).w && z > textureLod(uNextFront, inNext(uv), 0.0).w - FRONT_SLACK;
 }
 
 // Along the outline of a nearer lobe the stored depths change abruptly and a strip of texels fits
@@ -112,8 +128,8 @@ bool insideJelly(vec3 at, float previousZ, vec2 stride) {
   return betweenFaces(at.xy, at.z, previousZ) || betweenFaces(at.xy + stride, at.z + STRIP_MARGIN, previousZ);
 }
 
-vec4 backFace(vec2 uv, bool deep) { return deep ? textureLod(uNextBack, uv, 0.0) : textureLod(uBackNormal, uv, 0.0); }
-vec4 frontFace(vec2 uv, bool deep) { return deep ? textureLod(uNextFront, uv, 0.0) : textureLod(uFrontNormal, uv, 0.0); }
+vec4 backFace(vec2 uv, bool deep) { return deep ? textureLod(uNextBack, inNext(uv), 0.0) : textureLod(uBackNormal, uv, 0.0); }
+vec4 frontFace(vec2 uv, bool deep) { return deep ? textureLod(uNextFront, inNext(uv), 0.0) : textureLod(uFrontNormal, uv, 0.0); }
 
 Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
   Hit hit;
@@ -124,7 +140,6 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
   }
   float low = 0.0, high = reach;
   Track track = trackOf(origin, dir);
-  lookForTool(track, reach);
   vec3 at = screenAt(track, 0.0);
   vec2 texel = 1.0 / vec2(textureSize(uBackNormal, 0));
   vec2 stride = normalize((screenAt(track, 0.1).xy - at.xy) / texel + 1e-4) * STRIP * texel;
@@ -197,7 +212,6 @@ vec3 traceOutside(vec3 origin, vec3 dir, float blur, float roomBlur) {
   // Only a ray that was in front of a neighbour can hit its face. This also keeps a thin slice from
   // seeing itself, which would darken with every frame.
   Track track = trackOf(origin, dir);
-  lookForTool(track, 1.1);
   vec3 at = screenAt(track, 0.0);
   bool ahead = at.z < textureLod(uFaces, at.xy, 0.0).x + 0.02;
   for (int i = 0; i < 8; i++) {
@@ -205,17 +219,19 @@ vec3 traceOutside(vec3 origin, vec3 dir, float blur, float roomBlur) {
     if (height < 0.0) break;
     at = screenAt(track, t);
     vec2 uv = at.xy;
-    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
+    // A straight line that has left the rectangle of all jelly does not come back.
+    if (!uToolPresent && (any(lessThan(uv, uJellyArea.xy)) || any(greaterThan(uv, uJellyArea.zw)))) break;
+    if (any(lessThan(uv, LOW)) || any(greaterThan(uv, HIGH))) break;
     float z = at.z;
     float solid = opaqueZ(uv);
-    float next = textureLod(uNextFront, uv, 0.0).w;
-    float surface = min(solid, next);
-    bool isTable = solid <= next && height < 0.35 && solid - z > -0.02 && z - solid < 0.02;
+    float after = textureLod(uNextFront, inNext(uv), 0.0).w;
+    float surface = min(solid, after);
+    bool isTable = solid <= after && height < 0.35 && solid - z > -0.02 && z - solid < 0.02;
     float thick = 0.25 + t * 0.6;
-    if (z > surface && z - surface < thick && !isTable) return textureLod(uScene, uv, blur + t * blur).rgb;
+    if (z > surface && z - surface < thick && !isTable) return textureLod(uScene, onScreen(uv), blur + t * blur).rgb;
     float beside = textureLod(uFaces, uv, 0.0).x;
     bool passed = z > beside + 0.02;
-    if (ahead && passed && z - beside < thick) return min(textureLod(uPicture, uv, 0.0).rgb, vec3(6.0));
+    if (ahead && passed && z - beside < thick) return min(textureLod(uPicture, inPicture(uv), 0.0).rgb, vec3(6.0));
     ahead = !passed;
     t *= 1.5;
   }
@@ -256,13 +272,15 @@ vec3 lightInside(vec3 p, vec3 extinction, float phase) {
   float depth = max(near.w - p.y, 0.0) / uToKey.y;
   float entering = near.w > 0.0 ? smoothstep(-0.05, 0.6, dot(near.xyz, uToKey)) : 1.0;
   vec3 key = KEY_COLOR * phase * mix(0.25, 1.0, entering) * exp(-extinction * depth);
-  vec3 bounce = 0.55 * KEY * keyAt(p.xz, 2.5) * exp(-extinction * max(p.y, 0.0) * 1.3);
-  vec3 glow = vec3(0.0);
-  for (int i = 0; i < GLOWS; i++) {
-    vec3 to = uGlowAt[i] - p;
-    glow += uGlow[i] / (dot(to, to) + 0.15);
-  }
-  return key + 0.5 * bounce + 0.35 * glow;
+  // Jelly never comes near the end of the light maps, so there is no need for keyAt.
+  vec3 bounce = 0.55 * KEY * textureLod(uKeyMap, regionUv(p.xz), 2.5).rgb * exp(-extinction * max(p.y, 0.0) * 1.3);
+  vec3 light = key + 0.5 * bounce;
+  if (uGlowing)
+    for (int i = 0; i < GLOWS; i++) {
+      vec3 to = uGlowAt[i] - p;
+      light += 0.35 * uGlow[i] / (dot(to, to) + 0.15);
+    }
+  return light;
 }
 
 struct Medium {
@@ -312,8 +330,8 @@ vec4 bubbles(vec3 from, vec3 to, float density, vec3 toLight, float pixel) {
   vec3 side = (stepDir * (cell - a) + stepDir * 0.5 + 0.5) * inv;
   float t = 0.0;
   for (int i = 0; i < 26; i++) {
-    vec3 h = hash33(cell + 71.0);
     if (hash13(cell * 1.7 + 11.0) < density) {
+      vec3 h = hash33(cell + 71.0);
       float size = mix(0.022, 0.085, h.x * h.x * h.x);
       vec3 centre = cell + 0.15 + 0.7 * hash33(cell + 13.0);
       float along = dot(centre - a, d);
@@ -339,13 +357,22 @@ vec4 bubbles(vec3 from, vec3 to, float density, vec3 toLight, float pixel) {
 }
 
 void main() {
-  vec4 front = texture(uFrontNormal, vUv);
-  vec3 behind = texture(uScene, vUv).rgb;
-  vec4 frontRest = texelFetch(uFrontRest, ivec2(gl_FragCoord.xy), 0);
-  if (front.w > 50.0 || frontRest.w < 0.5) {
-    outColor = vec4(behind, 1.0);
+#ifdef PANE
+  ivec2 place = ivec2(gl_FragCoord.xy) + uTargetCorner, texel = place - uCorner;
+  bool outside = any(lessThan(texel, ivec2(0))) || any(greaterThanEqual(texel, textureSize(uFrontNormal, 0)));
+  vec4 front = outside ? vec4(100.0) : texelFetch(uFrontNormal, texel, 0);
+  float height = uScreen.y;
+#else
+  ivec2 place = ivec2(gl_FragCoord.xy), texel = place;
+  vec4 front = texelFetch(uFrontNormal, texel, 0);
+  float height = float(textureSize(uFrontNormal, 0).y);
+#endif
+  float turn = 2.0 * max(length(dFdx(front.xyz)), length(dFdy(front.xyz)));
+  if (front.w > 50.0) {
+    outColor = vec4(textureLod(uScene, vUv, 0.0).rgb, 1.0);
     return;
   }
+  vec4 frontRest = texelFetch(uFrontRest, texel, 0);
 
   int code = int(frontRest.w - 0.5);
   int kind = code & 3;
@@ -368,7 +395,6 @@ void main() {
 
   vec3 mirrored = reflect(view, normal);
   float gloss = kind == 2 ? 1.2 : kind == 1 ? 0.0 : 0.6;
-  float turn = 2.0 * max(length(dFdx(front.xyz)), length(dFdy(front.xyz)));
   gloss = max(gloss, log2(max(turn, 1e-5) * 650.0));
   vec3 reflection = reflectance > 0.045
     ? traceOutside(point + smoothNormal * 0.01, mirrored, 0.0, gloss)
@@ -391,11 +417,11 @@ void main() {
   }
 
   vec3 inward = refract(view, normal, 1.0 / IOR);
-  float straight = max(texture(uBackNormal, vUv).w - front.w, 0.0);
+  float straight = max(texelFetch(uBackNormal, texel, 0).w - front.w, 0.0);
   float reach = min(straight * 1.8 + 0.8, 3.6);
   Hit hit = traceInside(point - smoothNormal * 0.004, inward, reach, 10);
 
-  float jitter = 0.35 + 0.3 * interleavedNoise(gl_FragCoord.xy);
+  float jitter = 0.35 + 0.3 * interleavedNoise(vec2(place) + 0.5);
   vec3 extinction = medium.absorb + medium.scatter * 0.6;
   vec3 scattered = scatterAlong(point, inward, hit.distance, medium, 5, jitter);
   // Thin jelly still reads as coloured, so the first bit of path counts for more.
@@ -432,7 +458,7 @@ void main() {
 
   vec3 inner = beyond * through + scattered;
 
-  float pixel = 2.0 * length(uRayY) * eyeDistance / float(textureSize(uFrontNormal, 0).y);
+  float pixel = 2.0 * length(uRayY) * eyeDistance / height;
   vec4 bubble = bubbles(frontRest.xyz, hit.rest, kind == DROP || !hit.traceable ? 0.0 : uTexture[flavour].y, normalize(uToKey - view * 0.4), pixel);
   if (bubble.w > 0.0) {
     vec3 veil = exp(-extinction * bubble.z);

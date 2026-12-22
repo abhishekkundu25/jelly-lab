@@ -20,6 +20,8 @@ export interface Scene {
   readonly restsAfter?: number;
   /** How far the camera turns around the table in a frame. */
   readonly turnPerFrame?: number;
+  /** How far the camera moves in a frame, together with what it looks at. */
+  readonly slidePerFrame?: Vec3;
   /** Crumbs thrown before the first frame. */
   readonly splash?: number;
 }
@@ -84,6 +86,8 @@ export const SCENES: Record<string, () => Scene> = {
   still: () => ({ ...resting(), restsAfter: 0 }),
   orbit: () => ({ ...resting(), restsAfter: 0, turnPerFrame: 0.01 }),
   wobble: () => wobbling(),
+  /** Leaves the picture over its upper right corner, and is cut in half there at the last of 62 frames. */
+  edge: () => ({ ...wobbling(), slidePerFrame: [-0.045, -0.03, 0] }),
   /** Stops in the middle of a wobble. The picture is taken a while later. */
   halt: () => ({ ...wobbling(), restsAfter: 8 }),
   pieces() {

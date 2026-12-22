@@ -34,10 +34,14 @@ void main() {
   float dryF = (0.028 + 0.5 * schlick) * (0.75 + 0.5 * grain);
 
   // The film is too thin to be a mirror. It smooths the stone, so the room shows softly in it.
-  vec4 clear = texture(uMirror, screen);
-  vec3 moist = min(textureLod(uEnvironment, reflect(view, stoneNormal), 4.5).rgb, vec3(1.4)) * openness;
-  moist = moist * (1.0 - clear.a) + clear.rgb;
-  float moistF = 0.03 + 0.6 * schlick;
+  vec3 mirrored = dry * dryF;
+  if (film.w > 0.0) {
+    vec4 clear = textureLod(uMirror, screen, 0.0);
+    vec3 moist = min(textureLod(uEnvironment, reflect(view, stoneNormal), 4.5).rgb, vec3(1.4)) * openness;
+    moist = moist * (1.0 - clear.a) + clear.rgb;
+    float moistF = 0.03 + 0.6 * schlick;
+    mirrored = mix(mirrored, moist * moistF, 0.6 * film.w);
+  }
 
-  outColor = vec4(min(diffuse + mix(dry * dryF, moist * moistF, 0.6 * film.w), vec3(40.0)), 1.0);
+  outColor = vec4(min(diffuse + mirrored, vec3(40.0)), 1.0);
 }
