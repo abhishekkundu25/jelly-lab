@@ -5,6 +5,7 @@ uniform sampler2D uPoolLight;
 uniform vec4 uPoolFrame;
 uniform vec4 uPoolArea;
 uniform float uPoolTop;
+uniform sampler2D uPoolTops;
 uniform sampler2D uMirror;
 uniform mat4 uViewProjection;
 
@@ -22,15 +23,18 @@ vec3 dyeOf(vec2 xz) { return textureLod(uPoolDye, poolUv(xz), 0.0).rgb; }
 // How far along a ray the surface of a puddle is, or -1.
 float meetPuddle(vec3 eye, vec3 dir) {
   if (dir.y > -1e-3) return -1.0;
-  float enter = (uPoolTop - eye.y) / dir.y, leave = -eye.y / dir.y;
+  float leave = -eye.y / dir.y, enter = leave + uPoolTop / dir.y;
   vec2 a = eye.xz + dir.xz * enter, b = eye.xz + dir.xz * leave;
   if (any(lessThan(max(a, b), uPoolArea.xy)) || any(greaterThan(min(a, b), uPoolArea.zw))) return -1.0;
+  float top = max(textureLod(uPoolTops, poolUv(mix(a, b, 0.25)), 0.0).x, textureLod(uPoolTops, poolUv(mix(a, b, 0.75)), 0.0).x);
+  if (top == 0.0) return -1.0;
+  enter = leave + top / dir.y;
   // Most liquid is shallow, so the steps get smaller towards the table.
-  const int STEPS = 18;
-  float above = uPoolTop, last = enter;
+  const int STEPS = 12;
+  float above = top, last = enter;
   for (int i = 1; i <= STEPS; i++) {
     float u = 1.0 - float(i) / float(STEPS), t = mix(leave, enter, u * u);
-    float over = uPoolTop * u * u - heightAt(eye.xz + dir.xz * t);
+    float over = top * u * u - heightAt(eye.xz + dir.xz * t);
     if (over >= 0.0 && i < STEPS || over > -1e-4) {
       above = over;
       last = t;
@@ -89,10 +93,12 @@ float opennessAt(vec2 xz) {
 }
 
 
+float shineOf(vec3 view, vec3 normal) { return schlickOf(max(-dot(view, normal), 0.1)); }
+
 // The surface over what is seen through it. A pale room would lay a milky veil over the colour, so only bright things and
 // grazing views mirror at full strength.
 vec3 withShine(vec3 body, vec3 point, vec3 view, vec3 normal, float lod) {
-  float shine = schlickOf(max(-dot(view, normal), 0.1));
+  float shine = shineOf(view, normal);
   vec3 mirrored = mirroredIn(point, view, normal, lod, opennessAt(point.xz));
   mirrored *= mix(0.42, 1.0, max(smoothstep(1.2, 4.0, luminance(mirrored)), smoothstep(0.1, 0.5, shine)));
   return min(mix(body, mirrored, shine), vec3(40.0));
@@ -104,7 +110,7 @@ float blurOf(float turn) { return log2(max(turn * 1300.0, 1.0)); }
 float turnAt(vec3 point, vec3 normal, float pixel) { return distance(levelAt(point.xz + pixel), normal); }
 
 // The very edge is thinner than a pixel, so it blends with what is beside it.
-float coverOf(vec3 point) { return smoothstep(0.0, 0.006, min(point.y, heightAt(point.xz))); }
+float coverOf(vec3 point, float pixel) { return smoothstep(0.0, max(0.006, pixel), min(point.y, heightAt(point.xz))); }
 
 // A puddle with nothing but stone in and under it.
 vec3 puddleSeen(vec3 point, vec3 view, vec2 dx, vec2 dy) {

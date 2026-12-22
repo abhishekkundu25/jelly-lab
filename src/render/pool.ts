@@ -14,6 +14,8 @@ const CELL = (2 * PUDDLE_HALF) / PUDDLE_CELLS;
 const FINE = 5;
 /** The maps cover a multiple of so many cells, so that they seldom change their size. */
 const BLOCK = 16;
+/** Cells across a tile, for which the greatest height near it is known. Divides a block. */
+const TILE = 4;
 /** Cells around the puddle that its light can reach. */
 const AROUND = 5;
 /** Liquid climbs this much where it meets jelly, and rings of cells under the jelly that carry its surface on. */
@@ -31,6 +33,7 @@ export class Pool {
   /** What is left of the direct light on the stone below and around. */
   private readonly light = floatTarget(1, 1);
   private cells = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
+  private readonly tops = new THREE.DataTexture(new Float32Array(1), 1, 1, THREE.RedFormat, THREE.FloatType);
   private readonly shapePass: ScreenPass;
   private readonly lightPass: PointPass;
   /** Around all liquid on the table. Empty when there is none. */
@@ -44,6 +47,8 @@ export class Pool {
     /** Lowest and highest corner of the liquid. */
     uPoolArea: { value: new THREE.Vector4() },
     uPoolTop: { value: 0 },
+    /** The greatest height in each tile and those around it, so that rays that pass over the puddles cost next to nothing. */
+    uPoolTops: { value: this.tops },
   };
 
   /** `media` are the numbers of the liquids, at most four. */
@@ -72,6 +77,8 @@ export class Pool {
     if (this.cells.image.width !== wide || this.cells.image.height !== high) {
       this.cells.dispose();
       this.cells = new THREE.DataTexture(new Float32Array(4 * wide * high), wide, high, THREE.RGBAFormat, THREE.FloatType);
+      this.tops.dispose();
+      this.tops.image = { data: new Float32Array((wide * high) / TILE ** 2), width: wide / TILE, height: high / TILE };
       for (const target of [this.shape, this.light]) target.setSize(FINE * wide, FINE * high);
     }
     const cells = this.cells.image.data as Float32Array;
@@ -91,8 +98,7 @@ export class Pool {
     this.reachUnder(cells, wide, high, x0, z0, blocked);
     smooth(cells, 4, wide, high);
     smooth(cells, 4 * wide, high, wide);
-    let top = 0;
-    for (let at = 0; at < cells.length; at += 4) top = Math.max(top, depthOf(cells, at));
+    const top = this.findTops(cells, wide);
     if (top === 0) return;
     this.cells.needsUpdate = true;
     const edge = (cell: number) => cell * CELL - PUDDLE_HALF;
@@ -100,12 +106,29 @@ export class Pool {
     const { min, max } = this.bounds, { uPoolFrame, uPoolArea, uPoolTop } = this.uniforms;
     uPoolFrame.value.set(edge(x0), edge(z0), 1 / (wide * CELL), 1 / (high * CELL));
     uPoolArea.value.set(min.x, min.z, max.x, max.z);
-    uPoolTop.value = max.y + SWELL;
+    uPoolTop.value = max.y;
     this.shapePass.uniforms.uCells!.value = this.cells;
     this.shapePass.draw(this.renderer, this.shape);
     this.lightPass.setCount(this.light.width * this.light.height);
     clear(this.renderer, this.light, 0);
     this.lightPass.draw(this.renderer);
+  }
+
+  /** Returns the greatest height of all. */
+  private findTops(cells: Float32Array, wide: number): number {
+    const { data, width, height } = this.tops.image as { data: Float32Array; width: number; height: number };
+    data.fill(0);
+    let top = 0;
+    for (let cell = 0; cell < cells.length / 4; cell++) {
+      const depth = depthOf(cells, 4 * cell);
+      if (depth === 0) continue;
+      top = Math.max(top, depth + SWELL);
+      const a = Math.floor((cell % wide) / TILE), b = Math.floor(cell / wide / TILE);
+      for (let j = Math.max(0, b - 1); j <= Math.min(height - 1, b + 1); j++)
+        for (let i = Math.max(0, a - 1); i <= Math.min(width - 1, a + 1); i++) data[i + width * j] = Math.max(data[i + width * j]!, depth + SWELL);
+    }
+    this.tops.needsUpdate = true;
+    return top;
   }
 
   /** Carries the surface on below the edge of jelly that stands in it, or it would end in a rim before the jelly. */
@@ -137,6 +160,7 @@ export class Pool {
 
   dispose(): void {
     this.cells.dispose();
+    this.tops.dispose();
     this.shape.dispose();
     this.light.dispose();
     this.shapePass.dispose();

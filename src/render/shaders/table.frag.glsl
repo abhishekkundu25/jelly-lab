@@ -25,7 +25,7 @@ void main() {
   vec3 puddle = vec3(0.0);
   if (along > 0.0) {
     vec3 point = uEye + view * along;
-    cover = coverOf(point);
+    cover = coverOf(point, 0.7 * length(dx));
     puddle = puddleSeen(point, view, dx, dy);
     outColor = vec4(puddle, 1.0);
     if (cover == 1.0) return;
