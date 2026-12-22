@@ -13,7 +13,7 @@ export const CELL_LANES = 32, CONTACT_LANES = 32, STARTS = 2;
 /** Words per entry of the tables below. The shader reads them in this layout. */
 export const CELL_WORDS = 20, GROUP_WORDS = 20, CONTACT_WORDS = 8, STANCE_WORDS = 4;
 
-/** An entry in use holds this bit. Above it are the periods until its first turn, below it the number of a cell or node. */
+/** An entry in use holds this bit. Above it are the periods until its first turn, below it the place of a cell or node. */
 export const USED = 0x8000, STAGE_SHIFT = 16;
 /** Most contact points in a group. */
 export const MOST_POINTS = 4;
@@ -25,6 +25,12 @@ export interface Plan {
   readonly body: Body;
   /** From the shortest schedule to the longest. The last one tests all contact points. */
   readonly stances: readonly Stance[];
+  /**
+   * Where the GPU keeps the state of each cell and of each contact point: in the order in which a schedule comes to
+   * them, so that threads side by side read memory side by side.
+   */
+  readonly cellPlaces: Uint32Array;
+  readonly pointPlaces: Uint32Array;
   /** Positions are stored in units of four cells, in which the deformation gradient is a plain sum of corners. */
   readonly scale: number;
 }
@@ -72,7 +78,26 @@ export function createPlan(shape: BodyShape, { lying = [], testsAll = false }: {
   // Testing less is only worth it if it takes less time.
   const useful = stances.filter((stance) => stance === full || ticksOf(stance) < ticksOf(full));
   if (useful.length > MOST_STANCES) throw new Error("Too many stances");
-  return { body, stances: useful.sort((a, b) => ticksOf(a) - ticksOf(b)), scale: 1 / (4 * shape.lattice.cellSize) };
+  useful.sort((a, b) => ticksOf(a) - ticksOf(b));
+  return { body, stances: useful, ...placesOf(body, useful), scale: 1 / (4 * shape.lattice.cellSize) };
+}
+
+/** The stances come first that jelly on the table is in most of the time. The very first one is for jelly in the air. */
+function placesOf(body: Body, stances: readonly Stance[]) {
+  const cells = new Set<number>(), points = new Set<number>();
+  for (const { groups, jobs, schedule: { period, tick, lane } } of [...stances.slice(1), stances[0]]) {
+    const turn = (job: number) => (tick[job] % period) * CELL_LANES + lane[job];
+    for (const job of Array.from(jobs.keys()).sort((a, b) => turn(a) - turn(b))) {
+      if (job < body.cellCount) cells.add(job);
+      else for (const point of groups[job - body.cellCount].points) points.add(point);
+    }
+  }
+  const placesIn = (order: Set<number>) => {
+    const places = new Uint32Array(order.size);
+    Array.from(order).forEach((thing, place) => (places[thing] = place));
+    return places;
+  };
+  return { cellPlaces: placesIn(cells), pointPlaces: placesIn(points) };
 }
 
 /** Bits of a word in the contact table say which stances test a point. */
@@ -116,12 +141,12 @@ export function turnTables(plan: Plan, stiffness: Stiffness): { turns: Uint32Arr
 }
 
 /** What each thread of the first team does at each tick. */
-function cellTable({ body, scale }: Plan, { jobs, schedule: { period, tick, lane } }: Stance, { shear, bulk, viscosity, slow }: Stiffness): Uint32Array {
+function cellTable({ body, cellPlaces, scale }: Plan, { jobs, schedule: { period, tick, lane } }: Stance, { shear, bulk, viscosity, slow }: Stiffness): Uint32Array {
   const u = new Uint32Array(CELL_WORDS * period * CELL_LANES), f = new Float32Array(u.buffer);
   for (let cell = 0; cell < body.cellCount; cell++) {
     const at = CELL_WORDS * ((tick[cell] % period) * CELL_LANES + lane[cell]);
     const { nodes } = jobs[cell];
-    u[at] = cell | USED | (Math.floor(tick[cell] / period) << STAGE_SHIFT);
+    u[at] = cellPlaces[cell] | USED | (Math.floor(tick[cell] / period) << STAGE_SHIFT);
     const w = Array.from(nodes, (node) => 1 / body.nodeMass[node]);
     for (let k = 0; k < 8; k++) f[at + 8 + (k >> 1) + 4 * (k & 1)] = w[k];
     for (let k = 0; k < 4; k++) u[at + 4 + k] = nodes[2 * k] | (nodes[2 * k + 1] << 16);
@@ -141,7 +166,7 @@ function cellTable({ body, scale }: Plan, { jobs, schedule: { period, tick, lane
 }
 
 /** What each thread of the second team does at each tick: a group of contact points, and the start of nodes. */
-function groupTable({ body }: Plan, { groups, jobs, schedule: { period, tick, lane, startTick, startLane } }: Stance): Uint32Array {
+function groupTable({ body, pointPlaces }: Plan, { groups, jobs, schedule: { period, tick, lane, startTick, startLane } }: Stance): Uint32Array {
   const u = new Uint32Array(GROUP_WORDS * period * CONTACT_LANES), f = new Float32Array(u.buffer);
   groups.forEach(({ points }, g) => {
     const job = body.cellCount + g;
@@ -150,7 +175,7 @@ function groupTable({ body }: Plan, { groups, jobs, schedule: { period, tick, la
     u[at] = points.length | (Math.floor(tick[job] / period) << STAGE_SHIFT);
     for (let k = 0; k < 4; k++) u[at + 4 + k] = nodes[2 * k] | (nodes[2 * k + 1] << 16);
     f.set(Array.from(nodes, (node) => 1 / body.nodeMass[node]), at + 8);
-    u.set(points, at + 16);
+    u.set(points.map((point) => pointPlaces[point]), at + 16);
   });
   startTick.forEach((t, node) => {
     const lane = startLane[node];
@@ -161,15 +186,15 @@ function groupTable({ body }: Plan, { groups, jobs, schedule: { period, tick, la
 }
 
 /**
- * For each contact point: its place in its cell, its height at rest, the inverse of its mobility, its area with
+ * For each contact point, in the order of `pointPlaces`: its place in its cell, its height at rest, the inverse of its mobility, its area with
  * and without that, and the stances that test it.
  */
-export function contactTable({ body, scale, stances }: Plan): Float32Array<ArrayBuffer> {
+export function contactTable({ body, pointPlaces, scale, stances }: Plan): Float32Array<ArrayBuffer> {
   const { lattice, embedding } = body.shape;
   const f = new Float32Array(CONTACT_WORDS * body.contacts.length), u = new Uint32Array(f.buffer);
   const weight = new Float64Array(8);
   body.contacts.forEach((vertex, i) => {
-    const at = CONTACT_WORDS * i;
+    const at = CONTACT_WORDS * pointPlaces[i];
     const nodes = lattice.cells.subarray(8 * embedding.cell[vertex], 8 * embedding.cell[vertex] + 8);
     cornerWeights(embedding.uvw, 3 * vertex, weight, 0);
     let mobility = 0, height = 0;
@@ -187,15 +212,51 @@ export function contactTable({ body, scale, stances }: Plan): Float32Array<Array
   return f;
 }
 
-/** For each contact point: the nodes of its cell. */
-export function skinTable({ body }: Plan): Uint32Array<ArrayBuffer> {
-  const { lattice, embedding } = body.shape;
-  const out = new Uint32Array(4 * body.contacts.length);
+/** The contact points cell by cell, for work that needs all of them. */
+export interface Patches {
+  readonly count: number;
+  /**
+   * Eight words for each cell with contact points: its nodes, where its points begin in `points` and how many there
+   * are, and the height at rest of the lowest one. After all cells the points.
+   */
+  readonly table: Uint32Array<ArrayBuffer>;
+  /**
+   * Largest sum of the sizes of the weights of a point. It is 1 inside a cell, and a little more for points that
+   * stick out. A point is no further from the middle of what its nodes span than half the span times this.
+   */
+  readonly spread: number;
+}
+
+export function patchesOf({ body, pointPlaces, scale }: Plan): Patches {
+  const { lattice: { cells, nodeRest }, embedding } = body.shape;
+  const byCell = new Map<number, number[]>();
   body.contacts.forEach((vertex, i) => {
-    const c = 8 * embedding.cell[vertex];
-    for (let k = 0; k < 4; k++) out[4 * i + k] = lattice.cells[c + 2 * k] | (lattice.cells[c + 2 * k + 1] << 16);
+    const cell = embedding.cell[vertex], own = byCell.get(cell);
+    if (own) own.push(i);
+    else byCell.set(cell, [i]);
   });
-  return out;
+  const weight = new Float64Array(8);
+  const words: number[] = [], points: number[] = [], heights: number[] = [];
+  let spread = 1;
+  for (const [cell, own] of byCell) {
+    const nodes = cells.subarray(8 * cell, 8 * cell + 8);
+    let lowest = Infinity;
+    for (const i of own) {
+      cornerWeights(embedding.uvw, 3 * body.contacts[i], weight, 0);
+      spread = Math.max(spread, weight.reduce((sum, w) => sum + Math.abs(w), 0));
+      lowest = Math.min(lowest, weight.reduce((sum, w, k) => sum + w * nodeRest[3 * nodes[k] + 1], 0));
+    }
+    for (let k = 0; k < 4; k++) words.push(nodes[2 * k] | (nodes[2 * k + 1] << 16));
+    words.push(points.length, own.length, 0, 0);
+    heights.push(lowest * scale);
+    points.push(...own.map((i) => pointPlaces[i]));
+  }
+  // The shader reads four words at a time.
+  while (points.length % 4) points.push(0);
+  const table = Uint32Array.from([...words, ...points]);
+  const floats = new Float32Array(table.buffer);
+  heights.forEach((height, p) => (floats[8 * p + 6] = height));
+  return { count: byCell.size, table, spread };
 }
 
 /** Each node at rest. */

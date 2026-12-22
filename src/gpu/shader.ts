@@ -1,5 +1,5 @@
 import {
-  CELL_LANES, CELL_WORDS, CONTACT_LANES, CONTACT_WORDS, GROUP_WORDS, MOST_POINTS, STAGE_SHIFT, SUBSTEP, USED, type Plan,
+  CELL_LANES, CELL_WORDS, CONTACT_LANES, CONTACT_WORDS, GROUP_WORDS, MOST_POINTS, STAGE_SHIFT, SUBSTEP, USED, type Patches, type Plan,
 } from "./plan.ts";
 
 /**
@@ -13,8 +13,8 @@ import {
  * The shifts change with every cell and live in workgroup memory for the whole frame. The places change once
  * per substep and stay in their buffer, because workgroup memory limits how many workgroups a core takes on.
  */
-export function stepShader({ body, stances, scale }: Plan, edge: number): string {
-  const nodes = body.nodeCount, skin = body.contacts.length;
+export function stepShader({ body, stances, scale }: Plan, { count: patchCount, spread }: Patches, edge: number): string {
+  const nodes = body.nodeCount, contacts = body.contacts.length;
   const THREADS = CELL_LANES + CONTACT_LANES;
   const length = (x: number) => literal(x * scale);
   return /* wgsl */ `
@@ -27,8 +27,8 @@ struct Stance { period: u32, span: u32, cells: u32, groups: u32 }
 @group(0) @binding(1) var<storage, read> tables: array<vec4u>;
 @group(0) @binding(2) var<storage, read> contactTable: array<vec4f>;
 @group(0) @binding(3) var<storage, read> rest: array<vec4f>;
-/** The nodes around each contact point. */
-@group(0) @binding(4) var<storage, read> skin: array<vec4u>;
+/** See \`Patches\`. */
+@group(0) @binding(4) var<storage, read> patches: array<vec4u>;
 @group(0) @binding(5) var<storage, read_write> places: array<vec4f>;
 @group(0) @binding(6) var<storage, read_write> shifts: array<array<f32, 3>>;
 @group(0) @binding(7) var<storage, read_write> creeps: array<vec2f>;
@@ -273,7 +273,17 @@ fn limitMotion(first: u32, time: f32) -> f32 {
   return sqrt(top) / ${literal(scale * SUBSTEP)};
 }
 
-fn heightAt(n: u32) -> f32 { return places[nodeBase + n].y + shift[n][1]; }
+/** What the corners of a cell add up to at a point in it. */
+fn within(at: vec3f, low: vec4f, high: vec4f) -> f32 {
+  let e = mix(low, high, at.x);
+  let f = mix(e.xz, e.yw, at.y);
+  return mix(f.x, f.y, at.z);
+}
+
+fn pointOf(i: u32) -> u32 { return patches[${2 * patchCount}u + (i >> 2u)][i & 3u]; }
+fn heightsAt(n: vec4u) -> vec4f {
+  return vec4f(places[nodeBase + n.x].y + shift[n.x][1], places[nodeBase + n.y].y + shift[n.y][1], places[nodeBase + n.z].y + shift[n.z][1], places[nodeBase + n.w].y + shift[n.w][1]);
+}
 
 /**
  * Drops the stances that leave out a contact point within the margin of the table. Returns the area of the points
@@ -282,20 +292,23 @@ fn heightAt(n: u32) -> f32 { return places[nodeBase + n].y + shift[n][1]; }
 fn search(first: u32, margin: f32) -> f32 {
   var foot = 0.0;
   var fits = ${2 ** stances.length - 1}u;
-  for (var i = first; i < ${skin}u; i += ${THREADS}u) {
-    let at = contactTable[${CONTACT_WORDS / 4}u * i];
-    let n = skin[i];
-    let low = n & vec4u(0xffffu); let high = n >> vec4u(16u);
-    let e = mix(
-      vec4f(heightAt(low.x), heightAt(low.y), heightAt(low.z), heightAt(low.w)),
-      vec4f(heightAt(high.x), heightAt(high.y), heightAt(high.z), heightAt(high.w)), at.x);
-    let f = mix(e.xz, e.yw, at.y);
-    let y = at.w + offset.y + mix(f.x, f.y, at.z);
-    // A point that grips is no higher than the film, but the last corrections of a substep may lift it a little.
-    if (y > margin + FILM) { continue; }
-    let known = contactTable[${CONTACT_WORDS / 4}u * i + 1u];
-    if (grips[gripBase + i].x > 0.0) { foot += known.z; }
-    if (y <= margin) { fits &= bitcast<u32>(known.w); }
+  // A point that grips is no higher than the film, but the last corrections of a substep may lift it a little.
+  let top = margin + FILM - offset.y;
+  for (var p = first; p < ${patchCount}u; p += ${THREADS}u) {
+    let corners = patches[2u * p]; let own = patches[2u * p + 1u];
+    let low = heightsAt(corners & vec4u(0xffffu)); let high = heightsAt(corners >> vec4u(16u));
+    let least4 = min(low, high); let most4 = max(low, high);
+    let least = min(min(least4.x, least4.y), min(least4.z, least4.w)); let most = max(max(most4.x, most4.y), max(most4.z, most4.w));
+    if (bitcast<f32>(own.z) + 0.5 * (least + most) - ${literal(spread)} * 0.5 * (most - least) > top) { continue; }
+    for (var k = 0u; k < own.y; k++) {
+      let i = pointOf(own.x + k);
+      let at = contactTable[${CONTACT_WORDS / 4}u * i];
+      let y = at.w + within(at.xyz, low, high);
+      if (y > top) { continue; }
+      let known = contactTable[${CONTACT_WORDS / 4}u * i + 1u];
+      if (grips[gripBase + i].x > 0.0) { foot += known.z; }
+      if (y <= margin - offset.y) { fits &= bitcast<u32>(known.w); }
+    }
   }
   atomicAnd(&fitting, fits);
   return foot;
@@ -303,13 +316,18 @@ fn search(first: u32, margin: f32) -> f32 {
 
 /** Whether any contact point went further than this since the jelly last moved. Expects that way in \`shift\`. */
 fn hasMoved(first: u32, limit: f32) -> bool {
-  for (var i = first; i < ${skin}u; i += ${THREADS}u) {
-    let n = skin[i];
-    let at = contactTable[${CONTACT_WORDS / 4}u * i];
-    let low = n & vec4u(0xffffu); let high = n >> vec4u(16u);
-    let e0 = mix(shiftOf(low.x), shiftOf(high.x), at.x); let e1 = mix(shiftOf(low.y), shiftOf(high.y), at.x);
-    let e2 = mix(shiftOf(low.z), shiftOf(high.z), at.x); let e3 = mix(shiftOf(low.w), shiftOf(high.w), at.x);
-    if (any(abs(mix(mix(e0, e1, at.y), mix(e2, e3, at.y), at.z)) > vec3f(limit))) { return true; }
+  for (var p = first; p < ${patchCount}u; p += ${THREADS}u) {
+    let corners = patches[2u * p]; let own = patches[2u * p + 1u];
+    let low = shiftsOf(corners & vec4u(0xffffu)); let high = shiftsOf(corners >> vec4u(16u));
+    let least = min(min(min(low.c0, low.c1), min(low.c2, low.c3)), min(min(high.c0, high.c1), min(high.c2, high.c3)));
+    let most = max(max(max(low.c0, low.c1), max(low.c2, low.c3)), max(max(high.c0, high.c1), max(high.c2, high.c3)));
+    if (all(abs(0.5 * (least + most)) + ${literal(spread)} * 0.5 * (most - least) <= vec3f(limit))) { continue; }
+    for (var k = 0u; k < own.y; k++) {
+      let at = contactTable[${CONTACT_WORDS / 4}u * pointOf(own.x + k)].xyz;
+      let e0 = mix(low.c0, high.c0, at.x); let e1 = mix(low.c1, high.c1, at.x);
+      let e2 = mix(low.c2, high.c2, at.x); let e3 = mix(low.c3, high.c3, at.x);
+      if (any(abs(mix(mix(e0, e1, at.y), mix(e2, e3, at.y), at.z)) > vec3f(limit))) { return true; }
+    }
   }
   return false;
 }
@@ -327,7 +345,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) th
   if (run == 0u) { return; }
   nodeBase = jelly * ${nodes}u;
   creepBase = jelly * ${3 * body.cellCount}u;
-  gripBase = jelly * ${skin}u;
+  gripBase = jelly * ${contacts}u;
   offset = own.offset;
   for (var n = thread; n < ${nodes}u; n += ${THREADS}u) { shift[n] = shifts[nodeBase + n]; }
   workgroupBarrier();

@@ -1,7 +1,7 @@
 import type { BodyShape, Material, Vec3 } from "../core/types.ts";
 import { DEFAULT_GRAVITY, DEFAULT_MATERIAL, stiffnessOf } from "../physics/material.ts";
 import { createCommands } from "./commands.ts";
-import { contactTable, createPlan, restTable, skinTable, SUBSTEP, turnTables, type Plan } from "./plan.ts";
+import { contactTable, createPlan, patchesOf, restTable, SUBSTEP, turnTables, type Plan } from "./plan.ts";
 import { kickShader, placeShader, stepShader } from "./shader.ts";
 
 const FLOAT = 4;
@@ -65,11 +65,12 @@ export async function createField(
   const plan = createPlan(shape, { lying, testsAll });
   const { body, scale } = plan;
   const { nodeCount } = body;
+  const patches = patchesOf(plan);
   const { nodeRest, cellSize } = shape.lattice;
   const contactCount = body.contacts.length;
   const stiffness = { shear: 0, bulk: 0, viscosity: 0, slow: 0 };
   stiffnessOf(material, stiffness);
-  const [stepper, kicker, placer] = await Promise.all([stepShader(plan, edge), kickShader(plan), placeShader(plan)].map((code) => pipelineOf(device, code)));
+  const [stepper, kicker, placer] = await Promise.all([stepShader(plan, patches, edge), kickShader(plan), placeShader(plan)].map((code) => pipelineOf(device, code)));
 
   const { STORAGE, UNIFORM, COPY_SRC, COPY_DST } = GPUBufferUsage;
   const filled = (data: ArrayBuffer | ArrayBufferView<ArrayBuffer>, usage: number) => {
@@ -86,7 +87,7 @@ export async function createField(
   new Uint32Array(params).set([substeps, +maySleep], 4);
   const { turns, stances } = turnTables(plan, stiffness);
   const rest = filled(restTable(plan), STORAGE);
-  const shared = [filled(params, UNIFORM), filled(turns, STORAGE), filled(contactTable(plan), STORAGE), rest, filled(skinTable(plan), STORAGE)];
+  const shared = [filled(params, UNIFORM), filled(turns, STORAGE), filled(contactTable(plan), STORAGE), rest, filled(patches.table, STORAGE)];
   const own = [places, shifts, creep, grips, still, jellies];
   const stanceTable = filled(stances, UNIFORM);
   const stepBindings = bind(device, stepper, [...shared, ...own, stanceTable]);
