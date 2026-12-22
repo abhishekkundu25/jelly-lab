@@ -60,7 +60,7 @@ describe.each(MOULDS)("a filled %s", (mould) => {
   test("keeps all its liquid while it is whole, and comes to rest", () => {
     const { liquids } = filled(mould), all = liquids.volume;
     expect(all).toBeGreaterThan(0.05);
-    expect(liquids.beads).toHaveLength(0);
+    expect(liquids.loose.count).toBe(0);
     expect(liquids.puddle.volume).toBe(0);
   });
 });
@@ -93,7 +93,7 @@ test("two halves apart run out to the lowest edge, thickly, onto the table", () 
   for (const id of ids) shift(lab, id, [0.5 * Math.sign(lab.centre(id).x), 0, 0]);
   const inside = () => ids.reduce((sum, id) => sum + liquids.volumeIn(id), 0);
   run(lab, 0.1);
-  expect(liquids.beads.length).toBeGreaterThan(1);
+  expect(liquids.loose.count).toBeGreaterThan(1);
   run(lab, 0.15);
   expect(inside()).toBeGreaterThan(0.6 * all);
   let last = inside();
@@ -126,7 +126,7 @@ test("a blow throws a part of the liquid out, and all of it comes down", () => {
   lab.burst(id, 0.4, 1.4);
   expect(liquids.volumeIn(id)).toBeCloseTo(0.6 * all, 6);
   run(lab, 4);
-  expect(liquids.beads).toHaveLength(0);
+  expect(liquids.loose.count).toBe(0);
   expect(liquids.volume).toBeCloseTo(all, 4);
 });
 

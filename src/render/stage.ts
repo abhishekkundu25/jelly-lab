@@ -4,7 +4,7 @@ import { Cores } from "./cores";
 import { Debris } from "./debris";
 import { bakeStone, createRoom, TO_KEY } from "./environment";
 import type { Liquids } from "../liquid";
-import { Flow } from "./flow";
+import { Skin } from "./skin";
 import { LIQUIDS, MEDIA, juiceIndex, mediumIndex, type Flavour } from "./flavours";
 import { Hole, type HoleVisual } from "./hole";
 import type { GrinderVisual } from "./grinder";
@@ -165,7 +165,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const tools = new Tools(room.prefiltered.texture);
   const debris = new Debris();
   const liquidMedia = LIQUIDS.map(mediumIndex);
-  const flow = new Flow(liquidMedia);
+  const flow = new Skin(liquidMedia);
   let liquids: Liquids | null = null;
   /** The state of the liquid, and of its puddles, in the last picture. */
   let shownLiquid = -1, shownPuddle = -1;
@@ -660,13 +660,13 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   /** Returns whether anything on its way down has changed, and whether a puddle has. Those cast no shadow, nor does a level. */
   function showLiquid(): [falls: boolean, pours: boolean] {
-    const { version, beads, puddle } = liquids!;
+    const { version, loose, puddle } = liquids!;
     shownLiquid = version;
     cores.update((id) => liquids!.viewOf(id));
     const pours = puddle.version !== shownPuddle;
     shownPuddle = puddle.version;
     if (pours) lights.pour(puddle, liquidMedia);
-    return [flow.show(beads), pours];
+    return [flow.show(loose), pours];
   }
 
   function render(dt: number): void {

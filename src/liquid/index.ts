@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import type { BodyState, CutPlane, MouldId, Vec3 } from "../core/types";
 import { CORES, coreField } from "../geometry/core";
-import { MOULD_FIELDS } from "../geometry/fields";
 import { thicknessOf, type Thickness } from "./kinds";
+import { GAP, Loose, MOST, PARTICLE } from "./loose";
 import { cubeAt, cubesOf, GRAIN, pointsIn, pointsOn, poseOf, SPECK, toRest, toWorld, type Opening, type Pocket, type Pose, type Side } from "./pocket";
 import { Puddle, type PuddleShot } from "./puddle";
+import { depthIn, speedAt, type Solid } from "./walls";
 
 /** Share of a pocket that is filled. The rest is air, which shows the level. */
 const FULL = 0.8;
@@ -20,51 +21,17 @@ const APART = 0.16, SHUT = 0.075;
 const JOINED = 0.1;
 /** A layer this thin stays on the walls. */
 const COAT = 0.012;
-/** Distance between the beads of a thread, and the volume of a drip where too little comes for a thread. */
-const BEAD = 0.07, DRIP = 2.2e-4;
-/** Volume per second below which it drips. */
-const TRICKLE = 0.003;
-/** A thread thinner than this breaks. */
-const THINNEST = 0.0045;
-/** No more beads are in the air. */
-const MOST_BEADS = 360;
 /** A level that has turned or gone down by less than this looks the same. */
 const CALM = 2e-4;
-/** Downward acceleration of a bead, as a part of that of jelly. */
+/** Downward acceleration of what runs out, as a part of that of jelly. */
 const WEIGHT = 0.5;
-/** Pull of a thread along itself, which draws loose ends in, and how much straighter it gets in a second. */
-const TENSION = 9, STRAIGHTEN = 14;
-/** Two beads of a thread do not become one larger than this. */
-const BLOB = 0.14;
-/** Floats of a bead in a snapshot. */
-const WORDS = 13;
-
-/** A bit of liquid on its way down. Those of one thread follow each other. */
-export interface Bead {
-  /** 0 for a drop that flies alone. */
-  thread: number;
-  readonly kind: number;
-  volume: number;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  /** How many times wider than thick it is, and the direction of that on the table. */
-  wide: number;
-  readonly sideX: number;
-  readonly sideZ: number;
-  /** Has reached the table. It is only there to end its thread. */
-  landed: boolean;
-}
+/** A blow makes no more particles than this. */
+const MOST_SPLASH = 600;
 
 /** Where liquid leaves a pocket now. */
 interface Spout {
-  readonly thread: number;
-  at: THREE.Vector3;
-  due: number;
-  last: Bead | null;
+  /** What each point of the opening has let through that is not yet enough for a particle. */
+  readonly due: Float32Array;
   /** Volume per second that has run out lately. */
   rate: number;
 }
@@ -82,13 +49,12 @@ export interface PocketView {
 /** Everything at one moment, to come back to it. */
 export interface LiquidShot {
   readonly pockets: ReadonlyMap<number, Pocket>;
-  readonly beads: Float32Array;
+  readonly loose: Int16Array;
   readonly puddle: PuddleShot;
   readonly bytes: number;
 }
 
-interface Held {
-  pocket: Pocket;
+interface Held extends Solid {
   view: PocketView;
   heights: Float32Array;
   spouts: Map<number, Spout>;
@@ -99,8 +65,6 @@ interface Held {
   shown: number;
   /** The view when `version` last grew for it. */
   seen: PocketView;
-  /** It was squashed, and nothing gets in any more. */
-  squashed: boolean;
 }
 
 /** Tells that liquid has begun to run out. `strength` is 0 to 1. */
@@ -111,17 +75,16 @@ export type Gush = (at: THREE.Vector3, strength: number) => void;
  *
  * In a pocket it has a flat surface, which leans when the piece is moved. A cut divides it by where it is. From then on
  * only what stands higher than the lowest edge of an opening can leave, as fast as the depth there presses it out. It
- * goes down as a thread of beads and joins the puddle.
+ * goes down as particles that hold together, and joins the puddle.
  */
 export class Liquids {
   readonly puddle: Puddle;
-  beads: Bead[] = [];
+  readonly loose: Loose;
   onGush: Gush | null = null;
   /** Grows whenever anything looks different. */
   version = 0;
   private readonly kinds: readonly Thickness[];
   private readonly held = new Map<number, Held>();
-  private threads = 0;
   private cuts = 0;
   private seed = 1;
 
@@ -129,11 +92,12 @@ export class Liquids {
   constructor(private readonly names: readonly string[]) {
     this.kinds = names.map(thicknessOf);
     this.puddle = new Puddle(this.kinds);
+    this.loose = new Loose(this.kinds);
   }
 
   clear(): void {
     this.held.clear();
-    this.beads = [];
+    this.loose.clear();
     this.puddle.clear();
     this.version++;
   }
@@ -164,17 +128,16 @@ export class Liquids {
 
   /** All liquid there is. */
   get volume(): number {
-    let sum = this.puddle.volume;
+    let sum = this.puddle.volume + this.loose.total;
     for (const { pocket, spouts } of this.held.values()) {
       sum += pocket.volume;
-      for (const { due } of spouts.values()) sum += due;
+      for (const { due } of spouts.values()) sum += total(due);
     }
-    for (const bead of this.beads) sum += bead.volume;
     return sum;
   }
 
   get moves(): boolean {
-    return this.puddle.moves || this.beads.length > 0 || [...this.held.values()].some(({ still }) => !still);
+    return this.puddle.moves || this.loose.count > 0 || [...this.held.values()].some(({ still }) => !still);
   }
 
   /** Divides the pocket of a piece that was cut. The state is the one from before the cut. */
@@ -247,23 +210,19 @@ export class Liquids {
     const one = this.held.get(id);
     if (!one) return;
     for (const key of [...one.spouts.keys()]) this.shut(one, key);
-    if (one.pocket.volume <= 0) return;
     const { pocket, view: { pose } } = one, volume = share * pocket.volume;
-    const count = Math.min(Math.ceil(volume / 9e-4), 70, MOST_BEADS - this.beads.length);
+    const count = Math.min(Math.ceil(volume / PARTICLE), MOST_SPLASH, MOST - this.loose.count);
     if (count <= 0) return;
     pocket.volume -= volume;
-    one.squashed = share === 1;
-    const sizes = Array.from({ length: count }, () => 0.25 + this.random() ** 2 * 2), all = sizes.reduce((sum, size) => sum + size, 0);
-    const kind = this.names.indexOf(pocket.liquid), p = new THREE.Vector3();
-    for (const size of sizes) {
+    if (share === 1) one.takes = false;
+    const kind = this.names.indexOf(pocket.liquid), p = new THREE.Vector3(), way = new THREE.Vector3(), rest = new THREE.Vector3();
+    for (let i = 0; i < count; i++) {
       const pick = 3 * Math.floor((this.random() * pocket.points.length) / 3), angle = 2 * Math.PI * this.random();
       toWorld(pose, pocket.points[pick]!, pocket.points[pick + 1]!, pocket.points[pick + 2]!, p);
-      const speed = force * (0.8 + 2.6 * this.random());
-      this.beads.push({
-        thread: 0, kind, volume: (volume * size) / all, x: p.x, y: Math.max(0.05, p.y), z: p.z,
-        vx: Math.cos(angle) * speed, vy: force * (0.8 + 3.4 * this.random()), vz: Math.sin(angle) * speed,
-        wide: 1, sideX: 1, sideZ: 0, landed: false,
-      });
+      way.set(Math.cos(angle), 0.3 + this.random(), Math.sin(angle)).normalize();
+      for (let k = 0; k < 40 && depthIn(pocket, toRest(pose, p.x, p.y, p.z, rest)).depth < GAP / 2; k++) p.addScaledVector(way, GAP);
+      const speed = force * (0.8 + 3 * this.random());
+      this.loose.add(kind, volume / count, p.x, Math.max(0.05, p.y), p.z, way.x * speed, way.y * speed, way.z * speed);
     }
     one.still = false;
     this.onGush?.(pose.place, 1);
@@ -279,9 +238,13 @@ export class Liquids {
       if (one) this.sway(one, state, dt, gravity);
     }
     if (gravity > 0) for (const [id, one] of this.held) this.pour(id, one, dt);
-    if (this.beads.length > 0) {
-      const steps = Math.ceil(dt * 90);
-      for (let i = 0; i < steps; i++) this.fall(dt / steps, WEIGHT * gravity);
+    if (this.loose.count > 0) {
+      const solids = [...this.held.values()];
+      this.loose.step(dt, WEIGHT * gravity, solids, this.puddle).forEach((volume, i) => {
+        if (volume === 0) return;
+        solids[i]!.pocket.volume += volume;
+        solids[i]!.still = false;
+      });
       this.version++;
     }
     if (!this.puddle.moves) return;
@@ -294,25 +257,19 @@ export class Liquids {
 
   save(): LiquidShot {
     const pockets = new Map([...this.held].map(([id, { pocket, spouts }]) =>
-      [id, { ...pocket, volume: [...spouts.values()].reduce((sum, { due }) => sum + due, pocket.volume) }]));
-    const beads = new Float32Array(WORDS * this.beads.length);
-    this.beads.forEach((b, i) =>
-      beads.set([b.thread, b.kind, b.volume, b.x, b.y, b.z, b.vx, b.vy, b.vz, b.wide, b.sideX, b.sideZ, +b.landed], WORDS * i));
-    const puddle = this.puddle.save();
-    return { pockets, beads, puddle, bytes: beads.byteLength + puddle.bytes + 100 * pockets.size };
+      [id, { ...pocket, volume: [...spouts.values()].reduce((sum, { due }) => sum + total(due), pocket.volume) }]));
+    const loose = this.loose.save(), puddle = this.puddle.save();
+    return { pockets, loose, puddle, bytes: loose.byteLength + puddle.bytes + 100 * pockets.size };
   }
 
   /** Goes back to a moment. The bodies are those of that moment, in their places. */
-  load({ pockets, beads, puddle }: LiquidShot, bodies: Iterable<BodyState>): void {
+  load({ pockets, loose, puddle }: LiquidShot, bodies: Iterable<BodyState>): void {
     this.held.clear();
     for (const state of bodies) {
       const pocket = pockets.get(state.id);
       if (pocket) this.hold(state, { ...pocket });
     }
-    this.beads = Array.from({ length: beads.length / WORDS }, (_, i) => {
-      const [thread, kind, volume, x, y, z, vx, vy, vz, wide, sideX, sideZ, landed] = beads.subarray(WORDS * i, WORDS * (i + 1)) as unknown as number[] & { length: 13 };
-      return { thread: thread!, kind: kind!, volume: volume!, x: x!, y: y!, z: z!, vx: vx!, vy: vy!, vz: vz!, wide: wide!, sideX: sideX!, sideZ: sideZ!, landed: landed === 1 };
-    });
+    this.loose.load(loose);
     this.puddle.load(puddle);
     this.version++;
   }
@@ -322,8 +279,11 @@ export class Liquids {
   }
 
   private hold(state: BodyState, pocket: Pocket): void {
-    const heights = new Float32Array(pocket.points.length / 3), view = this.look(pocket, poseOf(state), heights);
-    this.held.set(state.id, { pocket, heights, view, seen: view, spouts: new Map(), speed: null, still: false, shown: pocket.volume, squashed: false });
+    const heights = new Float32Array(pocket.points.length / 3), pose = poseOf(state), view = this.look(pocket, pose, heights);
+    const { nodeRest } = state.shape.lattice, { x, y, z } = pose.middle;
+    let reach = 0;
+    for (let i = 0; i < nodeRest.length; i += 3) reach = Math.max(reach, Math.hypot(nodeRest[i]! - x, nodeRest[i + 1]! - y, nodeRest[i + 2]! - z));
+    this.held.set(state.id, { pocket, heights, view, seen: view, pose, last: pose, took: 1, reach: 1.1 * reach + GAP, spouts: new Map(), speed: null, still: false, shown: pocket.volume, takes: true });
     this.version++;
   }
 
@@ -344,6 +304,9 @@ export class Liquids {
     const { pocket, view: before } = one;
     const moved = one.speed === null || state.velocity.some((v) => v !== 0);
     const pose = moved ? poseOf(state) : before.pose;
+    one.last = before.pose;
+    one.pose = pose;
+    one.took = dt;
     const speed = pose.place.clone().sub(before.pose.place).divideScalar(dt);
     const { damping } = thicknessOf(pocket.liquid);
     if (gravity > 0) {
@@ -411,20 +374,18 @@ export class Liquids {
   private pour(id: number, one: Held, dt: number): void {
     const { pocket, view } = one, kind = this.names.indexOf(pocket.liquid), { pour } = this.kinds[kind]!;
     for (const opening of pocket.openings) {
-      const { key, points } = opening;
+      const { key, points } = opening, deep = new Float32Array(points.length / 3);
       let press = 0, lowest = Infinity, low = -1;
-      for (let i = 0; i < points.length; i += 3) {
-        const height = heightOf(view, points[i]!, points[i + 1]!, points[i + 2]!), deep = view.level - COAT - height;
-        if (height < lowest) lowest = height, low = i;
-        if (deep > 0) press += deep;
+      for (let i = 0; i < deep.length; i++) {
+        const height = heightOf(view, points[3 * i]!, points[3 * i + 1]!, points[3 * i + 2]!);
+        if (height < lowest) lowest = height, low = 3 * i;
+        press += deep[i] = Math.max(0, view.level - COAT - height);
       }
-      let spout = one.spouts.get(key);
       if (press <= 0 || pocket.volume <= 0) {
         this.shut(one, key);
         continue;
       }
-      const { gap, other } = this.across(id, opening, view.pose);
-      const at = toWorld(view.pose, points[low]!, points[low + 1]!, points[low + 2]!);
+      const { gap, other } = this.across(id, opening, view.pose), at = toWorld(view.pose, points[low]!, points[low + 1]!, points[low + 2]!);
       let volume = Math.min(pocket.volume, pour * press * GRAIN ** 2 * dt);
       if (other && gap < JOINED) {
         const above = surfaceAt(one, at) - surfaceAt(other, at), room = (other.pocket.points.length / 3) * SPECK * 0.97 - other.pocket.volume;
@@ -442,182 +403,53 @@ export class Liquids {
         this.shut(one, key);
         continue;
       }
+      let spout = one.spouts.get(key);
       if (!spout) {
-        one.spouts.set(key, (spout = { thread: ++this.threads, at, due: 0, last: null, rate: 0 }));
+        one.spouts.set(key, (spout = { due: new Float32Array(deep.length), rate: 0 }));
         if (volume / dt > 0.02) this.onGush?.(at, Math.min(1, (5 * volume) / dt));
       }
       // Between two halves that touch it stands level.
       spout.rate += ((gap < JOINED ? 0 : volume / dt) - spout.rate) * (1 - Math.exp(-8 * dt));
-      // The lowest point can jump from one side to the other.
-      spout.at.lerp(at, 1 - Math.exp(-14 * dt));
-      pocket.volume -= volume;
-      spout.due += volume;
       one.still = false;
-      this.feed(spout, volume / dt, opening, one, kind);
+      const { due } = spout;
+      for (let i = 0; i < deep.length; i++) {
+        // Without room for more particles it has to wait.
+        if (deep[i] === 0 || due[i]! > 2 * PARTICLE) continue;
+        const share = (volume * deep[i]!) / press;
+        due[i]! += share;
+        pocket.volume -= share;
+        if (due[i]! >= PARTICLE && this.release(one, opening, 3 * i, kind, pour * deep[i]!)) due[i]! -= PARTICLE;
+      }
     }
   }
 
   /** What was about to leave an opening goes back. */
   private shut(one: Held, key: number): void {
-    one.pocket.volume += one.spouts.get(key)?.due ?? 0;
+    const spout = one.spouts.get(key);
+    if (!spout) return;
+    one.pocket.volume += total(spout.due);
     one.spouts.delete(key);
   }
 
-  /** Makes beads of what has come out of an opening. */
-  private feed(spout: Spout, rate: number, { side }: Opening, { pocket, view }: Held, kind: number): void {
-    const { at, last } = spout, drips = rate < TRICKLE;
-    if (drips ? spout.due < DRIP : last && !last.landed && Math.hypot(last.x - at.x, last.y - at.y, last.z - at.z) < BEAD) return;
-    if (this.beads.length >= MOST_BEADS) return;
-    const out = side.normal.clone().applyMatrix3(view.pose.back.clone().transpose()).normalize();
-    const start = at.clone();
+  /** Lets a particle out of a point of an opening. Returns whether there was room for it. */
+  private release(one: Held, { side, points }: Opening, i: number, kind: number, speed: number): boolean {
+    const { pocket, view: { pose } } = one;
+    const out = side.normal.clone().applyMatrix3(pose.back.clone().transpose()).normalize();
+    const start = toWorld(pose, points[i]!, points[i + 1]!, points[i + 2]!), away = 0.35 * GRAIN;
+    // Not all from the points of the grid.
+    const jitter = new THREE.Vector3(this.random() - 0.5, this.random() - 0.5, this.random() - 0.5);
+    start.addScaledVector(jitter.addScaledVector(out, -jitter.dot(out)), away);
     if (out.y > 0.5) {
-      // It runs over the edge of a cup where that is lowest.
-      const middle = toWorld(view.pose, ...middleOf(pocket.points)), inside = coreField(CORES[pocket.mould]), p = new THREE.Vector3();
-      out.set(at.x - middle.x, 0, at.z - middle.z).normalize();
-      for (let i = 0; i < 24 && inside(...toRest(view.pose, start.x, start.y, start.z, p).toArray()) < 0.02; i++) start.addScaledVector(out, 0.03);
-      start.y += 0.01;
-    }
-    const flat = Math.hypot(out.x, out.z) || 1, speed = 0.35 + 1.2 * Math.sqrt(rate);
-    const bead: Bead = {
-      thread: drips ? 0 : spout.thread, kind, volume: spout.due, x: start.x + 0.01 * out.x, y: start.y + 0.01 * out.y, z: start.z + 0.01 * out.z,
-      vx: out.x * speed, vy: out.y * speed - 0.2, vz: out.z * speed, wide: 1 + Math.min(2.2, 14 * rate), sideX: -out.z / flat, sideZ: out.x / flat, landed: false,
-    };
-    spout.due = 0;
-    spout.last = drips ? null : bead;
-    this.beads.push(bead);
-  }
-
-  private fall(dt: number, weight: number): void {
-    const { beads, kinds, puddle } = this;
-    this.draw(dt);
-    const before = new Map<number, Bead>();
-    for (const bead of beads) {
-      if (bead.landed) {
-        if (bead.thread > 0) before.set(bead.thread, bead);
-        continue;
-      }
-      const { fall, crawl } = kinds[bead.kind]!;
-      bead.vy -= weight * dt;
-      const loose = Math.exp((-weight / (bead.thread > 0 ? fall : 3 * fall)) * dt);
-      bead.vy *= loose;
-      if (bead.thread > 0) {
-        bead.vx *= loose;
-        bead.vz *= loose;
-        // Neighbours in a thread drag each other along.
-        const next = before.get(bead.thread);
-        if (next && !next.landed) {
-          const pull = Math.min(0.5, 10 * dt);
-          const dx = pull * (next.vx - bead.vx), dy = 0.4 * pull * (next.vy - bead.vy), dz = pull * (next.vz - bead.vz);
-          bead.vx += dx, bead.vy += dy, bead.vz += dz;
-          next.vx -= dx, next.vz -= dz;
-        }
-        before.set(bead.thread, bead);
-      }
-      bead.x += bead.vx * dt;
-      bead.y += bead.vy * dt;
-      bead.z += bead.vz * dt;
-      bead.wide += (1 - bead.wide) * Math.min(1, 2.5 * dt);
-      const radius = Math.cbrt(bead.volume * 0.24);
-      // What a blow has thrown up does not cling to anything before it comes down.
-      if (bead.thread > 0 || bead.vy < 0) this.meet(bead, radius, crawl, dt);
-      if (bead.landed || bead.y > puddle.depthAt(bead.x, bead.z) + 0.3 * radius) continue;
-      bead.landed = true;
-      bead.y = 0.5 * puddle.depthAt(bead.x, bead.z);
-      puddle.add(bead.kind, bead.x, bead.z, bead.volume, 1.6 * radius);
-      bead.volume = 0;
-    }
-    this.sweep();
-  }
-
-  /** Surface tension: threads get straight and short, and the ends of a broken one gather into drops. */
-  private draw(dt: number): void {
-    const last = new Map<number, [Bead, Bead | null]>();
-    for (const bead of this.beads) {
-      if (bead.thread === 0) continue;
-      const [next, after] = last.get(bead.thread) ?? [null, null];
-      last.set(bead.thread, [bead, next]);
-      if (!next) continue;
-      const dx = next.x - bead.x, dy = next.y - bead.y, dz = next.z - bead.z, far = Math.hypot(dx, dy, dz);
-      const radius = Math.cbrt(0.24 * (bead.volume + next.volume));
-      if (!bead.landed && !next.landed && radius < BLOB && far < 0.7 * radius) {
-        const share = bead.volume / (bead.volume + next.volume);
-        next.x -= share * dx, next.y -= share * dy, next.z -= share * dz;
-        next.vx += share * (bead.vx - next.vx), next.vy += share * (bead.vy - next.vy), next.vz += share * (bead.vz - next.vz);
-        next.volume += bead.volume;
-        bead.volume = 0;
-        bead.thread = 0;
-        bead.landed = true;
-        last.set(next.thread, [next, after]);
-        continue;
-      }
-      if (far > 0.6 || far < 1e-4) continue;
-      const pull = (TENSION * dt) / far;
-      if (!bead.landed) bead.vx += pull * dx, bead.vy += pull * dy, bead.vz += pull * dz;
-      if (next.landed) continue;
-      next.vx -= pull * dx, next.vy -= pull * dy, next.vz -= pull * dz;
-      if (!after) continue;
-      const even = Math.min(0.4, STRAIGHTEN * dt);
-      next.x += even * ((bead.x + after.x) / 2 - next.x);
-      next.y += even * ((bead.y + after.y) / 2 - next.y);
-      next.z += even * ((bead.z + after.z) / 2 - next.z);
-    }
-  }
-
-  /** Keeps a bead out of the jelly that it came from, where it sticks and crawls, and lets it fall into open pockets. */
-  private meet(bead: Bead, radius: number, crawl: number, dt: number): void {
-    const p = new THREE.Vector3(), g = new THREE.Vector3();
-    for (const one of this.held.values()) {
-      const { pocket, view } = one, { pose } = view;
-      if ((bead.x - pose.place.x) ** 2 + (bead.y - pose.place.y) ** 2 + (bead.z - pose.place.z) ** 2 > 4) continue;
-      toRest(pose, bead.x, bead.y, bead.z, p);
-      const { depth, side } = depthIn(pocket, p);
-      if (depth > 0.6 * radius) continue;
-      if (side) g.copy(side.normal);
-      else {
-        const e = 0.01, { field } = MOULD_FIELDS[pocket.mould], d = field(p.x, p.y, p.z);
-        g.set(field(p.x + e, p.y, p.z) - d, field(p.x, p.y + e, p.z) - d, field(p.x, p.y, p.z + e) - d);
-      }
-      g.applyMatrix3(pose.back.clone().transpose()).normalize();
-      // On the liquid in a cup as well as under it. What is too much for a full one runs over its edge.
-      const over = side !== null && g.y > 0.5;
-      if ((depth < 0 || over) && !one.squashed && this.names[bead.kind] === pocket.liquid && pocket.openings.length > 0 && coreField(CORES[pocket.mould])(p.x, p.y, p.z) < 0) {
-        pocket.volume += bead.volume;
-        one.still = false;
-        bead.volume = 0;
-        bead.landed = true;
-        return;
-      }
-      const out = Math.min(0.08, 0.6 * radius - depth);
-      bead.x += g.x * out;
-      bead.y += g.y * out;
-      bead.z += g.z * out;
-      // It clings to the wall, even where that leans over a little.
-      const into = bead.vx * g.x + bead.vy * g.y + bead.vz * g.z;
-      if (into < 0 || g.y > -0.35) bead.vx -= into * g.x, bead.vy -= into * g.y, bead.vz -= into * g.z;
-      if (g.y > 0.7) {
-        // Nothing stays on top of a jelly: it spreads out until it finds the edge.
-        const x = bead.x - pose.place.x, z = bead.z - pose.place.z, far = Math.hypot(x, z) || 1, push = 6 * crawl * dt;
-        bead.vx += (push * x) / far;
-        bead.vz += (push * z) / far;
-      }
-      const speed = Math.hypot(bead.vx, bead.vy, bead.vz);
-      if (speed > crawl) {
-        const slow = 1 + (crawl / speed - 1) * (1 - Math.exp(-18 * dt));
-        bead.vx *= slow, bead.vy *= slow, bead.vz *= slow;
-      }
-      bead.wide += (2.4 - bead.wide) * Math.min(1, 5 * dt);
-    }
-  }
-
-  /** Takes away what has landed, but leaves the end of each thread that is still on its way. */
-  private sweep(): void {
-    const { beads } = this;
-    this.beads = beads.filter((bead, i) => {
-      if (!bead.landed) return Math.abs(bead.x) < 12 && Math.abs(bead.z) < 12 && bead.y > -2;
-      if (bead.thread === 0) return false;
-      const next = beads.slice(i + 1).find((other) => other.thread === bead.thread);
-      return next !== undefined && !next.landed;
-    });
+      // It runs over the edge of a cup.
+      const middle = toWorld(pose, ...middleOf(pocket.points)), inside = coreField(CORES[pocket.mould]), p = new THREE.Vector3();
+      const over = new THREE.Vector3(start.x - middle.x, 0, start.z - middle.z).normalize();
+      over.addScaledVector(out, -over.dot(out)).normalize();
+      for (let k = 0; k < 24 && inside(...toRest(pose, start.x, start.y, start.z, p).toArray()) < 0.01; k++) start.addScaledVector(over, 0.03);
+      start.addScaledVector(out, 0.5 * GAP);
+      out.copy(over);
+    } else start.addScaledVector(out, 0.5 * GAP);
+    const { x, y, z } = speedAt(start, one);
+    return this.loose.add(kind, PARTICLE, start.x, start.y, start.z, x + out.x * speed, y + out.y * speed, z + out.z * speed);
   }
 }
 
@@ -635,15 +467,4 @@ function middleOf(points: ArrayLike<number>): Vec3 {
 const surfaceAt = ({ pocket: { leanX, leanZ }, view: { level, pose: { place } } }: Held, { x, z }: THREE.Vector3): number =>
   place.y + level + leanX * (x - place.x) + leanZ * (z - place.z);
 
-/** How deep a point at rest is in a piece, negative inside, and the cut that is nearest, if no other wall is nearer. */
-function depthIn({ mould, sides }: Pocket, { x, y, z }: THREE.Vector3): { depth: number; side: Side | null } {
-  let depth = MOULD_FIELDS[mould].field(x, y, z), side: Side | null = null;
-  for (const one of sides) {
-    const { normal: n, reach } = one, d = n.x * x + n.y * y + n.z * z - reach;
-    if (d > depth) depth = d, side = one;
-  }
-  return { depth, side };
-}
-
-/** Where a thread is thin enough to break, for whoever draws it. */
-export const breaks = (radius: number): boolean => radius < THINNEST;
+const total = (list: Float32Array): number => list.reduce((sum, value) => sum + value, 0);
