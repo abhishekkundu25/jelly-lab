@@ -34,6 +34,7 @@ const record = (name: string) => (value?: unknown) => {
 const handlers: UiHandlers = {
   onTool: (tool) => (record("tool")(tool), ui.setHint(hints[tool])),
   onFlavour: (id) => (record("flavour")(id), paint(id)),
+  onFilling: record("filling"),
   onMould: record("mould"),
   onFirmness: record("firmness"),
   onWobble: record("wobble"),
@@ -48,11 +49,12 @@ const paint = (id: string) => (blob.style.background = flavours.find((f) => f.id
 
 const ui = createUi(document.querySelector("#ui")!, {
   flavours,
+  fillings: [{ id: "none", name: "Solid", swatch: "none" }, { id: "honey", name: "Honey", swatch: "#f0a010" }],
   moulds: [
     { id: "pudding", name: "Pudding" }, { id: "cube", name: "Cube" }, { id: "ring", name: "Ring" },
     { id: "heart", name: "Heart" }, { id: "star", name: "Star" }, { id: "dome", name: "Dome" }, { id: "bear", name: "Bear" },
   ],
-  initial: { tool: "hand", flavour: "strawberry", mould: "pudding", firmness: 0.4, wobble: 0.65, slowMotion: false, muted: false, quality: "auto" },
+  initial: { tool: "hand", flavour: "strawberry", filling: "none", mould: "pudding", firmness: 0.4, wobble: 0.65, slowMotion: false, muted: false, quality: "auto" },
 }, handlers);
 paint("strawberry");
 ui.setHint(query.get("hint") ?? hints.hand);

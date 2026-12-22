@@ -292,6 +292,26 @@ export function plopSound(rate: number, random: Random): Samples {
   return finish(tape, 1);
 }
 
+/** The liquid of a filled jelly bursts out, splashes on the stone and trickles away. */
+export function gushSound(rate: number, random: Random): Samples {
+  const seconds = 0.75;
+  const tape = createTape(rate, seconds + 0.3, random);
+  addNoise(tape, 0, 0.4, {
+    freq: (t) => 420 + 900 * Math.exp(-t / 0.09),
+    gain: burst(0.012, 0.085, 0.5),
+    resonance: 1.1,
+  });
+  addNoise(tape, 0.05, 0.6, {
+    freq: (t) => 1500 - 900 * t,
+    gain: (t) => 0.16 * Math.min(1, t / 0.05) * Math.exp(-t / 0.17),
+    resonance: 0.9,
+  });
+  addBubbles(tape, 0.01, 0.35, 26, { low: 260, high: 950, gain: 0.5, bias: 1.5, ring: 1.5 });
+  addBubbles(tape, 0.16, seconds - 0.16, 22, { low: 600, high: 1700, gain: 0.26, bias: 1.3 });
+  addThud(tape, 0, { freq: 120, gain: 0.5, attack: 0.008, decay: 0.05, drop: 0.7, swayRate: 8, sway: 0 });
+  return finish(tape, 1);
+}
+
 /** Weight leaves with a rising breath and returns with a falling one that settles. */
 export function gravitySound(rate: number, random: Random, floating: boolean): Samples {
   const seconds = 1;

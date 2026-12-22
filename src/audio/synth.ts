@@ -20,6 +20,7 @@ export interface Synth {
   setHole(time: number, presence: number, feeding: number): void;
   gulp(time: number, size: number, pan: number): void;
   setGrinder(time: number, presence: number, load: number): void;
+  gush(time: number, strength: number, pan: number): void;
   plop(time: number, pan: number): void;
   gravity(time: number, floating: boolean): void;
 }
@@ -51,7 +52,7 @@ const MIN_IMPACT_SPEED = 0.2;
 /** Seconds before the same event may sound again. */
 const MIN_GAP: Record<EventName, number> = {
   impact: 0.06, poke: 0.07, release: 0.08, tear: 0.12, part: 0.12, smash: 0.15,
-  resume: 0.3, gulp: 0.09, plop: 0.045, gravity: 0.3, tick: 0.05,
+  resume: 0.3, gulp: 0.09, plop: 0.045, gravity: 0.3, tick: 0.05, gush: 0.12,
 };
 
 interface Heard {
@@ -268,6 +269,9 @@ export function createSynth(
       const l = clamp(load, 0, 1) * p;
       motor(time, 0.075 * p * (1 + 0.5 * l), 0.35 + 0.35 * p + 0.3 * l, (0.35 + 0.65 * p) * (1 - 0.3 * l));
       mash(time, 0.17 * Math.pow(l, 1.2), 0.5 + 0.5 * l, 0.72 + 0.12 * l);
+    },
+    gush(time, strength, pan) {
+      play("gush", time, 0.3 + 0.12 * strength, pan);
     },
     plop(time, pan) {
       play("plop", time, 0.15 + 0.05 * random(), pan);

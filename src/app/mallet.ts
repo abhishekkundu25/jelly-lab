@@ -27,11 +27,11 @@ export function createMallet({ lab, view, audio, stage }: Bench): Tool {
 
   function land(): void {
     const struck: number[] = [];
-    for (const [id, { surface }] of lab.pieces) {
+    for (const [id, { surface }] of [...lab.pieces]) {
       const p = surface.position;
       for (let i = 0; i < p.length; i += 30) {
         if (Math.hypot(p[i]! - target.x, p[i + 1]! - target.y, p[i + 2]! - target.z) < 0.55) {
-          struck.push(id);
+          struck.push(lab.open(id, 1.7)!.state.id);
           break;
         }
       }

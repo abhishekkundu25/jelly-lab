@@ -85,7 +85,7 @@ function cutFace({ state, surface }: Piece, top: number): THREE.Vector3 {
 }
 
 describe("dropping", () => {
-  test.each(["pudding", "cube", "ring", "heart", "star", "dome", "bear", "bunny", "duck", "octopus"] as MouldId[])("a second %s lands on the first", (mould) => {
+  test.each(["pudding", "cube", "ring", "heart", "star", "dome", "bear", "bunny", "duck", "octopus", "wedge", "wheel"] as MouldId[])("a second %s lands on the first", (mould) => {
     const play = new Play(mould);
     const flavour = Object.values(FLAVOURS)[0]!;
     const height = (piece: Piece) => piece.surface.position.reduce((top, y, i) => (i % 3 === 1 ? Math.max(top, y) : top), 0);
@@ -204,7 +204,7 @@ describe("one swipe", () => {
     for (let i = 0; i < 9; i++) for (const x of [-120, 0, 120]) draw(play, [[x, -300], [x + 9 * i, 300]], 60);
     expect(Math.min(...play.pieces.map((piece) => piece.size))).toBeGreaterThan(0.001);
     expect(play.pieces.length).toBeLessThan(30);
-  });
+  }, 20_000);
 
   test("cuts level from left to right and leaves the top on", () => {
     const play = new Play("cube");

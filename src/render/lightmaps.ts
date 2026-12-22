@@ -1,6 +1,11 @@
 import * as THREE from "three";
 import { TO_KEY } from "./environment";
-import { FLAVOURS } from "./flavours";
+import type { Cores } from "./cores";
+import type { Drop } from "./debris";
+import { mediumUniforms } from "./media";
+import mediumChunk from "./shaders/medium.glsl?raw";
+import poolVertex from "./shaders/pool.vert.glsl?raw";
+import poolFragment from "./shaders/pool.frag.glsl?raw";
 import { clear, floatTarget, PointPass, ScreenPass, shader, type Uniforms } from "./passes";
 import lightVertex from "./shaders/lightspace.vert.glsl?raw";
 import depthFragment from "./shaders/lightdepth.frag.glsl?raw";
@@ -26,6 +31,9 @@ const FIRST_BLOCK = 4;
 const SOFT_SIZE = 256;
 const WET_SIZE = 768;
 const WET_HALF = 7.5;
+/** Texels across the map of the pools, and the most drops in it. */
+const POOL_SIZE = 512;
+const MOST_DROPS = 400;
 const DRYING_SECONDS = 7;
 const CREEP_RATE = 6;
 /** Seconds between two looks at the film while nothing moves, and the longest step it takes. */
@@ -62,6 +70,10 @@ export class LightMaps {
   /** Moist film left on the table. */
   wet = floatTarget(WET_SIZE, WET_SIZE);
   private wetBefore = floatTarget(WET_SIZE, WET_SIZE);
+  /** Where what has run out of a jelly stands on the table: colour times amount, and amount. */
+  private readonly pool = floatTarget(POOL_SIZE, POOL_SIZE);
+  private readonly drops = new THREE.BufferAttribute(new Float32Array(4 * MOST_DROPS), 4).setUsage(THREE.DynamicDrawUsage);
+  private readonly poolPass: PointPass;
   private readonly far = floatTarget(1, 1, { depthBuffer: true });
   private readonly photons = floatTarget(1, 1);
   private readonly softPhotons = floatTarget(1, 1);
@@ -96,7 +108,7 @@ export class LightMaps {
   /** Seconds that the film is behind, and how much of them it dries. */
   private due = { time: 0, drying: 0 };
 
-  constructor(private readonly renderer: THREE.WebGLRenderer) {
+  constructor(private readonly renderer: THREE.WebGLRenderer, { uniforms: { uLiquid } }: Cores) {
     const uRegion = { value: this.region };
     const base: Uniforms = { uLight: this.light, uRegion };
     const additive = {
@@ -107,11 +119,9 @@ export class LightMaps {
       depthTest: false,
       depthWrite: false,
     } as const;
-    const extinction = FLAVOURS.map((f) => new THREE.Vector3(
-      ...f.absorb.map((a, i) => a + 0.3 * f.scatter[i]!) as [number, number, number]));
     this.depthMaterial = shader({
-      vertex: lightVertex, fragment: depthFragment, defines: { JELLY: 1 }, side: THREE.DoubleSide,
-      uniforms: { ...base, uExtinction: { value: extinction } }, ...additive,
+      vertex: lightVertex, fragment: `${mediumChunk}\n${depthFragment}`, defines: { JELLY: 1 }, side: THREE.DoubleSide,
+      uniforms: { ...base, ...mediumUniforms, uLiquid }, ...additive,
     });
     this.blockMaterial = shader({ vertex: lightVertex, fragment: blockFragment, side: THREE.DoubleSide, uniforms: base, ...additive });
     // The projection onto the ground mirrors winding: BackSide keeps the faces turned to the light.
@@ -126,11 +136,11 @@ export class LightMaps {
       vertex: lightVertex, fragment: blockHeightFragment, uniforms: base, side: THREE.DoubleSide, depthFunc: THREE.GreaterDepth,
     });
     this.contactMaterial = shader({
-      vertex: lightVertex, fragment: contactFragment, defines: { JELLY: 1 }, side: THREE.DoubleSide,
+      vertex: lightVertex, fragment: `${mediumChunk}\n${contactFragment}`, defines: { JELLY: 1 }, side: THREE.DoubleSide,
       uniforms: {
         uLight: { value: this.overheadLight },
         uRegion: { value: new THREE.Vector3(0, 0, WET_HALF) },
-        uAbsorb: { value: FLAVOURS.map((f) => new THREE.Vector3(...f.absorb)) },
+        ...mediumUniforms,
       },
       ...additive, blendEquation: THREE.MaxEquation,
     });
@@ -159,12 +169,16 @@ export class LightMaps {
     this.mixPass = new ScreenPass(ambientMixFragment, {
       uTight: { value: this.tight.texture }, uWide: { value: this.wide.texture },
     });
-    this.dryPass = new ScreenPass(dryFragment, { uFilm: { value: null }, uCreep: { value: 0 }, uDried: { value: 0 } });
+    this.dryPass = new ScreenPass(dryFragment, { uFilm: { value: null }, uCreep: { value: 0 }, uDried: { value: 0 }, uPool: { value: this.pool.texture } });
+    this.poolPass = new PointPass(shader({
+      vertex: poolVertex, fragment: poolFragment, ...additive,
+      uniforms: { uAbsorb: mediumUniforms.uAbsorb, uHalf: { value: WET_HALF }, uSize: { value: POOL_SIZE } },
+    }), { drop: this.drops });
     this.clearWet();
   }
 
   setDetail({ map, photons, softPhotons }: LightDetail): void {
-    for (const target of [this.depth, this.near, this.far, this.key, this.photons]) target.setSize(map, map);
+    for (const target of [this.pool, this.depth, this.near, this.far, this.key, this.photons]) target.setSize(map, map);
     this.softPhotons.setSize(SOFT_SIZE, SOFT_SIZE);
     this.finerCover.setSize(map / FIRST_BLOCK, map / FIRST_BLOCK);
     this.photonPass.uniforms.uMapSize!.value = map;
@@ -174,6 +188,17 @@ export class LightMaps {
   clearWet(): void {
     clear(this.renderer, this.wet, 0);
     clear(this.renderer, this.wetBefore, 0);
+    clear(this.renderer, this.pool, 0);
+  }
+
+  /** Lets drops stand on the table in place of those before. They show with the next `dry`. */
+  pour(drops: readonly Drop[]): void {
+    const shown = drops.slice(-MOST_DROPS);
+    shown.forEach(({ x, z, radius, medium }, i) => this.drops.setXYZW(i, x, z, radius, medium));
+    this.drops.needsUpdate = true;
+    this.poolPass.setCount(shown.length);
+    clear(this.renderer, this.pool, 0);
+    if (shown.length > 0) this.poolPass.draw(this.renderer);
   }
 
   /**
@@ -278,6 +303,6 @@ export class LightMaps {
   dispose(): void {
     for (const target of [this.depth, this.near, this.far, this.key, this.ambient, this.wet, this.wetBefore, this.photons, this.softPhotons, this.finerCover, this.cover, this.penumbra, this.overhead, this.blurA, this.tight, this.wide]) target.dispose();
     for (const material of [this.depthMaterial, this.blockMaterial, this.nearMaterial, this.farMaterial, this.blockHeightMaterial, this.contactMaterial]) material.dispose();
-    for (const pass of [this.photonPass, this.coverPass, this.penumbraPass, this.keyPass, this.blurPass, this.mixPass, this.dryPass]) pass.dispose();
+    for (const pass of [this.poolPass, this.photonPass, this.coverPass, this.penumbraPass, this.keyPass, this.blurPass, this.mixPass, this.dryPass]) pass.dispose();
   }
 }

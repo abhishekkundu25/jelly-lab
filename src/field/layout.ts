@@ -1,5 +1,5 @@
 import type { MouldId } from "../core/types.ts";
-import { FLAVOURS } from "../render/flavours.ts";
+import { PLAIN } from "../render/flavours.ts";
 
 export const MOULDS: readonly MouldId[] = ["pudding", "ring", "heart", "star", "bear"];
 export const MOST_JELLIES = 2048;
@@ -22,7 +22,7 @@ export interface Home {
   /** Place in `MOULDS`, and the number of the jelly among those of its mould. */
   readonly mould: number;
   readonly slot: number;
-  /** Place in `FLAVOURS`. */
+  /** Place in `PLAIN`. */
   readonly flavour: number;
 }
 
@@ -53,7 +53,7 @@ export function layOut({ z, nearest, halfWidth }: Outlook): Home[] {
   return spots.slice(0, MOST_JELLIES).map(({ x, z }) => {
     const mould = Math.floor(next() * MOULDS.length);
     // Never the flavour of the one before, which often stands next to it.
-    last = (last + 1 + Math.floor(next() * (FLAVOURS.length - 1))) % FLAVOURS.length;
+    last = (last + 1 + Math.floor(next() * (PLAIN.length - 1))) % PLAIN.length;
     return { x, z, yaw: 0.9 * (2 * next() - 1), mould, slot: used[mould]++, flavour: last };
   });
 }

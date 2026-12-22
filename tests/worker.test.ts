@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { Beat } from "../src/app/beat.ts";
 import type { CutPlane, MouldId } from "../src/core/types.ts";
-import { createMould, cutBody, deformSurface } from "../src/geometry/index.ts";
+import { createFilled, createMould, cutBody, deformSurface } from "../src/geometry/index.ts";
 import { createPhysics, SUBSTEP, type Movable } from "../src/physics/index.ts";
 import { Helper } from "../src/worker/helper.ts";
 import type { Order, Report } from "../src/worker/messages.ts";
@@ -42,16 +42,21 @@ function expectSame(a: Movable, b: Movable, when: string): void {
 }
 
 /** Plays the same random game in a world alone and in one with a partner whose helper gets `speed` parts of work per frame. */
-function play(seed: number, frames: number, speed: (random: () => number) => number): Partner["tally"] {
+function play(seed: number, frames: number, speed: (random: () => number) => number, create = createMould): Partner["tally"] {
   const random = randomOf(seed * 7919), moods = randomOf(seed * 104729);
   const moulds: MouldId[] = ["pudding", "star", "bear", "ring", "heart"];
   const alone = createPhysics(), helped = createPhysics();
   const line = new SlowLine();
   const partner = new Partner(helped, line);
   const both = (act: (world: Movable) => void) => [alone, helped].forEach(act);
-  both((w) => void w.addBody(createMould(moulds[seed % 5]!), [0, 0.3, 0]));
+  both((w) => void w.addBody(create(moulds[seed % 5]!), [0, 0.3, 0]));
   let grab = 0;
   let coming: CutPlane | null = null;
+  /** Lets the liquid out, like the lab does before it cuts. */
+  const open = (id: number) => {
+    const core = alone.bodies.get(id)?.shape.core;
+    if (core) both((w) => void w.splitBody(id, { pieces: [{ shape: core.hollow, sourceNode: core.sourceNode, side: 1 }], welds: [] }, false));
+  };
   let promised = false;
   for (let f = 0; f < frames; f++) {
     const when = `seed ${seed}, frame ${f}`;
@@ -71,7 +76,7 @@ function play(seed: number, frames: number, speed: (random: () => number) => num
       coming = null;
     }
     const dice = random();
-    if (dice < 0.012) both((w) => w.bodies.size < 9 && void w.addBody(createMould(moulds[(seed + f) % 5]!), [0.2, 2.5, 0.1]));
+    if (dice < 0.012) both((w) => w.bodies.size < 9 && void w.addBody(create(moulds[(seed + f) % 5]!), [0.2, 2.5, 0.1]));
     else if (dice < 0.05) both((w) => w.blast([0.1, 0.1, 0], 1.5, 6));
     else if (dice < 0.06 && !grab) both((w) => void (grab = w.grab([...w.bodies.keys()][0]!, [0, 1, 0], 0.4)));
     else if (dice < 0.065) both((w) => void (w.material.firmness = 0.2 + 5 * dice));
@@ -102,6 +107,7 @@ function play(seed: number, frames: number, speed: (random: () => number) => num
       partner.promise(null);
     } else if (chance < 0.07 && helped.bodies.size < 14) {
       promised = chance > 0.03;
+      for (const id of [...alone.bodies.keys()].slice(0, 3)) open(id);
       const plane = (coming = { origin: [0, 0.4, 0], normal: [Math.cos(f), 0, Math.sin(f)], roughness: f % 2 ? 0.07 : 0, seed: f });
       if (promised) partner.promise({ state: helped.bodies.values().next().value!, plane });
       else for (const body of [...helped.bodies.values()].slice(0, 3)) partner.expectCut(body, plane);
@@ -133,6 +139,12 @@ describe("the jelly does not depend on the worker", () => {
     expect(tally.lateCut).toBeGreaterThan(0);
   }, 60_000);
 });
+
+test("nor does filled jelly", () => {
+  const tally = play(4, 400, () => 9, createFilled);
+  expect(tally.step).toBeGreaterThan(150);
+  expect(tally.cut).toBeGreaterThan(3);
+}, 60_000);
 
 describe("the beat", () => {
   const total = (times: number[]) => {

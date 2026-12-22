@@ -1,5 +1,5 @@
 import type { MouldId } from "../core/types";
-import { actionIcons, gadgetIcons, mouldIcons, toolIcons } from "./icons";
+import { actionIcons, fillingIcon, gadgetIcons, mouldIcons, toolIcons } from "./icons";
 import "./ui.css";
 
 export type ToolId = "hand" | "poke" | "slice" | "hammer" | "spatula" | "time";
@@ -8,11 +8,15 @@ export type GadgetId = "hole" | "grinder" | "float";
 export type QualityChoice = "auto" | "high" | "medium" | "low";
 
 export interface UiOptions {
-  flavours: readonly { id: string; name: string; swatch: string }[];
+  /** `paint` is a CSS background that shows more than the one colour of `swatch`. */
+  flavours: readonly { id: string; name: string; swatch: string; paint?: string }[];
+  /** What a jelly can hold, with solid jelly first. */
+  fillings: readonly { id: string; name: string; swatch: string }[];
   moulds: readonly { id: MouldId; name: string }[];
   initial: {
     tool: ToolId;
     flavour: string;
+    filling: string;
     mould: MouldId;
     firmness: number;
     wobble: number;
@@ -25,6 +29,7 @@ export interface UiOptions {
 export interface UiHandlers {
   onTool(tool: ToolId): void;
   onFlavour(id: string): void;
+  onFilling(id: string): void;
   onMould(id: MouldId): void;
   /** 0..1 */
   onFirmness(v: number): void;
@@ -42,6 +47,7 @@ export interface UiHandlers {
 
 export interface Ui {
   setTool(tool: ToolId): void;
+  setFlavour(id: string): void;
   /** one short line that teaches the current tool, fades once the user has done it */
   setHint(text: string | null): void;
   setPieces(count: number): void;
@@ -213,16 +219,28 @@ export function createUi(root: HTMLElement, options: UiOptions, handlers: UiHand
   const flavours = radioGroup(
     "flavours",
     "Flavour",
-    options.flavours.map(({ id, name, swatch }) => ({
+    options.flavours.map(({ id, name, swatch, paint = swatch }) => ({
       id,
       name,
-      face: element("span", { class: "jl-swatch", style: `--swatch: ${swatch}` }),
+      face: element("span", { class: "jl-swatch", style: `--swatch: ${paint}` }),
     })),
     initial.flavour,
     (id) => {
       showFlavour(id);
       handlers.onFlavour(id);
     },
+  );
+
+  const fillings = radioGroup(
+    "fillings",
+    "Filling",
+    options.fillings.map(({ id, name, swatch }) => {
+      const face = drawing(fillingIcon);
+      face.style.setProperty("--swatch", swatch);
+      return { id, name: id === initial.filling ? name : `Filled with ${name.toLowerCase()}`, face };
+    }),
+    initial.filling,
+    handlers.onFilling,
   );
 
   const gadgets = element("div", { class: "jl-tray jl-gadgets", role: "group", "aria-label": "Gadgets" });
@@ -261,7 +279,7 @@ export function createUi(root: HTMLElement, options: UiOptions, handlers: UiHand
     { class: "jl-tray jl-bar", role: "group", "aria-label": "Jelly controls" },
     pieces, jellyToggle, settingsToggle, resetButton, dropButton, slowButton, muteButton,
   );
-  const picker = element("div", { class: "jl-tray jl-panel jl-picker", id: "jl-picker" }, moulds.node, flavours.node);
+  const picker = element("div", { class: "jl-tray jl-panel jl-picker", id: "jl-picker" }, moulds.node, element("div", { class: "jl-insides" }, flavours.node, fillings.node));
   const settings = element(
     "div",
     { class: "jl-tray jl-panel jl-settings", id: "jl-settings", role: "group", "aria-label": "Settings" },
@@ -334,6 +352,10 @@ export function createUi(root: HTMLElement, options: UiOptions, handlers: UiHand
 
   return {
     setTool: showTool,
+    setFlavour(id) {
+      flavours.inputs.get(id)!.checked = true;
+      showFlavour(id);
+    },
     setHint(text) {
       clearTimeout(hintTimer);
       if (text === hint.textContent && hint.classList.contains("is-shown")) return;

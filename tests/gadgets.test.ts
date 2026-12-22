@@ -3,13 +3,13 @@ import { describe, expect, test } from "vitest";
 import type { Gadget } from "../src/app/gadget.ts";
 import { createGrinder } from "../src/app/grinder.ts";
 import { createHole } from "../src/app/hole.ts";
-import { Lab } from "../src/app/lab.ts";
+import { Lab, type Piece } from "../src/app/lab.ts";
 import type { Bench } from "../src/app/tool.ts";
 import { View } from "../src/app/view.ts";
 import { GRINDER } from "../src/core/grinder.ts";
 import type { MouldId, Vec3 } from "../src/core/types.ts";
 import { createMould } from "../src/geometry/index.ts";
-import { FLAVOURS } from "../src/render/index.ts";
+import { FLAVOURS, LIQUIDS } from "../src/render/index.ts";
 
 const FRAME = 1 / 60;
 const WIDTH = 1440, HEIGHT = 900;
@@ -38,7 +38,7 @@ class Scene {
   }
 
   put(mould: MouldId, at: Vec3): void {
-    this.lab.add(createMould(mould), { jelly: 0, flavour, size: 1 }, at, [0, 0, 0]);
+    this.lab.add(createMould(mould), { jelly: 0, flavour, clear: false, mould, size: 1 }, at, [0, 0, 0]);
   }
 
   wait(seconds: number): void {
@@ -84,7 +84,7 @@ class Scene {
   }
 }
 
-const MOULDS: MouldId[] = ["pudding", "cube", "ring", "heart", "star", "dome", "bear", "bunny", "duck", "octopus"];
+const MOULDS: MouldId[] = ["pudding", "cube", "ring", "heart", "star", "dome", "bear", "bunny", "duck", "octopus", "wedge", "wheel"];
 const CUBE = 0.04;
 /** Nothing is left but the little cubes that the grinder makes. */
 const isGround = (scene: Scene) => scene.volumes.every((volume) => volume < CUBE);
@@ -163,6 +163,18 @@ describe("grinder", () => {
     const room = (scene.lab.maxPieces - 8) * Math.max(...scene.volumes);
     expect(scene.volume).toBeGreaterThan(0.75 * Math.min(before, room));
     expect(scene.volume).toBeLessThan(1.01 * before);
+  });
+
+  test("lets the liquid out of a filled jelly and grinds the shell", () => {
+    const scene = new Scene(createGrinder);
+    scene.lab.fill(LIQUIDS[0]!);
+    scene.lab.drop("cube", flavour);
+    const [{ state }] = [...scene.lab.pieces.values()] as [Piece];
+    const middle = scene.lab.centre(state.id);
+    for (let i = 0; i < state.position.length; i++) state.position[i]! += ABOVE_FUNNEL[i % 3]! - (i % 3 === 1 ? 0.9 : middle.getComponent(i % 3));
+    scene.until(() => scene.count("spill") > 0 && isGround(scene), 9);
+    expect(scene.count("spill")).toBe(1);
+    expect(scene.count("gush")).toBe(1);
   });
 
   test("does not jam when there is hardly room for more pieces", () => {

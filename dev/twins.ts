@@ -80,7 +80,7 @@ class Side {
   private show(state: BodyState): void {
     const piece: Piece = { shown: allocate(state.shape), before: allocate(state.shape), now: allocate(state.shape) };
     for (const surface of Object.values(piece)) deformSurface(state.shape, state.position, surface);
-    this.stage.addBody(state.id, state.shape, piece.shown, flavour);
+    this.stage.addBody(state.id, state.shape, piece.shown, { flavour });
     this.pieces.set(state.id, piece);
   }
 

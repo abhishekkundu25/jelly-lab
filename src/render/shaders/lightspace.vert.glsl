@@ -4,6 +4,9 @@ in vec3 position;
 #ifdef JELLY
 in vec3 normal;
 in float code;
+in vec3 rest;
+out vec3 vRest;
+flat out int vCore;
 flat out int vFlavour;
 flat out float vStrength;
 #endif
@@ -21,8 +24,10 @@ void main() {
 #ifdef JELLY
   vNormal = normal;
   int packed = int(code + 0.5);
-  vFlavour = packed >> 2;
-  vStrength = (packed & 3) == 3 ? 6.0 : 1.0;
+  vRest = rest;
+  vFlavour = (packed >> 2) & 63;
+  vCore = ((packed >> 8) & 3) - 1;
+  vStrength = (packed & 3) == 3 ? 6.0 : packed >= 1024 ? 0.5 : 1.0;
 #else
   vNormal = vec3(0.0);
 #endif

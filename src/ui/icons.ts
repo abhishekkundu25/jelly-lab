@@ -50,7 +50,19 @@ export const gadgetIcons: Record<GadgetId, string> = {
   ),
 };
 
+/** A jelly with a pocket. The pocket has the colour of what is in it. */
+export const fillingIcon = icon(
+  `<path d="M8 3.5h8c1 0 1.9.7 2.1 1.7l2.6 12.6c.3 1.4-.8 2.7-2.2 2.7h-13c-1.4 0-2.5-1.3-2.2-2.7L5.9 5.2C6.1 4.2 7 3.5 8 3.5z"/>
+   <path class="jl-pocket" d="M12 7.2c2.6 2.9 3.9 4.9 3.9 6.6a3.9 3.9 0 0 1-7.8 0c0-1.7 1.3-3.7 3.9-6.6z"/>`,
+);
+
 export const mouldIcons: Record<MouldId, string> = {
+  wedge: icon(
+    `<path d="M12.6 3.2 20 15.3c-4.8 2.5-11.2 2.5-16 0L11.4 3.2c.3-.5.9-.5 1.2 0z"/><path fill="none" stroke="currentColor" stroke-width="2.2" d="M3 18.3c5.6 2.9 12.4 2.9 18 0"/>`,
+  ),
+  wheel: icon(
+    `<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="9.7" fill="none" stroke="currentColor" stroke-width="1.8"/>`,
+  ),
   pudding: icon(
     `<path d="M7.8 5h8.4c.8 0 1.5.5 1.7 1.3l.6 2.5c-1.1 1-2.2 1-3.3 0-1.1 1-2.1 1-3.2 0-1.1 1-2.1 1-3.2 0-1.1 1-2.2 1-3.3 0l.6-2.5C6.3 5.5 7 5 7.8 5z"/>
      <path d="M5.1 10.5c1.2.7 2.5.6 3.7-.1 1.1.8 2.1.8 3.2.1 1.1.7 2.1.7 3.2-.1 1.2.7 2.5.8 3.7.1l1.7 6.8c.2 1-.5 1.9-1.5 1.9H4.9c-1 0-1.7-.9-1.5-1.9z"/>`,

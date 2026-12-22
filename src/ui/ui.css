@@ -348,9 +348,39 @@
 }
 
 .jl-moulds,
-.jl-flavours {
+.jl-flavours,
+.jl-fillings {
   display: grid;
   align-content: start;
+}
+
+.jl-insides {
+  display: grid;
+  align-content: space-between;
+}
+
+.jl-flavours,
+.jl-fillings {
+  grid-template-columns: repeat(3, var(--key));
+}
+
+.jl-fillings {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.jl-pocket {
+  fill: var(--swatch);
+  stroke: var(--enamel);
+  stroke-width: 1.6;
+}
+
+.jl-fillings .jl-key:has(:checked) {
+  background: var(--ink);
+  color: var(--enamel);
+}
+
+.jl-fillings .jl-key:has(:checked) .jl-pocket {
+  stroke: var(--ink);
 }
 
 .jl-swatch {
@@ -559,15 +589,20 @@
     transform: none;
   }
 
+  .jl-insides {
+    gap: 4px;
+  }
+
   .jl-moulds,
-  .jl-flavours {
+  .jl-flavours,
+  .jl-fillings {
     grid-template-columns: repeat(auto-fit, 44px);
     justify-content: center;
     width: min(352px, 100vw - 36px);
   }
 
   .jl-moulds {
-    grid-template-columns: repeat(5, 44px);
+    grid-template-columns: repeat(6, 44px);
   }
 
   .jl-settings {
@@ -672,7 +707,7 @@
 
   .jl-moulds,
   .jl-flavours {
-    grid-template-columns: repeat(4, 44px);
+    grid-template-columns: repeat(5, 44px);
   }
 
   .jl-hint {

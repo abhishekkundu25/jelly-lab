@@ -171,6 +171,18 @@ const octopus: Field = (x, y, z) => {
   return smoothMax(d, -y, 0.2);
 };
 
+/** A slice of a round fruit that lies flat, with its rind to the front left. Its middle is also in render/media.ts. */
+const wedge: Field = (x, y, z) => {
+  const dx = x - 0.5, dz = z + 0.9;
+  // Along the axis of symmetry, away from the tip, and to its side.
+  const along = -0.47 * dx + 0.8827 * dz, aside = Math.abs(0.8827 * dx + 0.47 * dz);
+  const flat = smoothMax(Math.hypot(dx, dz) - 1.85, 0.8192 * aside - 0.5736 * along, 0.26);
+  return smoothMax(flat, Math.abs(y - 0.34) - 0.34, 0.2);
+};
+
+/** A round slice across a whole fruit. */
+const wheel: Field = (x, y, z) => smoothMax(Math.hypot(x, z) - 1.1, Math.abs(y - 0.29) - 0.29, 0.2);
+
 function around(field: Field, radius: number, height: number): MouldField {
   return { field, low: [-radius, -0.1, -radius], high: [radius, height + 0.1, radius] };
 }
@@ -186,4 +198,6 @@ export const MOULD_FIELDS: Record<MouldId, MouldField> = {
   bunny: around(bunny, 0.95, 1.85),
   duck: around(duck, 1.1, 1.5),
   octopus: around(octopus, 1.25, 1.5),
+  wedge: around(wedge, 1.5, 0.68),
+  wheel: around(wheel, 1.15, 0.58),
 };

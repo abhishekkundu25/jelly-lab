@@ -18,6 +18,7 @@ const oneShots: Record<string, (random: () => number, amount: number) => Float32
   resume: (random) => sounds.resumeSound(RATE, random),
   gulp: (random, amount) => sounds.gulpSound(RATE, random, amount),
   plop: (random) => sounds.plopSound(RATE, random),
+  gush: (random) => sounds.gushSound(RATE, random),
   gravity: (random, amount) => sounds.gravitySound(RATE, random, amount > 0.5),
   tick: (random) => sounds.tickSound(RATE, random),
 };

@@ -1,4 +1,4 @@
-export { FLAVOURS, type Flavour } from "./flavours";
+export { FLAVOURS, LIQUIDS, type Flavour } from "./flavours";
 export {
   createStage, type Quality, type Stage,
 } from "./stage";

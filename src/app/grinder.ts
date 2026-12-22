@@ -45,7 +45,7 @@ const SPARE = 4;
 
 /** Ground jelly on its way to the chute. */
 interface Pulp {
-  readonly from: Pick<Piece, "jelly" | "flavour" | "size">;
+  readonly from: Pick<Piece, "jelly" | "flavour" | "clear" | "mould" | "size">;
   volume: number;
 }
 
@@ -185,7 +185,7 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
 
   function grind(piece: Piece): void {
     const { id, shape } = piece.state;
-    pulp.push({ from: { jelly: piece.jelly, flavour: piece.flavour, size: piece.size / shape.volume }, volume: shape.volume });
+    pulp.push({ from: { jelly: piece.jelly, flavour: piece.flavour, clear: piece.clear, mould: piece.mould, size: piece.size / shape.volume }, volume: shape.volume });
     lab.remove(id);
     sinking.delete(id);
   }

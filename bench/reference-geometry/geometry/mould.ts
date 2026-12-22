@@ -17,7 +17,7 @@ export function createMould(id: MouldId, cellSize: number = DEFAULT_CELL_SIZE): 
   const key = `${id}/${cellSize}`;
   const known = cache.get(key);
   if (known) return known;
-  const { field, low, high } = MOULD_FIELDS[id];
+  const { field, low, high } = MOULD_FIELDS[id as keyof typeof MOULD_FIELDS];
   const mesh = polygonise(field, low, high, SURFACE_SPACING);
   const shape = embed(Float32Array.from(mesh.points), Float32Array.from(mesh.normals), mesh.indices, cellSize);
   cache.set(key, shape);

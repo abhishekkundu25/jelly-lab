@@ -37,6 +37,17 @@ export interface Lattice {
   readonly cells: Uint32Array;
   /** cellCount, fraction of the cell volume that holds jelly, in (0, 1]. */
   readonly fill: Float32Array;
+  /** cellCount, share of the jelly in the cell that is liquid. Absent when none is. */
+  readonly liquid?: Float32Array;
+}
+
+/** The pocket of liquid in a jelly that nothing has opened yet. */
+export interface Core {
+  readonly mould: MouldId;
+  /** What is left when the liquid runs out. */
+  readonly hollow: BodyShape;
+  /** For each node of that, the same node before. */
+  readonly sourceNode: Uint32Array;
 }
 
 /** Trilinear binding of surface vertices to lattice cells. */
@@ -54,6 +65,8 @@ export interface BodyShape {
   readonly embedding: Embedding;
   /** Rest volume of the enclosed surface, in cubic units. */
   readonly volume: number;
+  /** Absent in solid jelly, and in anything that was cut. */
+  readonly core?: Core;
 }
 
 /** A cut surface: a plane in WORLD space, optionally roughened for tears. */
@@ -83,12 +96,12 @@ export interface WeldPair {
 }
 
 export interface CutResult {
-  /** At least two pieces, each a single connected component. */
+  /** At least two pieces, each a single connected component, or one that takes the place of the body. */
   readonly pieces: readonly CutPiece[];
   readonly welds: readonly WeldPair[];
 }
 
-export type MouldId = "pudding" | "cube" | "ring" | "heart" | "star" | "dome" | "bear" | "bunny" | "duck" | "octopus";
+export type MouldId = "pudding" | "cube" | "ring" | "heart" | "star" | "dome" | "bear" | "bunny" | "duck" | "octopus" | "wedge" | "wheel";
 
 /** Dynamic state of one body. Arrays are owned and mutated by physics. */
 export interface BodyState {

@@ -11,6 +11,22 @@ Jelly Lab is a browser toy: one table, wobbling translucent jelly, and tools to 
 - **Welds** join the two copies of each duplicated node at zero distance. A knife cuts the body when the blade first touches it, then releases welds as the edge moves down. A half-finished cut stays joined below the edge.
 - A **tear** is the same cut with a rough plane, placed where physics reports overstretch.
 
+## Colours and fruit
+
+A flavour with several colours has a `Pattern` (`src/render/flavours.ts`), a formula in the rest space of the mould. No mesh or texture holds it, so a cut shows the colours that were inside all along.
+
+A ray through jelly needs the mean colour along its way. The colours lie in eight bands that repeat, and the shader has the running sums of those bands, so the mean over any stretch is one subtraction (`src/render/shaders/medium.glsl`). That is exact, needs no samples along the ray, and costs the same for one band or a hundred. A fruit has its bands as rings around the vertical. Seeds are ellipsoids in a grid of cells that the ray walks through.
+
+## Liquid
+
+A filled jelly has a pocket of liquid, up to three ellipsoids melted together (`src/geometry/core.ts`). Until something opens it, the pocket is only a formula:
+
+- The surface mesh is that of the solid jelly. The shader finds the wall of the pocket and the level of the liquid for each pixel (`src/render/shaders/core.glsl`).
+- Physics uses the same lattice. Cells keep their weight, but lose most of their stiffness where they hold liquid (`Lattice.liquid`).
+- The liquid sloshes as one damped pendulum for each jelly (`src/render/cores.ts`).
+
+`Lab.open` runs before the first cut or tear. It replaces the body by a hollow one on the same nodes, so nothing jumps, and spills the liquid as drops. Drops that land melt into a puddle, which is drawn into the map of wet spots on the table. The timeline keeps the filled body like any other, so a rewind fills it again.
+
 ## Time
 
 `src/app/timeline.ts` keeps node positions 30 times per second, up to 45 seconds or 96 MB, whichever comes first. Frames in which nothing moved are left out. Rewinding interpolates between frames and does not step the physics.

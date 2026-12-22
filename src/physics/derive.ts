@@ -8,6 +8,7 @@ const SHAPE_SIZE = 64;
 export interface Derived {
   readonly mass: number;
   readonly nodeMass: Float64Array;
+  /** What its stiffness is in proportion to. */
   readonly cellVolume: Float64Array;
   readonly seamless: Uint32Array;
   readonly ringStart: Uint32Array;
@@ -18,6 +19,9 @@ export interface Derived {
   readonly sparseContacts: number;
   readonly contactArea: Float64Array;
 }
+
+/** How much of its stiffness a cell keeps when it is all liquid. The weight stays. */
+const LIQUID = 0.08;
 
 const known = new WeakMap<BodyShape, Derived>();
 
@@ -57,6 +61,7 @@ export function derive(shape: BodyShape): Derived {
     sparseContacts,
     contactArea: fetch(kernel, Float64Array, contactArea, contacts),
   };
+  lattice.liquid?.forEach((share, cell) => (derived.cellVolume[cell] *= 1 - (1 - LIQUID) * share));
   known.set(shape, derived);
   return derived;
 }

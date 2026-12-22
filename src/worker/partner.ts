@@ -105,8 +105,8 @@ export class Partner {
   }
 
   /** Has the moulds made before anybody picks them. */
-  prepareMoulds(moulds: readonly MouldId[]): void {
-    for (const mould of moulds) this.send({ kind: "mould", mould });
+  prepareMoulds(moulds: readonly MouldId[], hollow = false): void {
+    for (const mould of moulds) this.send({ kind: "mould", mould, hollow });
   }
 
   /** Makes the sounds for a larder. */
@@ -276,7 +276,7 @@ export class Partner {
       case "mould":
         this.meet(report.shape, report.key);
         remember(report.shape, report.derived);
-        rememberMould(report.mould, report.shape);
+        rememberMould(report.mould, report.hollow, report.shape);
         return;
       case "sound":
         this.larder?.put(report.recipe, report.samples);
@@ -288,7 +288,8 @@ export class Partner {
     const known = this.keys.get(shape);
     if (known !== undefined) return known;
     this.meet(shape, ++this.lastKey);
-    this.send({ kind: "shape", key: this.lastKey, shape });
+    // The worker never opens a filled jelly.
+    this.send({ kind: "shape", key: this.lastKey, shape: shape.core ? { ...shape, core: undefined } : shape });
     return this.lastKey;
   }
 

@@ -135,13 +135,16 @@ export function createSwipe({ lab, view, audio, stage }: Bench): Tool {
     // Pixels per second, as a distance along the line.
     const pace = pressed ? (paceOf(100) * line.reach) / Math.max(1, Math.hypot(to.x - line.from.x, to.y - line.from.y)) : 0;
     const found: Due[] = [];
-    for (const [id, { surface, size }] of lab.pieces) {
+    for (const [whole, { surface, size }] of [...lab.pieces]) {
+      let id = whole;
       if (size < SMALLEST || done.has(id)) continue;
       const span = spanOf(line, surface.position);
       if (!span) continue;
       const { near, far } = span;
       const share = (reach: number) => (Math.min(reach, far) - Math.max(0, near)) / (far - near);
       if (share(line.reach) < ENOUGH || (line.reach < far && share(line.reach + pace * AHEAD) < SOON)) continue;
+      // The worker cuts what is left when the liquid has run out.
+      id = lab.open(id)!.state.id;
       done.add(id);
       found.push({ id, line, plane: { origin: vec3(line.start), normal: vec3(line.normal), roughness: 0, seed: 1 }, near, far });
     }

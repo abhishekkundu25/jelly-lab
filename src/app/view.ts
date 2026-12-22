@@ -27,6 +27,11 @@ export class View {
     this.goal.pitch = THREE.MathUtils.clamp(this.goal.pitch + dy * 0.005, MIN_PITCH, MAX_PITCH);
   }
 
+  /** Goes up, if need be, to look down at least this steeply. */
+  tilt(pitch: number): void {
+    this.goal.pitch = Math.max(this.goal.pitch, pitch);
+  }
+
   zoom(factor: number): void {
     this.goal.distance = THREE.MathUtils.clamp(this.goal.distance * factor, 3.6, 12);
   }

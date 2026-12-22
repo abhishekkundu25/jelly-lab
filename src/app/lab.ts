@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Audio } from "../audio";
 import type { BodyShape, BodyState, CutPlane, DeformedSurface, MouldId, TearEvent, Vec3 } from "../core/types";
-import { createMould, cutBody, deformSurface } from "../geometry";
+import { createFilled, createMould, cutBody, deformSurface } from "../geometry";
 import { createPhysics, SUBSTEP } from "../physics";
 import type { Flavour, Stage } from "../render";
 import { openLine, Partner } from "../worker/partner";
@@ -15,6 +15,12 @@ export interface Piece {
   /** Which whole jelly it came from. */
   readonly jelly: number;
   flavour: Flavour;
+  /** The liquid inside, until something opens the jelly. */
+  readonly filling: Flavour | null;
+  /** Whether that whole jelly had liquid inside. */
+  readonly clear: boolean;
+  /** Of the whole jelly. */
+  readonly mould: MouldId;
   /** Volume relative to that whole jelly. */
   readonly size: number;
 }
@@ -27,6 +33,7 @@ interface TearFront {
 
 const MAX_PIECES = 36;
 const MAX_JELLIES = 3;
+const MOULDS: readonly MouldId[] = ["pudding", "cube", "ring", "heart", "star", "dome", "bear", "bunny", "duck", "octopus", "wedge", "wheel"];
 const TEAR_SPEED = 9;
 const TEAR_REACH = 2.6;
 
@@ -62,6 +69,8 @@ export class Lab {
   warp: Warp | null = null;
   /** Grows with every reset, so that a gadget can drop what it was busy with. */
   resets = 0;
+  /** The liquid inside new jellies, or null for solid ones. */
+  private liquid: Flavour | null = null;
   private readonly timeline = new Timeline();
   /** The moment on show while time runs backwards, else null. */
   private moment: number | null = null;
@@ -74,10 +83,12 @@ export class Lab {
   /** Substeps of it. */
   private lastCount = 0;
   private jellies = 0;
+  /** Whether the worker has been told to make the shells of filled jellies. */
+  private hollows = false;
 
   constructor(private readonly stage: Stage, private readonly audio: Audio, private readonly view: View) {
     this.warmUp();
-    this.partner.prepareMoulds(["pudding", "cube", "ring", "heart", "star", "dome", "bear", "bunny", "duck", "octopus"]);
+    this.partner.prepareMoulds(MOULDS);
     this.partner.supply(audio.larder);
     this.partner.onImpacts = (impacts, steps) => {
       for (const { bodyId, against, speed } of impacts) {
@@ -101,6 +112,13 @@ export class Lab {
     this.physics.clear();
     this.physics.drainImpacts();
     this.physics.drainTears();
+  }
+
+  /** Fills all jellies that come from now on. */
+  fill(liquid: Flavour | null): void {
+    if (liquid && !this.hollows) this.partner.prepareMoulds(MOULDS, true);
+    this.hollows ||= liquid !== null;
+    this.liquid = liquid;
   }
 
   /** Starts over with one jelly, `height` above the table. */
@@ -133,8 +151,9 @@ export class Lab {
   }
 
   private spawn(mould: MouldId, flavour: Flavour, offset: Vec3): void {
-    const state = this.physics.addBody(createMould(mould), offset);
-    this.show(state, { jelly: this.jellies++, flavour, size: 1 });
+    const { liquid } = this;
+    const state = this.physics.addBody(liquid ? createFilled(mould) : createMould(mould), offset);
+    this.show(state, { jelly: this.jellies++, flavour, filling: liquid, clear: liquid !== null, mould, size: 1 });
   }
 
   private discard(jelly: number): void {
@@ -154,16 +173,17 @@ export class Lab {
   }
 
   /** Adds a loose piece, like what a machine makes of the jelly it was fed. Returns null when there are too many. */
-  add(shape: BodyShape, from: Pick<Piece, "jelly" | "flavour" | "size">, offset: Vec3, velocity: Vec3): Piece | null {
+  add(shape: BodyShape, from: Pick<Piece, "jelly" | "flavour" | "clear" | "mould" | "size">, offset: Vec3, velocity: Vec3): Piece | null {
     if (this.pieces.size >= this.maxPieces) return null;
-    const { jelly, flavour, size } = from;
-    return this.show(this.physics.addBody(shape, offset, velocity), { jelly, flavour, size });
+    const { jelly, flavour, clear, mould, size } = from;
+    return this.show(this.physics.addBody(shape, offset, velocity), { jelly, flavour, filling: null, clear, mould, size });
   }
 
-  private show(state: BodyState, traits: { jelly: number; flavour: Flavour; size: number }): Piece {
-    const piece: Piece = { state, surface: allocateSurface(state), ...traits };
+  private show(state: BodyState, traits: Pick<Piece, "jelly" | "flavour" | "filling" | "clear" | "mould" | "size">): Piece {
+    const { jelly, flavour, filling, clear, mould, size } = traits;
+    const piece: Piece = { state, surface: allocateSurface(state), jelly, flavour, filling, clear, mould, size };
     deformSurface(state.shape, state.position, piece.surface);
-    this.stage.addBody(state.id, state.shape, piece.surface, piece.flavour);
+    this.stage.addBody(state.id, state.shape, piece.surface, piece);
     this.pieces.set(state.id, piece);
     return piece;
   }
@@ -174,14 +194,37 @@ export class Lab {
       if (piece.jelly !== this.jellies - 1) continue;
       piece.flavour = flavour;
       this.stage.removeBody(id);
-      this.stage.addBody(id, piece.state.shape, piece.surface, flavour);
+      this.stage.addBody(id, piece.state.shape, piece.surface, piece);
     }
+  }
+
+  /**
+   * Lets the liquid out of a filled jelly and leaves its shell, a piece of its own. Any other piece is returned as it is.
+   * Tools call it as soon as they know that they will cut, so that the worker can cut the shell ahead. `force` 1 is a cut.
+   */
+  open(id: number, force = 1): Piece | undefined {
+    const piece = this.pieces.get(id);
+    const core = piece?.state.shape.core;
+    if (!core || !piece.filling) return piece;
+    const { min, max } = new THREE.Box3().setFromArray(piece.surface.position);
+    const middle = this.centre(id);
+    const [state] = this.physics.splitBody(id, { pieces: [{ shape: core.hollow, sourceNode: core.sourceNode, side: 1 }], welds: [] }, false);
+    this.stage.removeBody(id);
+    this.pieces.delete(id);
+    this.stage.spill(vec3(middle), 0.25 * (max.x - min.x + max.z - min.z), force, piece.filling);
+    this.audio.gush(Math.min(1, force), this.view.pan(middle));
+    return state && this.show(state, { ...piece, filling: null });
   }
 
   /** Replaces a piece by the parts on both sides of the plane. Returns [] when there is nothing to cut. */
   cut(id: number, plane: CutPlane, welded: boolean): Piece[] {
-    const source = this.pieces.get(id);
+    let source = this.pieces.get(id);
     if (!source || this.pieces.size >= this.maxPieces) return [];
+    if (source.filling) {
+      if (!cutBody(source.state, plane)) return [];
+      source = this.open(id)!;
+      id = source.state.id;
+    }
     const result = this.partner.cut(source.state, plane);
     if (!result) return [];
     const states = this.physics.splitBody(id, result, welded);
@@ -192,6 +235,9 @@ export class Lab {
       this.show(state, {
         jelly: source.jelly,
         flavour: source.flavour,
+        filling: null,
+        clear: source.clear,
+        mould: source.mould,
         size: (source.size * state.shape.volume) / source.state.shape.volume,
       }),
     );
@@ -331,7 +377,7 @@ export class Lab {
     for (const [id, piece] of then) {
       if (!this.pieces.has(id)) {
         deformSurface(piece.state.shape, piece.state.position, piece.surface);
-        this.stage.addBody(id, piece.state.shape, piece.surface, piece.flavour);
+        this.stage.addBody(id, piece.state.shape, piece.surface, piece);
         this.pieces.set(id, piece);
       }
       this.refresh(piece);
@@ -339,10 +385,11 @@ export class Lab {
   }
 
   private runTears(dt: number, canTear: boolean): void {
-    for (const tear of this.physics.drainTears()) {
-      if (!canTear) continue;
-      const piece = this.pieces.get(tear.bodyId);
-      if (!piece || this.pieces.size >= this.maxPieces) continue;
+    for (const found of this.physics.drainTears()) {
+      if (!canTear || this.pieces.size >= this.maxPieces) continue;
+      const piece = this.open(found.bodyId);
+      if (!piece) continue;
+      const tear = { ...found, bodyId: piece.state.id };
       const plane = { origin: tear.point, normal: tear.direction, roughness: 0.07, seed: Math.floor(Math.random() * 1e6) };
       this.expectCut(tear.bodyId, plane);
       this.torn.push({ tear, plane });

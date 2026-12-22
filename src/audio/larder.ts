@@ -1,13 +1,13 @@
 import type { Random } from "./dsp";
 import {
-  gravitySound, gulpSound, impactSound, partSound, plopSound, pokeSound, releaseSound, resumeSound, smashSound,
+  gravitySound, gulpSound, gushSound, impactSound, partSound, plopSound, pokeSound, releaseSound, resumeSound, smashSound,
   tearSound, tickSound, type Samples,
 } from "./sounds";
 
 /** Nothing here reaches past 6 kHz, so a low rate halves the work. The browser resamples on playback. */
 export const RATE = 24000;
 
-export type EventName = "impact" | "poke" | "release" | "tear" | "part" | "smash" | "resume" | "gulp" | "plop" | "gravity" | "tick";
+export type EventName = "impact" | "poke" | "release" | "tear" | "part" | "smash" | "resume" | "gulp" | "plop" | "gravity" | "tick" | "gush";
 
 /** Everything but chance that a sound depends on. */
 export interface Recipe {
@@ -31,13 +31,14 @@ export function makeSound({ name, amount, size }: Recipe, random: Random): Sampl
     case "plop": return plopSound(RATE, random);
     case "gravity": return gravitySound(RATE, random, amount > 0);
     case "tick": return tickSound(RATE, random);
+    case "gush": return gushSound(RATE, random);
   }
 }
 
 /** Sounds that can come at any time and always follow the same recipe. */
 const ALWAYS: readonly Recipe[] = ([
   ["smash", 1], ["smash", 0.4], ["poke", 0.35], ["poke", 0.7], ["release", 0.25], ["resume", 0],
-  ["gravity", 1], ["gravity", 0], ["plop", 0], ["tick", 0],
+  ["gravity", 1], ["gravity", 0], ["plop", 0], ["tick", 0], ["gush", 0],
 ] as const).map(([name, amount]) => ({ name, amount, size: 0 }));
 /** Other sounds that are kept at most. */
 const MOST_OTHERS = 8;

@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import common from "./shaders/common.glsl?raw";
 import fullscreenVertex from "./shaders/fullscreen.vert.glsl?raw";
-import { FLAVOURS } from "./flavours";
+import { MOST_CORES } from "./cores";
+import { MEDIA, PATTERNS } from "./flavours";
+import { patternBlock } from "./media";
 
 /** Number of small lights in table.glsl. */
 const GLOWS = 2;
@@ -15,15 +17,17 @@ interface ShaderOptions extends Omit<THREE.ShaderMaterialParameters, "vertexShad
 }
 
 export function shader({ vertex, fragment, uniforms, defines, ...rest }: ShaderOptions): THREE.RawShaderMaterial {
-  return new THREE.RawShaderMaterial({
+  const material = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: vertex,
     fragmentShader: `${common}\n${fragment}`,
     uniforms,
-    defines: { FLAVOURS: FLAVOURS.length, GLOWS, ...defines },
+    defines: { MEDIA: MEDIA.length, PATTERNS: PATTERNS.length, CORES: MOST_CORES, GLOWS, ...defines },
     blending: THREE.NoBlending,
     ...rest,
   });
+  if (fragment.includes(`uniform ${patternBlock.name} `)) material.uniformsGroups = [patternBlock];
+  return material;
 }
 
 const screenCamera = new THREE.Camera();
@@ -81,12 +85,13 @@ function scissor(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget 
   }
 }
 
-/** Draws points whose place is computed from gl_VertexID. */
+/** Draws points whose place is computed from gl_VertexID or from attributes. */
 export class PointPass {
   private readonly scene = new THREE.Scene();
   private readonly geometry = attributeless(0);
 
-  constructor(readonly material: THREE.RawShaderMaterial) {
+  constructor(readonly material: THREE.RawShaderMaterial, attributes: Record<string, THREE.BufferAttribute> = {}) {
+    for (const [name, attribute] of Object.entries(attributes)) this.geometry.setAttribute(name, attribute);
     const points = new THREE.Points(this.geometry, material);
     points.frustumCulled = false;
     this.scene.add(points);

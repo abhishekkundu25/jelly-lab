@@ -21,6 +21,7 @@ const DIRECT: Record<EventName, (random: () => number, amount: number, size: num
   resume: (random) => sounds.resumeSound(RATE, random),
   gulp: (random, amount) => sounds.gulpSound(RATE, random, amount),
   plop: (random) => sounds.plopSound(RATE, random),
+  gush: (random) => sounds.gushSound(RATE, random),
   gravity: (random, amount) => sounds.gravitySound(RATE, random, amount > 0),
   tick: (random) => sounds.tickSound(RATE, random),
 };

@@ -35,7 +35,7 @@ function add(mesh: Mesh, offset: Vec3, yaw = 0, tint = flavour, warp: Actor["war
     return [q[0] * cos + q[2] * sin + offset[0], q[1] + offset[1], q[2] * cos - q[0] * sin + offset[2]];
   };
   deform(body, (p) => place(p, number("t", 0)));
-  stage.addBody(actors.length, body.shape, body.surface, tint);
+  stage.addBody(actors.length, body.shape, body.surface, { flavour: tint });
   actors.push({ body, warp: place });
 }
 

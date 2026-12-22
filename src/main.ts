@@ -18,11 +18,13 @@ import { View } from "./app/view";
 import { createAudio } from "./audio";
 import { GRINDER } from "./core/grinder";
 import type { MouldId } from "./core/types";
-import { createStage, FLAVOURS, type Flavour, type Quality } from "./render";
+import { createStage, FLAVOURS, LIQUIDS, type Flavour, type Quality } from "./render";
 import { createTrail } from "./ui/trail";
 import { createUi, type GadgetId, type QualityChoice, type ToolId } from "./ui";
 
 const MOULDS: readonly { id: MouldId; name: string }[] = [
+  { id: "wedge", name: "Fruit slice" },
+  { id: "wheel", name: "Round slice" },
   { id: "pudding", name: "Pudding" },
   { id: "cube", name: "Cube" },
   { id: "ring", name: "Ring" },
@@ -34,6 +36,8 @@ const MOULDS: readonly { id: MouldId; name: string }[] = [
   { id: "duck", name: "Duck" },
   { id: "octopus", name: "Octopus" },
 ];
+/** What a slice is made of when it is picked with a flavour that is no fruit. */
+const SLICES: Partial<Record<MouldId, string>> = { wedge: "watermelon", wheel: "kiwi" };
 const SLOW = 0.18;
 const LONGEST_FRAME = 1 / 30;
 const MOST_PIECES: Record<Quality, number> = { high: 36, medium: 28, low: 18 };
@@ -80,11 +84,12 @@ let slowMotion = false;
 const dampingFor = (wobble: number) => 0.7 * (1 - wobble) ** 1.5;
 /** Stops short of 1, where piles of jelly still blow up now and then. */
 const firmnessFor = (v: number) => Math.min(0.95, 0.1 + 0.9 * v);
-const initial = { tool: toolId, flavour: flavour.id, mould, firmness: 0.35, wobble: 0.5, slowMotion, muted: false, quality };
+const fillings = [{ id: "none", name: "Solid", swatch: "none" }, ...LIQUIDS];
+const initial = { filling: "none", tool: toolId, flavour: flavour.id, mould, firmness: 0.35, wobble: 0.5, slowMotion, muted: false, quality };
 lab.physics.material.firmness = firmnessFor(initial.firmness);
 lab.physics.material.damping = dampingFor(initial.wobble);
 
-const ui = createUi(document.querySelector<HTMLElement>("#ui")!, { flavours: FLAVOURS, moulds: MOULDS, initial }, {
+const ui = createUi(document.querySelector<HTMLElement>("#ui")!, { flavours: FLAVOURS, fillings, moulds: MOULDS, initial }, {
   onTool(id) {
     tools[toolId].lift();
     stage.setStone(null);
@@ -96,8 +101,18 @@ const ui = createUi(document.querySelector<HTMLElement>("#ui")!, { flavours: FLA
     flavour = FLAVOURS.find((f) => f.id === id)!;
     lab.recolour(flavour);
   },
+  onFilling(id) {
+    lab.fill(LIQUIDS.find((liquid) => liquid.id === id) ?? null);
+    startOver();
+  },
   onMould(id) {
     mould = id;
+    const fruit = SLICES[id];
+    if (fruit) {
+      // A slice is a fruit unless somebody says otherwise, and shows best from above.
+      if (!flavour.pattern?.fruit) ui.setFlavour((flavour = FLAVOURS.find((f) => f.id === fruit)!).id);
+      view.tilt(0.72);
+    }
     startOver();
   },
   onFirmness: (v) => void (lab.physics.material.firmness = firmnessFor(v)),

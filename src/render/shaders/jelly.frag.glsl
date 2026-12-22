@@ -49,14 +49,13 @@ vec2 inNext(vec2 uv) { return uv * uNext.xy + uNext.zw; }
 #define inNext(uv) uv
 #endif
 uniform vec4 uJellyArea; // the same of all jelly, with a margin
-uniform vec3 uAbsorb[FLAVOURS];
-uniform vec3 uScatter[FLAVOURS];
-uniform vec4 uTexture[FLAVOURS]; // haze, bubbles, anisotropy, unused
+uniform vec4 uTexture[MEDIA]; // haze, bubbles, anisotropy, how much stronger drops and crumbs are coloured
 
 const float IOR = 1.36;
 const int DROP = 3;
-// Drops and crumbs are tiny, so at true strength they would look like water.
-const float DROP_STRENGTH = 6.0;
+// Jelly around a liquid is clearer, so that it shows. A flag in the code says so.
+const int CLEAR = 1024;
+const float CLEAR_STRENGTH = 0.5;
 // How far in front of the front face a ray may stray before it counts as having left.
 const float FRONT_SLACK = 0.009;
 const float STRIP = 4.0;
@@ -315,6 +314,113 @@ vec3 scatterAlong(vec3 origin, vec3 dir, float len, Medium m, int steps, float j
   return sum;
 }
 
+// Whether a ray through jelly has ended where the jelly at rest could be, or on something else that shares its texels.
+bool belongs(vec3 from, vec3 to, float len) {
+  float gone = distance(from, to);
+  return gone < 2.6 * len + 0.15 && gone > 0.35 * len - 0.05;
+}
+
+float overlap(float a, float b, float from, float to) { return max(min(b, to) - max(a, from), 0.0); }
+
+// The same as scatterAlong for jelly of several colours, or with liquid inside. Every step takes the exact mean of what
+// it goes through, so no band or drop of liquid falls between two steps. `depth` gets the sums along the whole path.
+vec3 scatterThrough(vec3 origin, vec3 dir, float len, vec3 a, vec3 b, int flavour, int liquid, Pocket pocket, float strength, int steps, float jitter, out Dye depth) {
+  int pattern = uPattern[flavour];
+  float phase = mix(phaseHg(dot(dir, uToKey), uTexture[flavour].z), 1.0 / (4.0 * PI), 0.35);
+  Dye jelly = Dye(uAbsorb[flavour], uScatter[flavour]);
+  vec3 sum = vec3(0.0);
+  float previous = 0.0, before = pattern < 0 ? 0.0 : roundsAt(pattern, a);
+  depth = Dye(vec3(0.0), vec3(0.0));
+  for (int i = 0; i < steps; i++) {
+    float u = float(i + 1) / float(steps);
+    float next = len * u * mix(u, 1.0, 0.35), span = max(next - previous, 1e-5);
+    if (pattern >= 0) {
+      float here = roundsAt(pattern, mix(a, b, next / max(len, 1e-5)));
+      jelly = between(pattern, before, here);
+      if (isFruit(pattern)) jelly = dress(pattern, jelly, mix(a, b, previous / max(len, 1e-5)), mix(a, b, next / max(len, 1e-5)));
+      before = here;
+    }
+    Dye m = Dye(jelly.absorb * strength, jelly.scatter);
+    if (pocket.met) {
+      float solid = 1.0 - overlap(previous, next, pocket.enter, pocket.leave) / span, wet = overlap(previous, next, pocket.from, pocket.to) / span;
+      m = Dye(m.absorb * solid + uAbsorb[liquid] * wet, m.scatter * solid + uScatter[liquid] * wet);
+    }
+    vec3 total = m.absorb + m.scatter, softened = m.absorb + 0.16 * m.scatter, albedo = m.scatter / (total + 1e-4);
+    float into = mix(0.0, span, jitter), t = previous + into;
+    vec3 sky = SKY * exp(-softened * min(t, len - t) * 1.2);
+    vec3 source = m.scatter * (1.0 + 0.5 * albedo * albedo) * (lightInside(origin + dir * t, softened, phase) + sky);
+    sum += source * exp(-(depth.absorb + depth.scatter + total * into)) * span;
+    depth.absorb += m.absorb * span;
+    depth.scatter += m.scatter * span;
+    previous = next;
+  }
+  return sum;
+}
+
+// The first seed on a ray through a fruit. There is at most one in each cell of a grid, and it points away from the
+// middle. xyz: its normal at rest, w: how far along the ray, or -1. `cover` softens its outline.
+vec4 seedOn(int pattern, vec3 from, vec3 to, float pixel, out float cover) {
+  vec4 grain = GRAIN(pattern), size = SEEDS(pattern);
+  cover = 0.0;
+  float cellSize = grain.z, len = distance(from, to) / cellSize;
+  if (grain.w <= 0.0 || len < 1e-3) return vec4(-1.0);
+  vec3 a = from / cellSize, d = (to - from) / cellSize / len, cell = floor(a), stepDir = sign(d);
+  vec3 inv = 1.0 / max(abs(d), 1e-4), side = (stepDir * (cell - a) + stepDir * 0.5 + 0.5) * inv;
+  vec3 radii = vec3(size.x, size.y * 0.7, size.y) / cellSize;
+  for (int i = 0; i < 18; i++) {
+    if (hash13(cell * 1.3 + 5.0) < grain.w) {
+      vec3 middle = cell + radii.x + (1.0 - 2.0 * radii.x) * hash33(cell + 29.0);
+      float out2 = length(middle.xz);
+      if (out2 * cellSize > size.z && out2 * cellSize < size.w) {
+        vec2 away = middle.xz / out2;
+        vec3 o = a - middle;
+        o = vec3(dot(o.xz, away), o.y, dot(o.xz, vec2(-away.y, away.x)));
+        vec3 v = vec3(dot(d.xz, away), d.y, dot(d.xz, vec2(-away.y, away.x)));
+        // Thinner towards the middle of the fruit, like a drop.
+        vec3 r = radii * vec3(1.0, vec2(0.8 + 0.35 * clamp(o.x / radii.x, -1.0, 1.0)));
+        o /= r;
+        v /= r;
+        float vv = dot(v, v), along = -dot(o, v) / vv, miss = length(o + v * along);
+        float soft = clamp(pixel / (cellSize * r.y), 0.04, 0.6), halved = sqrt(max(1.0 - miss * miss, 0.0) / vv);
+        if (miss < 1.0 + soft && along + halved > 0.0 && along - halved < len) {
+          float t = max(along - halved, 0.0);
+          vec3 n = normalize((o + v * t) / r);
+          cover = 1.0 - smoothstep(1.0 - soft, 1.0 + soft, miss);
+          return vec4(n.x * away.x - n.z * away.y, n.y, n.x * away.y + n.z * away.x, t / len);
+        }
+      }
+    }
+    vec3 mask = step(side.xyz, min(side.yzx, side.zxy));
+    if (dot(mask, side) > len) break;
+    side += mask * inv;
+    cell += mask * stepDir;
+  }
+  return vec4(-1.0);
+}
+
+// What the wall of the pocket and the surface of the liquid mirror. Over the liquid there is air, which mirrors as
+// strongly as a bubble does.
+vec3 withPocket(vec3 inner, vec3 origin, vec3 dir, vec3 a, vec3 b, float len, Pocket pocket, int core, vec3 extinction, vec3 scattered) {
+  vec3 wall = coreNormal(core, mix(a, b, pocket.enter / len)), at = origin + dir * pocket.enter;
+  float facing = max(-dot(dir, wall), 0.0), airy = smoothstep(-0.006, 0.006, pocket.over);
+  float mirrors = mix(fresnel(facing, 1.12), fresnel(facing, 1.0 / IOR), airy) * smoothstep(0.0, 0.08, pocket.leave - pocket.enter);
+  vec3 veil = exp(-extinction * pocket.enter);
+  // The jelly in front of it still glows.
+  vec3 glow = scattered * (1.0 - veil);
+  vec3 seen = min(surroundings(at, reflect(dir, wall), 1.5), vec3(3.0));
+  inner = mix(inner, seen * veil + glow, 0.8 * mirrors);
+  float crossing = pocket.over > 0.0 ? pocket.from : pocket.to;
+  if (crossing > pocket.enter && crossing < pocket.leave - 1e-3) {
+    vec3 level = normalize(uLevel[core].xyz * uToRest[core]);
+    float down = -dot(dir, level), shine = fresnel(abs(down), down > 0.0 ? 1.33 : 1.0 / 1.33);
+    vec3 above = min(surroundings(origin + dir * crossing, reflect(dir, level), 1.0), vec3(3.0));
+    inner = mix(inner, above * veil + glow, 0.85 * shine);
+  }
+  // The liquid climbs a little where it meets the wall.
+  float rim = 1.0 - smoothstep(0.004, 0.016, abs(pocket.over) / length(uLevel[core].xyz));
+  return inner + 0.22 * rim * veil * (SKY + 0.4 * inner);
+}
+
 // Air bubbles live in a grid in rest space, so they stay put in the material while it wobbles.
 vec4 bubbles(vec3 from, vec3 to, float density, vec3 toLight, float pixel) {
   const float CELL = 0.19;
@@ -376,9 +482,12 @@ void main() {
 
   int code = int(frontRest.w - 0.5);
   int kind = code & 3;
-  int flavour = code >> 2;
+  int flavour = (code >> 2) & 63;
+  int core = ((code >> 8) & 3) - 1; // -1 where the jelly holds no liquid
+  bool varied = core >= 0 || uPattern[flavour] >= 0;
   Medium medium = Medium(uAbsorb[flavour], uScatter[flavour], uTexture[flavour].z);
-  if (kind == DROP) medium.absorb *= DROP_STRENGTH;
+  float strength = kind == DROP ? uTexture[flavour].w : code >= CLEAR ? CLEAR_STRENGTH : 1.0;
+  medium.absorb *= strength;
   float haze = uTexture[flavour].x;
 
   vec3 ray = uForward + uRayX * (vUv.x * 2.0 - 1.0) + uRayY * (vUv.y * 2.0 - 1.0);
@@ -423,9 +532,26 @@ void main() {
 
   float jitter = 0.35 + 0.3 * interleavedNoise(vec2(place) + 0.5);
   vec3 extinction = medium.absorb + medium.scatter * 0.6;
-  vec3 scattered = scatterAlong(point, inward, hit.distance, medium, 5, jitter);
   // Thin jelly still reads as coloured, so the first bit of path counts for more.
-  vec3 through = exp(-extinction * (hit.distance + 0.45 * (1.0 - exp(-22.0 * hit.distance))));
+  float skin = 0.45 * (1.0 - exp(-22.0 * hit.distance));
+  vec3 scattered, through;
+  Pocket pocket = Pocket(false, 0.0, 0.0, 0.0, 0.0, 0.0);
+  vec3 endRest = hit.rest;
+  if (varied) {
+    if (!hit.traceable || !belongs(frontRest.xyz, endRest, hit.distance)) endRest = frontRest.xyz + (core >= 0 ? uToRest[core] * inward : inward) * hit.distance;
+    int liquid = core >= 0 ? uLiquid[core] : 0;
+    if (core >= 0) pocket = meetCore(core, frontRest.xyz, endRest, hit.distance);
+    Dye depth, outside = dyeAt(flavour, frontRest.xyz, 0.02);
+    scattered = scatterThrough(point, inward, hit.distance, frontRest.xyz, endRest, flavour, liquid, pocket, strength, 7, jitter, depth);
+    through = exp(-(depth.absorb + 0.6 * depth.scatter) - (outside.absorb * strength + 0.6 * outside.scatter) * skin);
+    float len = max(hit.distance, 1e-3);
+    medium.absorb = depth.absorb / len;
+    medium.scatter = depth.scatter / len;
+    extinction = pocket.met ? outside.absorb + 0.6 * outside.scatter : medium.absorb + 0.6 * medium.scatter;
+  } else {
+    scattered = scatterAlong(point, inward, hit.distance, medium, 5, jitter);
+    through = exp(-extinction * (hit.distance + skin));
+  }
   float blur = haze * (0.6 + 1.6 * hit.distance);
 
   vec3 beyond;
@@ -451,15 +577,39 @@ void main() {
         if (out2 == vec3(0.0)) out2 = bounced;
         far = min(surroundings(second.point, out2, blur * 1.5 + 1.5), vec3(2.5));
       }
-      vec3 lost = exp(-extinction * second.distance);
+      if (uPattern[flavour] >= 0) {
+        bool known = second.traceable && belongs(endRest, second.rest, second.distance);
+        int pattern = uPattern[flavour];
+        float from = roundsAt(pattern, endRest);
+        Dye dye = between(pattern, from, known ? roundsAt(pattern, second.rest) : from + 0.1);
+        medium.absorb = dye.absorb;
+        medium.scatter = dye.scatter;
+      }
+      vec3 lost = exp(-(varied ? medium.absorb + 0.6 * medium.scatter : extinction) * second.distance);
       beyond += inner * (far * lost + scatterAlong(hit.point, bounced, second.distance, medium, 2, jitter));
     }
   }
 
   vec3 inner = beyond * through + scattered;
+  if (uPattern[flavour] >= 0 && isFruit(uPattern[flavour]) && kind != DROP) {
+    int pattern = uPattern[flavour];
+    float cover, size = 2.0 * length(uRayY) * eyeDistance / height;
+    vec4 seed = seedOn(pattern, frontRest.xyz, endRest, size * distance(frontRest.xyz, endRest) / max(hit.distance, 1e-3), cover);
+    if (seed.w >= 0.0) {
+      float deep = seed.w * hit.distance;
+      Dye flesh = dyeAt(flavour, frontRest.xyz, 0.03);
+      vec3 total = flesh.absorb + flesh.scatter, veil = exp(-total * deep);
+      vec3 lit = lightInside(point + inward * deep, 0.4 * flesh.absorb + 0.1 * flesh.scatter, 0.3) + SKY;
+      float glint = pow(max(dot(seed.xyz, normalize(uToKey - view)), 0.0), 40.0);
+      // The flesh in front of it still scatters what light it did, less what came from behind the seed.
+      inner = mix(inner, SEED_COLOR(pattern) * lit * veil + 0.5 * glint * veil + scattered * (1.0 - veil), cover);
+    }
+  }
+  if (pocket.met) inner = withPocket(inner, point, inward, frontRest.xyz, endRest, hit.distance, pocket, core, extinction, scattered);
 
   float pixel = 2.0 * length(uRayY) * eyeDistance / height;
   vec4 bubble = bubbles(frontRest.xyz, hit.rest, kind == DROP || !hit.traceable ? 0.0 : uTexture[flavour].y, normalize(uToKey - view * 0.4), pixel);
+  if (pocket.met && bubble.z > pocket.enter && bubble.z < pocket.leave) bubble.w = 0.0;
   if (bubble.w > 0.0) {
     vec3 veil = exp(-extinction * bubble.z);
     vec3 lit = lightInside(point + inward * bubble.z, extinction, 0.16) + SKY;

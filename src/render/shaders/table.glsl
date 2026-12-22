@@ -42,7 +42,10 @@ vec3 stoneAlbedo(vec2 xz, float bias) {
   return fine * (0.60 + 0.2 * broad);
 }
 
-// xyz: absorbance left by the juice, w: how moist the stone is.
+// How strongly a full pool colours the stone.
+const float POOL_DEPTH = 2.6;
+
+// xyz: absorbance left by the juice, w: how moist the stone is, and above 1 how high a pool stands on it.
 // Four taps give a cubic B-spline, which hides the texels of the film map.
 vec4 filmAt(vec2 xz) {
   vec2 size = vec2(textureSize(uWetMap, 0));
@@ -62,7 +65,9 @@ vec4 filmAt(vec2 xz) {
     low.y * (low.x * textureLod(uWetMap, a, 0.0) + high.x * textureLod(uWetMap, vec2(b.x, a.y), 0.0)) +
     high.y * (low.x * textureLod(uWetMap, vec2(a.x, b.y), 0.0) + high.x * textureLod(uWetMap, b, 0.0));
   float ragged = textureLod(uStone, xz / 2.3, 3.0).a + 0.5 * textureLod(uStone, xz.yx / 0.9, 3.0).a - 0.75;
-  film.w = smoothstep(0.1, 1.0, film.w + ragged * 0.5 * film.w * (1.0 - film.w) * 4.0);
+  float pool = max(film.w - 1.0, 0.0);
+  film.w = min(film.w, 1.0);
+  film.w = smoothstep(0.1, 1.0, film.w + ragged * 0.5 * film.w * (1.0 - film.w) * 4.0) + pool;
   return film;
 }
 
@@ -88,7 +93,8 @@ vec3 pull(vec2 xz) {
 
 vec3 litStone(vec2 xz, vec4 film, float bias, float keyLod) {
   vec3 albedo = stoneAlbedo(xz, bias);
-  albedo = albedo * mix(vec3(1.0), 0.95 * exp(-0.07 * film.rgb), film.w);
+  albedo = albedo * mix(vec3(1.0), 0.95 * exp(-0.07 * film.rgb), min(film.w, 1.0));
+  if (film.w > 1.0) albedo *= exp(-POOL_DEPTH * film.rgb * (film.w - 1.0));
   return albedo * (KEY * keyAt(xz, keyLod) + FILL * ambientAt(xz) + glowOn(vec3(xz.x, 0.0, xz.y), vec3(0.0, 1.0, 0.0)) + pull(xz));
 }
 

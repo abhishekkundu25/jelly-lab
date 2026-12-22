@@ -75,7 +75,7 @@ function deform(index: number, frame: number): void {
 
 scene.actors.forEach(({ shape, flavour }, i) => {
   deform(i, 0);
-  stage.addBody(i, shape, surfaces[i]!, FLAVOURS[flavour]!);
+  stage.addBody(i, shape, surfaces[i]!, { flavour: FLAVOURS[flavour]! });
 });
 state = 1;
 if (scene.splash) stage.splash([0, 0.5, 0], [0, 1, 0.3], scene.splash, FLAVOURS[0]!);

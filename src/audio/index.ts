@@ -36,6 +36,8 @@ export interface Audio {
   gulp(size: number, pan: number): void;
   /** continuous: the motor (`presence`) and jelly between the rollers (`load`), 0..1 */
   setGrinder(presence: number, load: number): void;
+  /** liquid runs out of a jelly; strength 0..1 */
+  gush(strength: number, pan: number): void;
   /** one little cube drops out of the grinder */
   plop(pan: number): void;
   /** true when everything starts to float, false when weight comes back */
@@ -83,6 +85,7 @@ export function createAudio(): Audio {
     setHole: (presence, feeding) => send((s, t) => s.setHole(t, presence, feeding)),
     gulp: (size, pan) => send((s, t) => s.gulp(t, size, pan)),
     setGrinder: (presence, load) => send((s, t) => s.setGrinder(t, presence, load)),
+    gush: (strength, pan) => send((s, t) => s.gush(t, strength, pan)),
     plop: (pan) => send((s, t) => s.plop(t, pan)),
     gravity: (floating) => send((s, t) => s.gravity(t, floating)),
   };

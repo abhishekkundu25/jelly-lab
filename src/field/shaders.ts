@@ -1,4 +1,4 @@
-import { FLAVOURS } from "../render/flavours.ts";
+import { PLAIN } from "../render/flavours.ts";
 import { TO_KEY } from "./room.ts";
 
 /** Words of a vertex: place in its cell, normal, and the nodes of the cell. */
@@ -126,8 +126,8 @@ const SKY = vec3f(0.36, 0.37, 0.38);
 const IOR = 1.36;
 const PI = 3.14159265;
 /** Absorption and scattering per unit of path. In w of the first the blur, and of the second how much light goes on ahead. */
-const ABSORB = array(${FLAVOURS.map(({ absorb, haze }) => `vec4f(${[...absorb, haze].join(", ")})`).join(", ")});
-const SCATTER = array(${FLAVOURS.map(({ scatter, anisotropy }) => `vec4f(${[...scatter, anisotropy].join(", ")})`).join(", ")});
+const ABSORB = array(${PLAIN.map(({ absorb, haze }) => `vec4f(${[...absorb, haze].join(", ")})`).join(", ")});
+const SCATTER = array(${PLAIN.map(({ scatter, anisotropy }) => `vec4f(${[...scatter, anisotropy].join(", ")})`).join(", ")});
 `;
 
 /** Normal and depth of the back faces of what is nearest. Jelly needs them to know where a ray leaves it. */
