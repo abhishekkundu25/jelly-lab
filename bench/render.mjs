@@ -1,0 +1,166 @@
+// Usage: node bench/render.mjs <shots|time|passes> [scene ...] [--quality high,medium,low] [--at <revision>] [--rounds 3] [--small] [--save] [--out folder]
+// shots   compares pictures with those of the reference, and writes the pictures and the differences to .shots/render.
+//         --small compares with the smaller pictures in bench/render/reference, and --save replaces those.
+// time    milliseconds per frame, on the GPU and on the CPU, of the working tree and of the reference in turn.
+// passes  GPU time of every pass.
+// --at    draws with the renderer of that revision instead of the working tree.
+import { execFileSync } from "node:child_process";
+import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { extname, join, resolve } from "node:path";
+import { chromium } from "playwright";
+import { build } from "vite";
+import { takeTurn } from "./lock.ts";
+import { compare, difference } from "./render/compare.mjs";
+import { decode, encode } from "./render/png.mjs";
+
+/** The last commit before anybody worked on the renderer. */
+const REFERENCE = "4422fbe";
+/** `full` is a large laptop screen. The committed pictures are small, because history keeps them for good. */
+const SCREENS = { full: { width: 1440, height: 900 }, small: { width: 720, height: 450 } };
+const ALL = ["pudding", "wobble", "pieces", "hole", "grinder", "knife"];
+const PORT = 5182;
+/** Frames before the picture is taken, enough for the light, the film on the table and the focus to follow the jelly. */
+const SHOT_AT = 33;
+
+const root = resolve(import.meta.dirname, "..");
+const [mode, ...rest] = process.argv.slice(2);
+const option = (name, fallback) => {
+  const at = rest.indexOf(`--${name}`);
+  return at < 0 ? fallback : rest.splice(at, 2)[1];
+};
+const has = (name) => {
+  const at = rest.indexOf(`--${name}`);
+  if (at >= 0) rest.splice(at, 1);
+  return at >= 0;
+};
+const qualities = option("quality", "high").split(",");
+const revision = option("at", null);
+const rounds = +option("rounds", 3);
+const out = resolve(option("out", join(root, ".shots/render")));
+const save = has("save");
+const small = has("small") || save;
+const scenes = rest.length ? rest : ALL;
+const folder = join(root, ".builds/rendering");
+const images = small ? join(root, "bench/render/reference") : join(folder, `pictures-${REFERENCE}`);
+
+/** Builds the bench page with the renderer of a revision, or with the one in src. Returns the folder. */
+async function bundle(at) {
+  const name = at ?? "work";
+  const outDir = join(folder, name);
+  let src = join(root, "src");
+  if (at) {
+    if (existsSync(join(outDir, "bench/render/page.html"))) return outDir;
+    const source = join(folder, `source-${at}`);
+    mkdirSync(source, { recursive: true });
+    execFileSync("tar", ["-x", "-C", source], { input: execFileSync("git", ["-C", root, "archive", at, "src"], { maxBuffer: 1e9 }) });
+    src = join(source, "src");
+  }
+  await build({
+    configFile: false, root, base: "./", logLevel: "warn",
+    plugins: [{
+      name: "renderer-of-a-revision",
+      enforce: "pre",
+      resolveId: (id, importer) => (id === "../../src/render" && importer?.endsWith("bench/render/page.ts") ? join(src, "render/index.ts") : null),
+    }],
+    build: { target: "es2023", outDir, emptyOutDir: true, chunkSizeWarningLimit: 5000, rolldownOptions: { input: join(root, "bench/render/page.html") } },
+  });
+  return outDir;
+}
+
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+/** The two headers give the page a clock of 5 microseconds instead of 100. */
+const HEADERS = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
+const server = createServer((request, response) => {
+  const path = join(folder, new URL(request.url, "http://localhost").pathname);
+  if (!path.startsWith(folder) || !existsSync(path)) return response.writeHead(404).end();
+  response.writeHead(200, { ...HEADERS, "Content-Type": TYPES[extname(path)] ?? "application/octet-stream" });
+  createReadStream(path).pipe(response);
+});
+
+let browser;
+async function open(name, scene, quality) {
+  const page = await browser.newPage({ viewport: SCREENS[small ? "small" : "full"], deviceScaleFactor: 2 });
+  page.on("console", (m) => m.type() === "error" && console.log(`${scene}: ${m.text()}`));
+  page.on("pageerror", (e) => console.log(`${scene}: ${e.stack}`));
+  await page.goto(`http://localhost:${PORT}/${name}/bench/render/page.html?scene=${scene}&quality=${quality}`);
+  await page.waitForFunction(() => window.api, null, { timeout: 60000 });
+  return page;
+}
+
+async function shoot(name, scene, quality) {
+  const page = await open(name, scene, quality);
+  const [width, height] = await page.evaluate(() => window.api.size);
+  const bytes = Buffer.from(await page.evaluate((count) => window.api.shoot(count), SHOT_AT), "base64");
+  await page.close();
+  const data = new Uint8Array(3 * width * height);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const from = 4 * ((height - 1 - y) * width + x);
+      data.set(bytes.subarray(from, from + 3), 3 * (y * width + x));
+    }
+  return { width, height, data };
+}
+
+const short = (v) => (typeof v !== "number" || Number.isInteger(v) ? v : +v.toPrecision(3));
+const table = (rows) => console.table(Object.fromEntries(Object.entries(rows).map(([k, row]) => [k, Object.fromEntries(Object.entries(row).map(([c, v]) => [c, short(v)]))])));
+
+const work = await bundle(revision);
+const reference = mode === "passes" || small ? null : await bundle(REFERENCE);
+const nameOf = (path) => path.slice(folder.length + 1);
+await new Promise((done) => server.listen(PORT, done));
+if (mode !== "shots") await takeTurn();
+browser = await chromium.launch({
+  channel: "chrome", headless: true,
+  args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", "--disable-gpu-vsync", "--disable-frame-rate-limit"],
+});
+
+const rows = {};
+if (mode === "shots") {
+  mkdirSync(out, { recursive: true });
+  mkdirSync(images, { recursive: true });
+  for (const quality of qualities)
+    for (const scene of scenes) {
+      const file = `${scene}-${quality}.png`;
+      if (!small && !existsSync(join(images, file))) writeFileSync(join(images, file), encode(await shoot(nameOf(reference), scene, quality)));
+      const picture = await shoot(nameOf(work), scene, quality);
+      writeFileSync(join(save ? images : out, file), encode(picture));
+      if (save) continue;
+      const before = decode(readFileSync(join(images, file)));
+      rows[`${scene} ${quality}`] = compare(before, picture);
+      writeFileSync(join(out, `${scene}-${quality}-difference.png`), encode(difference(before, picture)));
+    }
+} else if (mode === "time") {
+  const variants = [["before", nameOf(reference)], ["now", nameOf(work)]];
+  const found = {};
+  for (let round = 0; round < rounds; round++)
+    for (const quality of qualities)
+      for (const scene of scenes)
+        for (const [label, name] of variants) {
+          const page = await open(name, scene, quality);
+          const result = await page.evaluate(() => window.api.time(40));
+          await page.close();
+          ((found[`${scene} ${quality}`] ??= {})[label] ??= []).push(result);
+        }
+  for (const [key, runs] of Object.entries(found)) {
+    rows[key] = {};
+    for (const [label, list] of Object.entries(runs)) {
+      const best = (pick) => Math.min(...list.map(pick));
+      Object.assign(rows[key], { [`gpu ${label}`]: best((r) => r.gpu.median), [`flow ${label}`]: best((r) => r.flow), [`cpu ${label}`]: best((r) => r.cpu.median) });
+    }
+  }
+} else {
+  for (const quality of qualities)
+    for (const scene of scenes) {
+      const page = await open(nameOf(work), scene, quality);
+      const list = await page.evaluate(() => window.api.passes(25));
+      const whole = await page.evaluate(() => window.api.time(25));
+      await page.close();
+      console.log(`${scene} ${quality}: whole frame ${whole.gpu.median.toFixed(2)} ms, in a row ${whole.flow.toFixed(2)} ms, sum of passes ${list.reduce((s, p) => s + p.time, 0).toFixed(2)} ms`);
+      table(Object.fromEntries(list.map((p, i) => [`${i} ${p.name}`, { ms: p.time, draws: p.draws, size: `${p.width}x${p.height}` }])));
+    }
+}
+if (Object.keys(rows).length) table(rows);
+await browser.close();
+server.close();
+process.exit(0);
