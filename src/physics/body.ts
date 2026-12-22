@@ -36,9 +36,6 @@ export class Body implements BodyState {
   /** Triangles grouped by the cell of their first vertex. */
   readonly cellTriangleStart: Uint32Array;
   readonly cellTriangles: Uint32Array;
-  /** Deformed surface. A vertex is up to date only if its stamp matches the current contact search. */
-  readonly surfacePosition: Float32Array;
-  readonly vertexStamp: Uint32Array;
 
   /** Place in the pool, and offsets into its arrays. */
   index = 0;
@@ -52,9 +49,6 @@ export class Body implements BodyState {
   /** Mean velocity, and how much the velocity of any part differs from it at most. */
   readonly drift = new Float64Array(3);
   spread = 0;
-  /** Result of the latest search around a point by `Contacts`. */
-  nearestVertex = -1;
-  nearestDistance = 0;
   asleep = false;
   quietTime = 0;
   calmTime = 0;
@@ -83,8 +77,6 @@ export class Body implements BodyState {
     this.vertexCount = embedding.cell.length;
     this.position = new Float32Array(3 * this.nodeCount);
     this.velocity = new Float32Array(3 * this.nodeCount);
-    this.surfacePosition = new Float32Array(3 * this.vertexCount);
-    this.vertexStamp = new Uint32Array(this.vertexCount);
 
     const derived = derive(shape);
     this.mass = derived.mass;

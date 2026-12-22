@@ -4,6 +4,11 @@ import type { Stiffness } from "./material.ts";
 import { levelsOf } from "./schedule.ts";
 
 const EMPTY_DRAG = 0.01;
+/** In place of a vertex. */
+const NONE = 0xffffffff;
+/** About as much as a mesh takes per vertex, and how much memory the meshes of bodies that are gone may take. */
+const MESH_BYTES = 100;
+const ROOM_FOR_WASTE = 8 * 2 ** 20;
 
 /** The arrays that the kernel uses, in the order of `Arrays` in native/src/world.rs. */
 const ARRAYS = [
@@ -11,14 +16,24 @@ const ARRAYS = [
   "stretch", "stretchMean", "stretchSpread", "stretchAngle", "nodeStretch", "pairs", "bodies",
   "contactCell", "contactWeight", "contactCorner", "contactPush", "contactInverse", "contactRestNormal", "contactPoint", "contactNormal", "contactArea",
   "tableLoad", "tableAnchor", "tableGrip", "table", "tableOrder", "nodeLevel", "tableLevel", "levelStart", "lastLoad", "joints", "tools", "touches", "clusterStart", "clusterNode", "grabs", "held",
+  "lastBody", "lastVertex", "hashHead", "spots", "meshes", "near", "keep", "links", "cellWelded",
 ] as const satisfies (keyof Pool)[];
 
 /** Lengths of the lists that change during a frame, in the order of `Counts` in native/src/world.rs. */
-const COUNTS = ["pairs", "bodies", "table", "joints", "touches", "clusters", "grabs"] as const;
+const COUNTS = ["pairs", "bodies", "table", "joints", "touches", "clusters", "grabs", "near"] as const;
 
 /** Doubles per record of `Body` in native/src/world.rs, and where its first double is. */
 const BODY_SIZE = 24;
 const BODY_NUMBERS = 5;
+/** Doubles per `Joint` in native/src/world.rs. */
+const JOINT_SIZE = 28;
+/** Doubles per `Mesh` in native/src/world.rs, and per `Spot` in native/src/search.rs. */
+const MESH_SIZE = 9;
+const SPOT_SIZE = 5;
+/** The same number is in native/src/search.rs. */
+const HASH_SIZE = 1 << 14;
+/** How many other bodies each contact point remembers. Also in native/src/search.rs. */
+const SLOTS = 3;
 
 /**
  * Dynamic state of all bodies in contiguous double precision arrays, in memory shared with the compiled
@@ -86,15 +101,31 @@ export class Pool {
   held = new Float64Array(0);
   pairs = new Float64Array(0);
   bodies = new Float64Array(0);
+  /**
+   * Each contact point remembers the last bodies it came close to: the nearest vertex there, or NONE.
+   * `lastLoad` has the recent push per substep, which sets how much friction the contact can bear.
+   */
+  lastBody = new Uint32Array(0);
+  lastVertex = new Uint32Array(0);
+  hashHead = new Uint32Array(0);
+  spots = new Float64Array(0);
+  meshes = new Float64Array(0);
+  /** What `Contacts` tells the kernel about pairs of bodies, and the other way round. */
+  near = new Float64Array(0);
+  keep = new Uint8Array(0);
+  links = new Uint32Array(0);
   private order = new Uint32Array(0);
 
   readonly kernel: Kernel;
   private readonly heap: Heap;
+  /** Addresses of the meshes of bodies, in the order of `Mesh` in native/src/world.rs. They come before all arrays. */
+  private readonly loaded = new Map<Body, number[]>();
+  private loadedEnd = 0;
   /** The bodies whose cells are packed for the sweep. */
   private packed: readonly Body[] | null = null;
 
   constructor(callbacks: Callbacks) {
-    this.heap = new Heap(this, callbacks);
+    this.heap = new Heap(this, { room_for_joints: (count) => this.reserve("joints", JOINT_SIZE * count), ...callbacks });
     this.kernel = this.heap.kernel;
   }
 
@@ -110,7 +141,8 @@ export class Pool {
     }
     const old = { x: this.x.slice(), v: this.v.slice(), creep: this.creep.slice(), grip: this.tableGrip.slice(), stretch: this.stretch.slice() };
     const { heap } = this;
-    heap.reset();
+    // A search between bodies needs their meshes, and a body alone is never searched.
+    this.loadMeshes(bodies.length > 1 ? bodies : []);
     const floats = (length: number) => heap.take(Float64Array, length);
     const words = (length: number) => heap.take(Uint32Array, length);
     this.x = floats(3 * nodes);
@@ -152,8 +184,16 @@ export class Pool {
     this.packed = null;
     this.joints = this.tools = this.grabs = this.held = floats(0);
     this.touches = this.clusterStart = this.clusterNode = words(0);
-    this.lastLoad = floats(0);
-    this.cellWelded = new Uint8Array(cells);
+    this.lastLoad = floats(SLOTS * contacts);
+    this.lastBody = words(SLOTS * contacts);
+    this.lastVertex = words(SLOTS * contacts).fill(NONE);
+    this.cellWelded = heap.take(Uint8Array, cells);
+    this.hashHead = words(HASH_SIZE);
+    this.spots = floats(SPOT_SIZE * contacts);
+    this.meshes = floats(MESH_SIZE * bodies.length);
+    this.near = floats(2 * bodies.length ** 2);
+    this.keep = heap.take(Uint8Array, bodies.length ** 2);
+    this.links = words(2 * bodies.length ** 2);
 
     nodes = cells = contacts = 0;
     bodies.forEach((body, index) => {
@@ -193,14 +233,50 @@ export class Pool {
       cells += body.cellCount;
       contacts += body.contacts.length;
     });
+    this.sendMeshes(bodies);
     this.point();
     this.kernel.weigh_contacts(0, contacts);
   }
 
+  /** Puts the meshes of these bodies at the start of the memory, where they stay while the arrays behind them change. */
+  private loadMeshes(bodies: readonly Body[]): void {
+    const { heap, loaded } = this;
+    const wanted = new Set(bodies);
+    const size = (body: Body) => MESH_BYTES * body.vertexCount;
+    let used = 0, wasted = 0;
+    for (const body of loaded.keys()) {
+      if (wanted.has(body)) used += size(body);
+      else wasted += size(body);
+    }
+    if (loaded.size === 0 || wasted > used + ROOM_FOR_WASTE) {
+      loaded.clear();
+      heap.reset();
+    } else heap.reset(this.loadedEnd);
+    for (const body of bodies) {
+      if (loaded.has(body)) continue;
+      const { surface, embedding } = body.shape;
+      loaded.set(body, [
+        ...[body.contacts, surface.rest, surface.indices, embedding.cell, embedding.uvw, body.seamless, body.ringStart, body.ringTriangles].map((list) => heap.put(list)),
+        heap.take(Float32Array, 3 * body.vertexCount).byteOffset, heap.take(Uint32Array, body.vertexCount).byteOffset,
+      ]);
+    }
+    this.loadedEnd = heap.used;
+  }
+
+  private sendMeshes(bodies: readonly Body[]): void {
+    const { meshes } = this;
+    const words = this.wordsOf(meshes);
+    for (const body of bodies) {
+      const at = MESH_SIZE * body.index;
+      meshes[at] = 1 / body.shape.lattice.cellSize;
+      words.set([NONE, body.id, body.sparseContacts, ...(this.loaded.get(body) ?? [])], 2 * at + 4);
+    }
+  }
+
   /** Makes room for that many elements in one of the lists, keeping what is in it. */
-  reserve(name: "joints" | "tools" | "grabs" | "held" | "lastLoad", length: number): void;
+  reserve(name: "joints" | "tools" | "grabs" | "held", length: number): void;
   reserve(name: "touches" | "clusterStart" | "clusterNode", length: number): void;
-  reserve(name: "joints" | "tools" | "grabs" | "held" | "lastLoad" | "touches" | "clusterStart" | "clusterNode", length: number): void {
+  reserve(name: "joints" | "tools" | "grabs" | "held" | "touches" | "clusterStart" | "clusterNode", length: number): void {
     const old = this[name];
     if (old.length >= length) return;
     const room = Math.max(length, 2 * old.length);
@@ -219,6 +295,11 @@ export class Pool {
   setCount(name: (typeof COUNTS)[number], count: number): void {
     const at = this.kernel.world_address() / 4 + ARRAYS.length + COUNTS.indexOf(name);
     new Uint32Array(this.kernel.memory.buffer)[at] = count;
+  }
+
+  getCount(name: (typeof COUNTS)[number]): number {
+    const at = this.kernel.world_address() / 4 + ARRAYS.length + COUNTS.indexOf(name);
+    return new Uint32Array(this.kernel.memory.buffer)[at];
   }
 
   /** Packs the cells of the bodies that are awake for the sweep. Cells of different bodies can share a pair. */
