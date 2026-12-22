@@ -13,7 +13,7 @@
     "shot": "node scripts/shot.mjs",
     "play": "node scripts/play.mjs",
     "bench:frame": "node bench/frame.mjs",
-    "native": "node native/build.mjs"
+    "native": "node native/build.mjs && node native/loose/build.mjs"
   },
   "dependencies": {
     "earcut": "^3.2.5",
