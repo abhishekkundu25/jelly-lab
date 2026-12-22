@@ -17,6 +17,8 @@ interface Face {
   partnerVertex: Int32Array;
   partnerRestDistance: Float32Array;
   gap: Float32Array;
+  /** Whether `gap` has changed since the last update. */
+  stale: boolean;
 }
 
 const cellKey = (x: number, y: number, z: number) => ((x + 512) * 1024 + (y + 512)) * 1024 + (z + 512);
@@ -48,6 +50,7 @@ export class Seams {
       partner: new Array<Face | null>(vertices.length).fill(null),
       partnerVertex: new Int32Array(vertices.length),
       partnerRestDistance: new Float32Array(vertices.length),
+      stale: false,
     };
     if (vertices.length > 0) {
       const box = worldBox(face);
@@ -71,12 +74,15 @@ export class Seams {
         if (face.partner[i] !== gone) continue;
         face.partner[i] = null;
         face.gap[face.vertices[i]!] = OPEN;
+        face.stale = true;
       }
     }
   }
 
-  update(): void {
-    for (const face of this.faces.values()) {
+  /** Measures the gaps again. Returns the bodies for which any of them has changed. */
+  update(): number[] {
+    const changed: number[] = [];
+    for (const [id, face] of this.faces) {
       const { vertices, partner, partnerVertex, partnerRestDistance, gap } = face;
       const { position, normal } = face.surface;
       for (let i = 0; i < vertices.length; i++) {
@@ -90,9 +96,15 @@ export class Seams {
         const dz = q[w + 2]! - position[v + 2]!;
         const across = Math.abs(dx * normal[v]! + dy * normal[v + 1]! + dz * normal[v + 2]!);
         const total = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        gap[vertices[i]!] = Math.min(OPEN, Math.max(across, total - 1.4 * partnerRestDistance[i]!));
+        const now = Math.fround(Math.min(OPEN, Math.max(across, total - 1.4 * partnerRestDistance[i]!)));
+        if (now === gap[vertices[i]!]) continue;
+        gap[vertices[i]!] = now;
+        face.stale = true;
       }
+      if (face.stale) changed.push(id);
+      face.stale = false;
     }
+    return changed;
   }
 }
 

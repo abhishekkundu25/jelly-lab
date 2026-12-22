@@ -544,8 +544,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     toolsMoved = debris.changed = false;
     tools.grinder.set(grinder, dt);
     if (bodiesMoved) {
-      seams.update();
-      for (const body of bodies.values()) body.mesh.geometry.attributes.gap!.needsUpdate = true;
+      for (const id of seams.update()) bodies.get(id)!.mesh.geometry.attributes.gap!.needsUpdate = true;
       bodiesMoved = false;
     }
     const bounds = sceneBounds();
