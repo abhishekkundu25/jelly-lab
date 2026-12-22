@@ -71,6 +71,8 @@ export class Lab {
   private readonly beat = new Beat();
   /** Seconds of the last step. */
   private lately = 0;
+  /** Substeps of it. */
+  private lastCount = 0;
   private jellies = 0;
 
   constructor(private readonly stage: Stage, private readonly audio: Audio, private readonly view: View) {
@@ -182,6 +184,7 @@ export class Lab {
     const result = this.partner.cut(source.state, plane);
     if (!result) return [];
     const states = this.physics.splitBody(id, result, welded);
+    this.partner.hasSplit(welded);
     this.stage.removeBody(id);
     this.pieces.delete(id);
     return states.map((state) =>
@@ -263,7 +266,13 @@ export class Lab {
     }
     this.timeline.record(this.pieces, this.physics.weldCount > 0, dt);
     for (const piece of this.pieces.values()) if (this.warp || piece.state.velocity.some((v) => v !== 0)) this.refresh(piece);
-    this.partner.prepare(count);
+    this.lastCount = count;
+  }
+
+  /** Runs when everybody has said what comes before the next step, so that the partner can start on it. */
+  prepare(): void {
+    this.partner.prepare(this.lastCount);
+    this.lastCount = 0;
   }
 
   private refresh({ state, surface }: Piece): void {

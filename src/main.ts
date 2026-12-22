@@ -230,6 +230,7 @@ function frame(now: number): void {
   lab.step(dt, toolId === "hand");
   tool.expect?.();
   for (const gadget of machines) gadget.expect?.();
+  lab.prepare();
   stage.setTool(tool.visual);
   if (toolId === "time") stone.show(stage);
   for (const gadget of machines) gadget.show(stage);

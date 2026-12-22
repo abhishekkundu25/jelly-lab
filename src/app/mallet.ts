@@ -8,10 +8,9 @@ const SWING_TIME = 0.11;
 const RECOVER_TIME = 0.35;
 /** Each round cuts every piece in two. */
 const ROUNDS = 4;
-/** Milliseconds of cutting per frame. The jelly squashes meanwhile and bursts when all cuts are done. */
+/** Milliseconds of cutting per frame without a worker. The jelly squashes meanwhile and bursts when all cuts are done. */
 const CUT_BUDGET = 3;
-/** Cuts that are ordered at a time, and frames without any after which the hammer stops waiting for them. */
-const ORDERS = 3;
+/** Frames without a cut after which the hammer stops waiting for the worker. */
 const PATIENCE = 3;
 const SMALLEST = 0.05;
 const BURST = 4;
@@ -22,7 +21,7 @@ export function createMallet({ lab, view, audio, stage }: Bench): Tool {
   let landed = true;
   let learned = false;
   let visual: ToolVisual = { type: "none" };
-  let toCut: { readonly id: number; readonly rounds: number; plane: CutPlane | null }[] = [];
+  let toCut: { readonly id: number; readonly rounds: number; plane?: CutPlane | null }[] = [];
   let waited = 0;
   let shards: number[] = [];
 
@@ -38,7 +37,7 @@ export function createMallet({ lab, view, audio, stage }: Bench): Tool {
       }
     }
     const isLarge = (id: number) => lab.pieces.get(id)!.size >= SMALLEST;
-    toCut = struck.filter(isLarge).map((id) => ({ id, rounds: ROUNDS, plane: null }));
+    toCut = struck.filter(isLarge).map((id) => ({ id, rounds: ROUNDS }));
     shards = struck.filter((id) => !isLarge(id));
     audio.smash(struck.length > 0 ? 1 : 0.4, view.pan(target));
     view.jolt(0.035);
@@ -50,22 +49,21 @@ export function createMallet({ lab, view, audio, stage }: Bench): Tool {
   function shatter(): void {
     const start = performance.now();
     toCut = toCut.filter(({ id }) => lab.pieces.has(id));
-    // What has just been made has no plane yet. It moves before its turn comes, and a plane is only good for one place.
-    const ready = toCut.filter(({ id, plane }) => plane && lab.partner.knowsCut(lab.pieces.get(id)!.state, plane));
-    if (ready.length === 0 && (!lab.partner.helps || ++waited > PATIENCE)) ready.push(...toCut);
-    for (const one of ready) {
-      if (performance.now() - start > CUT_BUDGET) break;
-      waited = 0;
-      toCut.splice(toCut.indexOf(one), 1);
-      const { id, rounds, plane } = one;
+    if (toCut.length === 0) return;
+    // The worker has made one cut, and the step after it.
+    const { helps } = lab.partner;
+    const [next] = toCut;
+    if (helps && !(next!.plane && lab.partner.knowsCut(lab.pieces.get(next!.id)!.state, next!.plane)) && ++waited <= PATIENCE) return;
+    waited = 0;
+    for (let i = 0; toCut.length > 0 && (helps ? i === 0 : performance.now() - start < CUT_BUDGET); i++) {
+      const { id, rounds, plane = planeFor(id) } = toCut.shift()!;
       const parts = plane ? lab.cut(id, plane, false) : [];
       if (parts.length === 0) shards.push(id);
       for (const part of parts) {
-        if (rounds > 1 && part.size >= SMALLEST) toCut.push({ id: part.state.id, rounds: rounds - 1, plane: null });
+        if (rounds > 1 && part.size >= SMALLEST) toCut.push({ id: part.state.id, rounds: rounds - 1 });
         else shards.push(part.state.id);
       }
     }
-    if (toCut.length === 0) burst();
   }
 
   /** A random plane near the middle of a piece as it is now. */
@@ -117,13 +115,18 @@ export function createMallet({ lab, view, audio, stage }: Bench): Tool {
     drag() {},
     lift() {},
     expect() {
-      for (const one of toCut.slice(0, ORDERS)) {
-        one.plane = planeFor(one.id);
-        if (one.plane) lab.expectCut(one.id, one.plane);
+      toCut = toCut.filter(({ id }) => lab.pieces.has(id));
+      const [next] = toCut;
+      if (next) {
+        next.plane = planeFor(next.id);
+        if (next.plane) lab.partner.promise({ state: lab.pieces.get(next.id)!.state, plane: next.plane });
+      } else if (shards.length > 0) {
+        burst();
+        lab.partner.promise(null);
       }
     },
     update(dt, at) {
-      if (toCut.length + shards.length > 0) shatter();
+      if (toCut.length > 0) shatter();
       if (clock >= 0) {
         clock += dt;
         if (!landed && clock >= SWING_TIME) {

@@ -109,7 +109,8 @@ class World implements Movable {
 
   save(used?: ArrayBuffer): Moment {
     this.layOut();
-    return saveMoment(this.pool, this.list, this.contacts.travel, used);
+    this.takePushes();
+    return saveMoment(this.pool, this.list, this.contacts.travel, this.nextId, used);
   }
 
   follow(bodies: readonly { readonly id: number; readonly shape: BodyShape }[], moment: Moment): void {
@@ -126,6 +127,7 @@ class World implements Movable {
     this.list.forEach((body) => this.publish(body));
     if (this.settings !== this.lastSettings) this.pool.unpack();
     this.lastSettings = this.settings;
+    this.nextId = moment.nextId;
     this.impacts.length = 0;
     this.leftover = 0;
   }

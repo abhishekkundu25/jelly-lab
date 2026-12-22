@@ -52,12 +52,13 @@ function play(seed: number, frames: number, speed: (random: () => number) => num
   both((w) => void w.addBody(createMould(moulds[seed % 5]!), [0, 0.3, 0]));
   let grab = 0;
   let coming: CutPlane | null = null;
+  let promised = false;
   for (let f = 0; f < frames; f++) {
     const when = `seed ${seed}, frame ${f}`;
     if (coming) {
       const plane = coming;
-      const ids = [...alone.bodies.keys()].slice(0, 3);
-      const welded = f % 3 === 0;
+      const ids = [...alone.bodies.keys()].slice(0, promised ? 1 : 3);
+      const welded = f % 3 === 0 && !promised;
       for (const id of ids) {
         const expected = cutBody(alone.bodies.get(id)!, plane), result = partner.cut(helped.bodies.get(id)!, plane);
         expect(result === null, when).toBe(expected === null);
@@ -65,6 +66,7 @@ function play(seed: number, frames: number, speed: (random: () => number) => num
         expect(result.welds, when).toEqual(expected.welds);
         alone.splitBody(id, expected, welded);
         helped.splitBody(id, result, welded);
+        partner.hasSplit(welded);
       }
       coming = null;
     }
@@ -93,11 +95,18 @@ function play(seed: number, frames: number, speed: (random: () => number) => num
       deformSurface(body.shape, body.position, own);
       expect(bits(own.position).equals(bits(skin.position)) && bits(own.normal).equals(bits(skin.normal)), `skin of ${body.id}, ${when}`).toBe(true);
     }
-    partner.prepare(count);
-    if (random() < 0.03) {
+    promised = false;
+    const chance = random();
+    if (chance > 0.97) {
+      both((w) => w.blast([0, 0.3, 0], 1.6, 4));
+      partner.promise(null);
+    } else if (chance < 0.07 && helped.bodies.size < 14) {
+      promised = chance > 0.03;
       const plane = (coming = { origin: [0, 0.4, 0], normal: [Math.cos(f), 0, Math.sin(f)], roughness: f % 2 ? 0.07 : 0, seed: f });
-      for (const body of [...helped.bodies.values()].slice(0, 3)) partner.expectCut(body, plane);
+      if (promised) partner.promise({ state: helped.bodies.values().next().value!, plane });
+      else for (const body of [...helped.bodies.values()].slice(0, 3)) partner.expectCut(body, plane);
     }
+    partner.prepare(count);
     line.run(speed(moods));
   }
   return partner.tally;

@@ -76,6 +76,13 @@ export class Partner {
   /** Steps of the course that the page has done, and the numbers of substeps it has ordered beyond them. */
   private done = 0;
   private planned: number[] = [];
+  /** What will happen before the next step, if somebody is sure about it. */
+  private sure = false;
+  private sureCut: { readonly id: number; readonly cut: Expected } | null = null;
+  /** The cut that the course begins with, until the page has made it too. */
+  private first: Expected | null = null;
+  /** Whether the latest cut was the one that the course begins with. */
+  private promised = false;
   private late = 0;
   private pause = 0;
   /** The step the page has just taken over. */
@@ -110,15 +117,29 @@ export class Partner {
   }
 
   /** Has a cut worked out that may come soon, if the body has not moved by then. */
-  expectCut({ shape, position }: BodyState, plane: CutPlane): void {
+  expectCut(state: BodyState, plane: CutPlane): void {
+    if (!this.line || this.expected(state, plane)) return;
+    const { job } = this.note(state, plane);
+    this.send({ kind: "cut", job, key: this.keyOf(state.shape), position: state.position, plane });
+  }
+
+  /**
+   * Says that nothing will happen to the jelly before the next step but this cut, whose parts come apart at once, or
+   * nothing at all. Then that step can be worked out as well. Whoever breaks the promise gets the same jelly, but later.
+   */
+  promise(cut: { readonly state: BodyState; readonly plane: CutPlane } | null): void {
     if (!this.line) return;
+    this.sure = true;
+    this.sureCut = cut && { id: cut.state.id, cut: this.note(cut.state, cut.plane) };
+  }
+
+  private note({ shape, position }: BodyState, plane: CutPlane): Expected {
     const before = this.cuts.get(shape);
-    if (before && samePlane(before.plane, plane) && sameBits(before.position, position)) return;
     if (before) this.jobs.delete(before.job);
     const cut: Expected = { job: ++this.lastJob, position: position.slice(), plane, answer: null };
     this.cuts.set(shape, cut);
     this.jobs.set(cut.job, cut);
-    this.send({ kind: "cut", job: cut.job, key: this.keyOf(shape), position, plane });
+    return cut;
   }
 
   /** Whether `cut` has the answer already. */
@@ -129,7 +150,17 @@ export class Partner {
   cut(state: BodyState, plane: CutPlane): CutResult | null {
     const cut = this.expected(state, plane);
     this.tally[cut?.answer ? "cut" : cut ? "lateCut" : "ownCut"]++;
-    return cut?.answer ? cut.answer.result : cutBody(state, plane);
+    const result = cut?.answer ? cut.answer.result : cutBody(state, plane);
+    this.promised = cut !== undefined && cut === this.first && this.world.revision === this.revision;
+    if (this.promised && !result) this.first = null;
+    return result;
+  }
+
+  /** Runs right after the body of the latest `cut` was split. */
+  hasSplit(welded: boolean): void {
+    if (!this.promised || welded) return;
+    this.first = null;
+    this.revision = this.world.revision;
   }
 
   private expected({ shape, position }: BodyState, plane: CutPlane): Expected | undefined {
@@ -148,16 +179,23 @@ export class Partner {
     return null;
   }
 
-  /** Runs after each step of `count` substeps and orders the next ones. */
+  /** Runs after each step of `count` substeps, when all is said about the next one, and orders what comes next. */
   prepare(count: number): void {
-    const { world } = this;
+    const { world, sure, sureCut } = this;
+    this.sure = false;
+    this.sureCut = null;
     if (!this.line || count === 0) return;
     if (this.current) this.used.push(this.current.block, this.current.skins);
     this.current = null;
     const settled = world.revision === this.lastRevision;
     this.lastRevision = world.revision;
     this.pause = Math.max(0, this.pause - 1);
-    const calm = world.untouched && !world.resting && this.pause === 0;
+    const calm = world.untouched && (!world.resting || sure) && this.pause === 0;
+    if (sure && calm) {
+      if (this.running) this.stop();
+      return this.follow([count], sureCut);
+    }
+    if (sureCut) this.send({ kind: "cut", job: sureCut.cut.job, key: this.keyOf(world.bodies.get(sureCut.id)!.shape), position: sureCut.cut.position, plane: sureCut.cut.plane });
     if (this.running && (!calm || world.revision !== this.revision)) this.stop();
     if (!calm) return;
     if (this.running) {
@@ -166,27 +204,30 @@ export class Partner {
       this.planned.push(...counts);
       const used = this.used.splice(0);
       this.send({ kind: "more", done: this.done, counts, used }, used);
-    } else if (settled) this.follow(Array.from({ length: AHEAD }, () => count));
+    } else if (settled) this.follow(Array.from({ length: AHEAD }, () => count), null);
   }
 
-  private follow(counts: number[]): void {
+  private follow(counts: number[], first: typeof this.sureCut): void {
     const { world } = this;
     this.running = true;
     this.course++;
     this.done = this.late = 0;
     this.planned = [...counts];
-    this.revision = world.revision;
     const bodies = [...world.bodies.values()].map(({ id, shape }) => ({ id, key: this.keyOf(shape) }));
     const { firmness, damping, tearStretch } = world.material;
     const moment = world.save(this.used.pop());
+    this.revision = world.revision;
+    this.first = first && first.cut;
+    const cut = first && { job: first.cut.job, id: first.id, plane: first.cut.plane };
     this.send(
-      { kind: "follow", course: this.course, bodies, gravity: world.gravity, material: { firmness, damping, tearStretch }, moment, counts },
+      { kind: "follow", course: this.course, bodies, gravity: world.gravity, material: { firmness, damping, tearStretch }, moment, cut, counts },
       [moment.block],
     );
   }
 
   private stop(): void {
     this.running = false;
+    this.first = null;
     this.planned = [];
     for (const { block, skins } of this.steps.values()) this.used.push(block, skins);
     this.used.splice(4);
@@ -195,8 +236,9 @@ export class Partner {
   }
 
   private foresee(count: number): Foreseen | null {
-    const step = this.running && this.world.revision === this.revision ? this.steps.get(this.done) : undefined;
-    if (!this.running || this.world.revision !== this.revision || this.planned.shift() !== count) {
+    const valid = this.running && !this.first && this.world.revision === this.revision && this.planned.shift() === count;
+    const step = valid ? this.steps.get(this.done) : undefined;
+    if (!valid) {
       if (this.running) this.stop();
       this.tally.ownStep++;
       return null;

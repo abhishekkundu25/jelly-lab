@@ -19,6 +19,8 @@ export type Order =
       readonly gravity: number;
       readonly material: { readonly firmness: number; readonly damping: number; readonly tearStretch: number };
       readonly moment: Moment;
+      /** A cut that is made before the first step. Its answer comes like that of a `cut`. */
+      readonly cut: { readonly job: number; readonly id: number; readonly plane: CutPlane } | null;
       readonly counts: readonly number[];
     }
   /** The page has done `done` steps of the course and wants these as well. Blocks it is done with come back. */

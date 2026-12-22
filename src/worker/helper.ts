@@ -1,5 +1,5 @@
 import { makeSound } from "../audio/larder.ts";
-import type { BodyShape, DeformedSurface } from "../core/types.ts";
+import type { BodyShape, BodyState, CutPlane, CutResult, DeformedSurface } from "../core/types.ts";
 import { createMould, cutBody, deformSurface } from "../geometry/index.ts";
 import { derive } from "../physics/derive.ts";
 import { createPhysics, SUBSTEP } from "../physics/index.ts";
@@ -31,6 +31,8 @@ export class Helper {
   private index = 0;
   private done = 0;
   private counts: number[] = [];
+  /** Comes before the next step. */
+  private first: Of<"follow">["cut"] = null;
   private used: ArrayBuffer[] = [];
   private readonly post: Post;
   private readonly random: () => number;
@@ -69,6 +71,7 @@ export class Helper {
         return;
       case "stop":
         this.counts = [];
+        this.first = null;
         return;
       case "cut":
         this.cuts.set(order.key, order);
@@ -85,9 +88,16 @@ export class Helper {
   /** Does one piece of work, the most urgent first. Returns whether there is more. */
   work(): boolean {
     const [cut] = this.cuts.values();
-    if (cut) {
+    if (this.first) {
+      const { job, id, plane } = this.first;
+      this.first = null;
+      const result = this.cut(job, this.world.bodies.get(id)!, plane);
+      if (result) this.world.splitBody(id, result, false);
+    } else if (cut) {
       this.cuts.delete(cut.key);
-      this.cut(cut);
+      const { job, key, position, plane } = cut;
+      const shape = this.shapes.get(key);
+      if (shape) this.cut(job, { id: 0, shape, position, velocity: position }, plane);
     } else if (this.urgent.length > 0) this.sound(this.urgent.shift()!);
     else if (this.counts.length > 0) this.step(this.counts.shift()!);
     else if (this.rest.length > 0) {
@@ -103,7 +113,7 @@ export class Helper {
     this.post({ kind: "sound", recipe, samples }, [samples.buffer]);
   }
 
-  private follow({ course, bodies, gravity, material, moment, counts }: Of<"follow">): void {
+  private follow({ course, bodies, gravity, material, moment, cut, counts }: Of<"follow">): void {
     const { world } = this;
     world.gravity = gravity;
     Object.assign(world.material, material);
@@ -112,6 +122,7 @@ export class Helper {
     this.course = course;
     this.index = this.done = 0;
     this.counts = [...counts];
+    this.first = cut;
   }
 
   private step(count: number): void {
@@ -121,7 +132,7 @@ export class Helper {
     const impacts = world.drainImpacts();
     // The page was faster, but the steps after this one still build on it.
     if (index < this.done) return;
-    const { block, joints } = world.save(this.block(0));
+    const { block, joints, nextId } = world.save(this.block(0));
     const moving = [...world.bodies.values()].filter((body) => body.velocity.some((v) => v !== 0));
     const skins = this.block(moving.reduce((sum, { shape }) => sum + 2 * shape.surface.rest.byteLength, 0));
     let at = 0;
@@ -129,7 +140,7 @@ export class Helper {
       deformSurface(shape, position, surfaceIn(skins, at, shape));
       at += 2 * shape.surface.rest.byteLength;
     }
-    this.post({ kind: "step", course, index, count, block, joints, impacts, moving: moving.map((body) => body.id), skins }, [block, skins]);
+    this.post({ kind: "step", course, index, count, block, joints, nextId, impacts, moving: moving.map((body) => body.id), skins }, [block, skins]);
   }
 
   private keep(block: ArrayBuffer): void {
@@ -143,12 +154,11 @@ export class Helper {
     return at < 0 ? new ArrayBuffer(bytes) : this.used.splice(at, 1)[0]!;
   }
 
-  private cut({ job, key, position, plane }: Of<"cut">): void {
-    const shape = this.shapes.get(key);
-    if (!shape) return;
-    const result = cutBody({ id: 0, shape, position, velocity: position }, plane);
+  private cut(job: number, body: BodyState, plane: CutPlane): CutResult | null {
+    const result = cutBody(body, plane);
     const pieces = result?.pieces.map((piece) => piece.shape) ?? [];
     this.post({ kind: "cut", job, result, keys: pieces.map((piece) => this.add(piece)), derived: pieces.map(derive) }, []);
+    return result;
   }
 
   private mould({ mould }: Of<"mould">): void {

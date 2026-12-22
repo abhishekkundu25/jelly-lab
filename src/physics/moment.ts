@@ -20,6 +20,8 @@ const BODY_SIZE = 1 + NUMBERS.length + 3 * LISTS.length;
 export interface Moment {
   readonly block: ArrayBuffer;
   readonly joints: number;
+  /** The number that the next new body gets. */
+  readonly nextId: number;
 }
 
 function sizeOf(pool: Pool, bodies: readonly Body[], joints: number): number {
@@ -31,7 +33,7 @@ function sizeOf(pool: Pool, bodies: readonly Body[], joints: number): number {
 }
 
 /** Copies the state of a world out. `used` is a block that nobody needs any more. */
-export function saveMoment(pool: Pool, bodies: readonly Body[], travel: Float64Array, used?: ArrayBuffer): Moment {
+export function saveMoment(pool: Pool, bodies: readonly Body[], travel: Float64Array, nextId: number, used?: ArrayBuffer): Moment {
   const joints = pool.getCount("joints");
   const bytes = sizeOf(pool, bodies, joints);
   const block = used && used.byteLength >= bytes ? used : new ArrayBuffer(bytes);
@@ -55,7 +57,7 @@ export function saveMoment(pool: Pool, bodies: readonly Body[], travel: Float64A
     new Uint32Array(block, at, pool[name].length).set(pool[name]);
     at += pool[name].byteLength;
   }
-  return { block, joints };
+  return { block, joints, nextId };
 }
 
 /** Copies a state in that a world with the same bodies has saved. */
