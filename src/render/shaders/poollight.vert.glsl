@@ -8,13 +8,14 @@ in vec2 aTile;
 out vec3 vEnergy;
 uniform sampler2D uPool;
 uniform sampler2D uPoolDye;
+uniform vec4 uPoolFrame;
 uniform float uPoolTop;
 uniform vec3 uToKey;
 uniform float uTexel; // edge of a texel in the world
 
-const float RADIUS = 2.6; // of a point, in texels, where the surface is flat
+const float RADIUS = 2.0; // of a point, in texels, where the surface is flat
 
-vec4 shapeAt(vec2 at) { return textureLod(uPool, at / vec2(textureSize(uPool, 0)), 0.0); }
+vec4 shapeAt(vec2 at) { return textureLod(uPool, at * uTexel * uPoolFrame.zw, 0.0); }
 
 // Where light lands that enters at a texel, in texels. `way` is how far it goes through liquid.
 vec2 landing(vec2 at, vec4 shape, out float way) {
@@ -24,7 +25,7 @@ vec2 landing(vec2 at, vec4 shape, out float way) {
 }
 
 void main() {
-  vec2 size = vec2(textureSize(uPool, 0)), at = aTile * float(TILE) + vec2(gl_VertexID % TILE, gl_VertexID / TILE) + 0.5;
+  vec2 at = aTile * float(TILE) + vec2(gl_VertexID % TILE, gl_VertexID / TILE) + 0.5;
   vec4 shape = shapeAt(at);
   float height = heightOf(shape.x), way, unused;
   vec2 lands = landing(at, shape, way);
@@ -39,7 +40,7 @@ void main() {
   }
   vec3 n = normalOf(shape);
   float enters = max(dot(n, uToKey), 0.0) / (n.y * uToKey.y);
-  vEnergy = lit * enters * (way > 0.0 ? passed(textureLod(uPoolDye, at / size, 0.0).rgb, way) : vec3(1.0)) * 3.0 / (PI * radius * radius);
-  gl_Position = vec4(lands / size * 2.0 - 1.0, 0.0, 1.0);
+  vEnergy = lit * enters * (way > 0.0 ? passed(textureLod(uPoolDye, at * uTexel * uPoolFrame.zw, 0.0).rgb, way) : vec3(1.0)) * 3.0 / (PI * radius * radius);
+  gl_Position = vec4(lands * uTexel * uPoolFrame.zw * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = 2.0 * radius;
 }

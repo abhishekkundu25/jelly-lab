@@ -98,9 +98,11 @@ fn step(w: &mut World, many: f32, spread: f32, stand: f32, creep: f32) -> f32 {
             let mut sum = none;
             for &kind in &w.kinds[..w.count] {
                 unsafe {
-                    let cell = F::load(&w.cells[kind][a]) + F::load(&w.gain[kind][a]);
+                    let (before, gain) = (F::load(&w.cells[kind][a]), F::load(&w.gain[kind][a]));
+                    let cell = before + gain;
                     cell.store(&mut w.cells[kind][a]);
-                    none.store(&mut w.gain[kind][a]);
+                    // What was rounded off comes along in the next step, or a slow puddle would get more or less.
+                    (gain - (cell - before)).store(&mut w.gain[kind][a]);
                     sum = sum + cell;
                 }
             }

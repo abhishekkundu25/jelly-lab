@@ -11,8 +11,8 @@ import photonFragment from "./shaders/photon.frag.glsl?raw";
 
 /** Texels across a cell. The curves between the cells are drawn at this resolution. */
 const FINE = 5;
-/** Texels across a tile. */
-const TILE = FINE * PUDDLE_TILE;
+/** The same for their light, which is softer. A point is drawn for each of these. */
+const LIGHT = 3;
 
 /** The surface of the puddles as the shaders see it, which is smooth however coarse the grid is that they flow on. */
 export class Pool {
@@ -49,8 +49,8 @@ export class Pool {
     }));
     this.lightPass = new TilePass(this.tiles, shader({
       vertex: `#define PI ${Math.PI}\nprecision highp float;\n${opticsChunk}\n${lightVertex}`, fragment: photonFragment,
-      uniforms: { ...this.uniforms, uToKey: { value: TO_KEY }, uTexel: { value: CELL / FINE } }, defines: { TILE }, ...adds, depthTest: false, depthWrite: false,
-    }), TILE ** 2);
+      uniforms: { ...this.uniforms, uToKey: { value: TO_KEY }, uTexel: { value: CELL / LIGHT } }, defines: { TILE: LIGHT * PUDDLE_TILE }, ...adds, depthTest: false, depthWrite: false,
+    }), (LIGHT * PUDDLE_TILE) ** 2);
   }
 
   get present(): boolean {
@@ -66,7 +66,8 @@ export class Pool {
     if (shape.width !== FINE * wide || shape.height !== FINE * high) {
       this.cells.dispose();
       this.tops.dispose();
-      for (const target of [shape, light]) target.setSize(FINE * wide, FINE * high);
+      shape.setSize(FINE * wide, FINE * high);
+      light.setSize(LIGHT * wide, LIGHT * high);
     }
     this.cells.image = { data: cells, width: wide, height: high };
     this.tops.image = { data: tops, width: wide / PUDDLE_TILE, height: high / PUDDLE_TILE };
