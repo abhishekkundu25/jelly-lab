@@ -112,7 +112,7 @@ impl Distances {
         for place in &points.place {
             let side = sides[place.cell as usize];
             let is_inside = place.uvw.iter().all(|x| (x - 0.5).abs() <= 0.5 + OUTSIDE);
-            let d = if side != 0.0 && is_inside { side } else { fracture.signed_distance(source.world(place)) };
+            let d = if side != 0.0 && is_inside { side } else { fracture.rough_distance(source.world(place), RELIEF_MARGIN) };
             near_count += (d.abs() < NEAR_PLANE) as u32;
             distance.push(d);
         }
@@ -202,6 +202,8 @@ impl Distances {
     }
 }
 
+/// Beyond the relief, only points this far from the plane surely have a distance of at least `NEAR_PLANE`.
+const RELIEF_MARGIN: f64 = 1.01 * NEAR_PLANE;
 /// Points this far outside of their cell, in cells, are not covered by `sides_of_cells`.
 const OUTSIDE: f64 = 0.02;
 
@@ -215,7 +217,7 @@ fn sides_of_cells(source: &Source, fracture: &Fracture) -> Vec<f64> {
     }).collect();
     // The weights of the corners add up to 1, and outside of the cell their sizes to a little more.
     let slack = (1.0 + 2.0 * OUTSIDE) * (1.0 + 2.0 * OUTSIDE) * (1.0 + 2.0 * OUTSIDE);
-    let margin = (if fracture.reach > 0.0 { fracture.reach + 0.1 } else { 0.0 }) + 1.01 * NEAR_PLANE + 1e-12 * size;
+    let margin = fracture.reach + RELIEF_MARGIN + 1e-12 * size;
     source.cells.iter().map(|corners| {
         let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
         for &node in corners {

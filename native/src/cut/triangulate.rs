@@ -31,21 +31,26 @@ fn bounds(points: &[Flat]) -> Bounds {
 
 #[inline(always)]
 fn next(e: i32) -> i32 {
-    if e % 3 == 2 { e - 2 } else { e + 1 }
+    if e & 3 == 2 { e - 2 } else { e + 1 }
 }
 
 #[inline(always)]
 fn previous(e: i32) -> i32 {
-    if e % 3 == 0 { e + 2 } else { e - 1 }
+    if e & 3 == 0 { e + 2 } else { e - 1 }
 }
 
-/// Half-edges, three per triangle.
+#[derive(Clone, Copy)]
+struct Edge {
+    /// First point.
+    origin: u32,
+    /// The same edge seen from the other triangle, or -1.
+    twin: i32,
+}
+
+/// Half-edges. A triangle has three, and starts at a multiple of 4 because that is faster than one of 3.
 struct Mesh {
     at: Vec<Flat>,
-    /// First point of each edge.
-    origin: Vec<u32>,
-    /// The same edge seen from the other triangle, or -1.
-    twin: Vec<i32>,
+    edges: Vec<Edge>,
     fixed: Vec<bool>,
     /// Some edge that starts at each point.
     outgoing: Vec<i32>,
@@ -54,26 +59,36 @@ struct Mesh {
     budget: usize,
 }
 
+/// Edges and points refer to each other by numbers that only this file makes, so reads of them are not checked.
 impl Mesh {
     #[inline(always)]
     fn from(&self, e: i32) -> u32 {
-        self.origin[e as usize]
+        debug_assert!((e as usize) < self.edges.len());
+        unsafe { self.edges.get_unchecked(e as usize).origin }
     }
 
     #[inline(always)]
     fn over(&self, e: i32) -> i32 {
-        self.twin[e as usize]
+        debug_assert!((e as usize) < self.edges.len());
+        unsafe { self.edges.get_unchecked(e as usize).twin }
+    }
+
+    #[inline(always)]
+    fn point(&self, p: u32) -> Flat {
+        debug_assert!((p as usize) < self.at.len());
+        unsafe { *self.at.get_unchecked(p as usize) }
     }
 
     #[inline(always)]
     fn orient(&self, a: u32, b: u32, c: u32) -> f64 {
-        let [a, b, c] = [a, b, c].map(|p| self.at[p as usize]);
+        let [a, b, c] = [self.point(a), self.point(b), self.point(c)];
         (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
     }
 
+    #[inline(always)]
     fn is_in_circle(&self, a: u32, b: u32, c: u32, d: u32) -> bool {
-        let d = self.at[d as usize];
-        let [a, b, c] = [a, b, c].map(|p| self.at[p as usize]).map(|p| [p[0] - d[0], p[1] - d[1]]);
+        let d = self.point(d);
+        let [a, b, c] = [self.point(a), self.point(b), self.point(c)].map(|p| [p[0] - d[0], p[1] - d[1]]);
         let [a2, b2, c2] = [a, b, c].map(|p| p[0] * p[0] + p[1] * p[1]);
         let ab = a[0] * b[1] - a[1] * b[0];
         let bc = b[0] * c[1] - b[1] * c[0];
@@ -83,9 +98,9 @@ impl Mesh {
     }
 
     fn link(&mut self, e: i32, t: i32) {
-        self.twin[e as usize] = t;
+        self.edges[e as usize].twin = t;
         if t >= 0 {
-            self.twin[t as usize] = e;
+            self.edges[t as usize].twin = e;
         }
     }
 
@@ -95,8 +110,8 @@ impl Mesh {
         let (a, b, c, d) = (self.from(e), self.from(t), self.from(e2), self.from(t2));
         let (outer_e, outer_t) = (self.over(t2), self.over(e2));
         let (fixed_e, fixed_t) = (self.fixed[t2 as usize], self.fixed[e2 as usize]);
-        self.origin[e as usize] = d;
-        self.origin[t as usize] = c;
+        self.edges[e as usize].origin = d;
+        self.edges[t as usize].origin = c;
         self.link(e, outer_e);
         self.link(t, outer_t);
         self.link(e2, t2);
@@ -137,7 +152,7 @@ impl Mesh {
     /// Returns the triangle that holds p, as its edge through p if there is one, else its first edge.
     fn locate(&self, p: u32) -> i32 {
         let mut t = self.start;
-        for step in 0..self.origin.len() as i32 + 16 {
+        for step in 0..self.edges.len() as i32 / 4 * 3 + 16 {
             let (mut exit, mut on) = (-1, -1);
             for k in 0..3 {
                 let e = t + (k + step) % 3;
@@ -157,7 +172,7 @@ impl Mesh {
             if across < 0 {
                 return -1;
             }
-            t = across - across % 3;
+            t = across & !3;
         }
         -1
     }
@@ -165,18 +180,17 @@ impl Mesh {
     fn set_triangle(&mut self, t: i32, corners: [u32; 3]) {
         for (k, p) in corners.into_iter().enumerate() {
             let e = t as usize + k;
-            self.origin[e] = p;
+            self.edges[e].origin = p;
             self.fixed[e] = false;
             self.outgoing[p as usize] = e as i32;
         }
     }
 
     fn add_two(&mut self) -> (i32, i32) {
-        let u = self.origin.len();
-        self.origin.resize(u + 6, 0);
-        self.twin.resize(u + 6, -1);
-        self.fixed.resize(u + 6, false);
-        (u as i32, u as i32 + 3)
+        let u = self.edges.len();
+        self.edges.resize(u + 8, Edge { origin: 0, twin: -1 });
+        self.fixed.resize(u + 8, false);
+        (u as i32, u as i32 + 4)
     }
 
     fn insert(&mut self, p: u32) -> bool {
@@ -184,7 +198,7 @@ impl Mesh {
         if e < 0 {
             return false;
         }
-        let t = e - e % 3;
+        let t = e & !3;
         let on_edge = self.orient(self.from(e), self.from(next(e)), p) == 0.0;
         if (0..3).any(|k| self.at[self.from(t + k) as usize] == self.at[p as usize]) {
             return false;
@@ -206,7 +220,7 @@ impl Mesh {
             if f < 0 {
                 return false;
             }
-            let s = f - f % 3;
+            let s = f & !3;
             let d = self.from(previous(f));
             let (ad, db) = (self.over(next(f)), self.over(previous(f)));
             let (u, v) = self.add_two();
@@ -345,34 +359,35 @@ pub fn triangulate_region(points: &[Flat], loops: &[usize]) -> Option<Vec<[u32; 
     at.extend(points.iter().map(|p| [round((p[0] - low[0]) * scale), round((p[1] - low[1]) * scale)]));
     at.extend([[-3.0 * RESOLUTION, -3.0 * RESOLUTION], [4.0 * RESOLUTION, -3.0 * RESOLUTION], [RESOLUTION / 2.0, 4.0 * RESOLUTION]]);
     let capacity = 3 * (2 * count + 1);
+    let room = 4 * (2 * count + 1);
     let mut mesh = Mesh {
         at,
-        origin: Vec::with_capacity(capacity),
-        twin: Vec::with_capacity(capacity),
-        fixed: Vec::with_capacity(capacity),
+        edges: Vec::with_capacity(room),
+        fixed: Vec::with_capacity(room),
         outgoing: vec![-1; count + 3],
         stack: Vec::with_capacity(capacity),
         start: 0,
         budget: 40 * capacity,
     };
-    for i in 0..3 {
-        mesh.origin.push((count + i) as u32);
-        mesh.twin.push(-1);
+    for i in 0..4 {
+        mesh.edges.push(Edge { origin: (count + i % 3) as u32, twin: -1 });
         mesh.fixed.push(false);
+    }
+    for i in 0..3 {
         mesh.outgoing[count + i] = i as i32;
     }
     if !(0..count as u32).all(|p| mesh.insert(p)) || !edges(loops).all(|(a, b)| mesh.enforce(a, b)) {
         return None;
     }
-    let used = mesh.origin.len();
-    mesh.stack.extend(0..used as i32);
+    let used = mesh.edges.len();
+    mesh.stack.extend((0..used as i32).filter(|e| e & 3 != 3));
     mesh.legalise();
 
-    let mut is_inside = vec![false; used / 3];
-    let mut waiting: Vec<usize> = Vec::with_capacity(used / 3);
+    let mut is_inside = vec![false; used / 4];
+    let mut waiting: Vec<usize> = Vec::with_capacity(used / 4);
     let mut right = Vec::new();
     let mut visit = |e: i32, waiting: &mut Vec<usize>| {
-        let t = e as usize / 3;
+        let t = e as usize / 4;
         if !is_inside[t] {
             is_inside[t] = true;
             waiting.push(t);
@@ -386,20 +401,20 @@ pub fn triangulate_region(points: &[Flat], loops: &[usize]) -> Option<Vec<[u32; 
         visit(e, &mut waiting);
         right.push(mesh.over(e));
     }
-    let mut triangles = Vec::with_capacity(used / 3);
+    let mut triangles = Vec::with_capacity(used / 4);
     while let Some(t) = waiting.pop() {
-        let corners: [u32; 3] = core::array::from_fn(|k| mesh.origin[3 * t + k]);
+        let corners: [u32; 3] = core::array::from_fn(|k| mesh.edges[4 * t + k].origin);
         if corners.iter().any(|&p| p as usize >= count) {
             return None;
         }
-        for e in 3 * t..3 * t + 3 {
+        for e in 4 * t..4 * t + 3 {
             if !mesh.fixed[e] {
-                visit(mesh.twin[e], &mut waiting);
+                visit(mesh.edges[e].twin, &mut waiting);
             }
         }
         triangles.push(corners);
     }
-    if right.iter().any(|&e| is_inside[e as usize / 3]) { None } else { Some(triangles) }
+    if right.iter().any(|&e| is_inside[e as usize / 4]) { None } else { Some(triangles) }
 }
 
 /// Triangular lattice points inside the loops that keep clear of their edges.

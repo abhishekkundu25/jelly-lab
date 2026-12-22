@@ -7,6 +7,7 @@ interface Kernel {
   take_arena(bytes: number): number;
   use_own_hypot(yes: number): void;
   hypot3_here(x: number, y: number, z: number): number;
+  hypot2_here(x: number, y: number): number;
   /** Takes the address of an `Input` in native/src/cut/mod.rs and returns that of an `Output`, or 0. */
   cut_body(input: number): number;
   /** Takes the address of a `Shape` in native/src/body.rs and returns that of a `Derived`. */
@@ -32,10 +33,10 @@ export function openWorkshop(): Kernel {
  * Engines round `Math.hypot` in different ways. A call from compiled code costs more than the function itself, so
  * the kernel has a copy of the way of V8, for engines that do the same. Any other way differs in some of the last bits.
  */
-function roundsLikeMathHypot({ hypot3_here }: Kernel): boolean {
+function roundsLikeMathHypot({ hypot3_here, hypot2_here }: Kernel): boolean {
   for (let i = 1; i <= 500; i++) {
     const [x, y, z] = [Math.sqrt(i) % 1, (Math.sqrt(i) * 7) % 1, (Math.sqrt(i) * 31) % 1];
-    if (hypot3_here(x, y, z) !== Math.hypot(x, y, z)) return false;
+    if (hypot3_here(x, y, z) !== Math.hypot(x, y, z) || hypot2_here(x, y) !== Math.hypot(x, y)) return false;
   }
   return true;
 }

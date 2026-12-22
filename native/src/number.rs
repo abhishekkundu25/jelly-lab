@@ -1,7 +1,7 @@
 //! Functions on numbers that round as JavaScript does.
 
 use crate::lane::{V, max, sqrt};
-use core::arch::wasm32::f64x2_floor;
+use core::arch::wasm32::*;
 
 #[link(wasm_import_module = "env")]
 unsafe extern "C" {
@@ -15,7 +15,7 @@ unsafe extern "C" {
 
 static mut HYPOT_IS_HERE: bool = false;
 
-/// Whether `hypot3_here` rounds like `Math.hypot` of this engine, which TypeScript finds out by trying.
+/// Whether `hypot3_here` and `hypot2_here` round like `Math.hypot` of this engine, which TypeScript finds out by trying.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn use_own_hypot(yes: u32) {
     unsafe { HYPOT_IS_HERE = yes != 0 }
@@ -45,9 +45,44 @@ pub fn hypot3(x: f64, y: f64, z: f64) -> f64 {
     unsafe { if HYPOT_IS_HERE { hypot3_here(x, y, z) } else { hypot3_there(x, y, z) } }
 }
 
+/// The same for two numbers.
+#[unsafe(no_mangle)]
+pub extern "C" fn hypot2_here(x: f64, y: f64) -> f64 {
+    let (x, y) = (x.abs(), y.abs());
+    let most = max(x, y);
+    if most == 0.0 {
+        return 0.0;
+    }
+    let (a, b) = (x / most, y / most);
+    let first = a * a;
+    // The compensation of the first number is always 0.
+    sqrt(first + b * b) * most
+}
+
+/// `hypot3` of two vectors at once, given as x, y and z.
+#[inline(always)]
+pub fn hypot3_pair([x, y, z]: [V; 3]) -> [f64; 2] {
+    if !unsafe { HYPOT_IS_HERE } {
+        return [hypot3(x.first(), y.first(), z.first()), hypot3(x.second(), y.second(), z.second())];
+    }
+    let [x, y, z] = [x, y, z].map(|x| V(f64x2_abs(x.0)));
+    let most = V(f64x2_pmax(f64x2_pmax(x.0, y.0), z.0));
+    let (mut sum, mut lost) = (V::splat(0.0), V::splat(0.0));
+    for part in [x, y, z] {
+        let n = part / most;
+        let more = n * n - lost;
+        let next = sum + more;
+        lost = (next - sum) - more;
+        sum = next;
+    }
+    let length = f64x2_mul(f64x2_sqrt(sum.0), most.0);
+    let length = V(v128_andnot(length, f64x2_eq(most.0, f64x2_splat(0.0))));
+    [length.first(), length.second()]
+}
+
 #[inline(always)]
 pub fn hypot2(x: f64, y: f64) -> f64 {
-    unsafe { hypot2_there(x, y) }
+    unsafe { if HYPOT_IS_HERE { hypot2_here(x, y) } else { hypot2_there(x, y) } }
 }
 
 #[inline(always)]

@@ -1,6 +1,8 @@
 //! The cut surface: a height field over a plane, in world space.
 
-use crate::number::{Vector, dot, floor, hypot2, minus, sin};
+use crate::lane::V;
+use crate::number::{Vector, dot, hypot2, minus, sin};
+use core::arch::wasm32::*;
 
 /// Written by `fractureOf` in src/geometry/cut.ts, with what needs functions that every engine rounds in its own way.
 #[repr(C)]
@@ -25,12 +27,17 @@ fn to_int(x: f64) -> i32 {
     x as i64 as i32
 }
 
-/// A repeatable integer from 0 to 255.
-fn hash(i: i32, j: i32, seed: i32) -> usize {
-    let h = i.wrapping_mul(374761393).wrapping_add(j.wrapping_mul(668265263)).wrapping_add(seed.wrapping_mul(1274126177)) as u32;
-    let h = (h ^ (h >> 13)).wrapping_mul(1103515245);
-    let h = (h ^ (h >> 16)).wrapping_mul(2246822519);
-    ((h ^ (h >> 15)) & 255) as usize
+/// Repeatable integers from 0 to 255 for the four corners of a square whose first corner is (i, j).
+#[inline(always)]
+fn hash(i: i32, j: i32, seed: i32) -> [usize; 4] {
+    const I: i32 = 374761393;
+    const J: i32 = 668265263;
+    let first = i.wrapping_mul(I).wrapping_add(j.wrapping_mul(J)).wrapping_add(seed.wrapping_mul(1274126177));
+    let h = i32x4_add(i32x4_splat(first), i32x4(0, I, J, I.wrapping_add(J)));
+    let h = i32x4_mul(v128_xor(h, u32x4_shr(h, 13)), i32x4_splat(1103515245));
+    let h = i32x4_mul(v128_xor(h, u32x4_shr(h, 16)), i32x4_splat(2246822519u32 as i32));
+    let h = v128_and(v128_xor(h, u32x4_shr(h, 15)), i32x4_splat(255));
+    [i32x4_extract_lane::<0>(h), i32x4_extract_lane::<1>(h), i32x4_extract_lane::<2>(h), i32x4_extract_lane::<3>(h)].map(|h| h as usize)
 }
 
 impl Fracture {
@@ -47,32 +54,39 @@ impl Fracture {
         if self.amplitude == 0.0 {
             return 0.0;
         }
-        let noise = |x: f64, y: f64, layer: i32| self.noise(x, y, self.seed.wrapping_add(layer));
-        let warp_u = u + 0.12 * noise(u * 2.3, v * 2.3, 11);
-        let warp_v = v + 0.12 * noise(u * 2.3, v * 2.3, 12);
-        let scoops = noise(warp_u * 1.5, warp_v * 1.5, 13);
-        let lumps = noise(warp_u * 3.7, warp_v * 3.7, 14);
+        let noise = |x: [f64; 2], y: [f64; 2], layers: [i32; 2]| self.noise(x, y, layers.map(|layer| self.seed.wrapping_add(layer)));
+        let [one, two] = noise([u * 2.3; 2], [v * 2.3; 2], [11, 12]);
+        let warp_u = u + 0.12 * one;
+        let warp_v = v + 0.12 * two;
+        let [scoops, lumps] = noise([warp_u * 1.5, warp_u * 3.7], [warp_v * 1.5, warp_v * 3.7], [13, 14]);
+        let [mask, grain] = noise([u * 1.9, warp_u * 8.5], [v * 1.9, warp_v * 8.5], [15, 16]);
         let distance = hypot2(warp_u - self.focus[0], warp_v - self.focus[1]);
-        let presence = 0.5 + 0.5 * noise(u * 1.9, v * 1.9, 15);
+        let presence = 0.5 + 0.5 * mask;
         let ribs = sin(distance * 30.0 + 2.5 * lumps) * presence;
-        let grain = noise(warp_u * 8.5, warp_v * 8.5, 16);
         self.amplitude * (0.9 * scoops + 0.3 * lumps + 0.1 * ribs + 0.12 * grain)
     }
 
-    fn noise(&self, x: f64, y: f64, seed: i32) -> f64 {
-        let (low_x, low_y) = (floor(x), floor(y));
-        let (i, j) = (to_int(low_x), to_int(low_y));
+    /// Two values of smooth noise at once.
+    #[inline(always)]
+    fn noise(&self, x: [f64; 2], y: [f64; 2], seed: [i32; 2]) -> [f64; 2] {
+        let one = V::splat(1.0);
+        let (x, y) = (V::new(x[0], x[1]), V::new(y[0], y[1]));
+        let (low_x, low_y) = (V(f64x2_floor(x.0)), V(f64x2_floor(y.0)));
+        let corners = [
+            hash(to_int(low_x.first()), to_int(low_y.first()), seed[0]),
+            hash(to_int(low_x.second()), to_int(low_y.second()), seed[1]),
+        ];
         let (fx, fy) = (x - low_x, y - low_y);
-        let slope = |i: i32, j: i32, x: f64, y: f64| {
-            let [a, b] = unsafe { *self.directions.add(hash(i, j, seed)) };
-            a * x + b * y
+        let slope = |corner: usize, x: V, y: V| {
+            let [p, q] = [0, 1].map(|i| unsafe { v128_load(self.directions.add(corners[i][corner]) as *const v128) });
+            V(i64x2_shuffle::<0, 2>(p, q)) * x + V(i64x2_shuffle::<1, 3>(p, q)) * y
         };
-        let next = |i: i32| i.wrapping_add(1);
-        let sx = fx * fx * fx * (fx * (6.0 * fx - 15.0) + 10.0);
-        let sy = fy * fy * fy * (fy * (6.0 * fy - 15.0) + 10.0);
-        let low = slope(i, j, fx, fy) * (1.0 - sx) + slope(next(i), j, fx - 1.0, fy) * sx;
-        let high = slope(i, next(j), fx, fy - 1.0) * (1.0 - sx) + slope(next(i), next(j), fx - 1.0, fy - 1.0) * sx;
-        1.4 * (low * (1.0 - sy) + high * sy)
+        let ease = |f: V| f * f * f * (f * (V::splat(6.0) * f - V::splat(15.0)) + V::splat(10.0));
+        let (sx, sy) = (ease(fx), ease(fy));
+        let low = slope(0, fx, fy) * (one - sx) + slope(1, fx - one, fy) * sx;
+        let high = slope(2, fx, fy - one) * (one - sx) + slope(3, fx - one, fy - one) * sx;
+        let out = V::splat(1.4) * (low * (one - sy) + high * sy);
+        [out.first(), out.second()]
     }
 
     #[inline(always)]
@@ -88,6 +102,13 @@ impl Fracture {
         }
         let from = minus(world, self.origin);
         plain - self.height(dot(from, self.tangent_u), dot(from, self.tangent_v))
+    }
+
+    /// The signed distance, or plus or minus infinity for points that are farther than `margin` beyond the relief.
+    #[inline(always)]
+    pub fn rough_distance(&self, world: Vector, margin: f64) -> f64 {
+        let plain = self.above_plane(world);
+        if self.reach > 0.0 && plain.abs() > self.reach + margin { plain * f64::INFINITY } else { self.signed_distance(world) }
     }
 
     /// The normal at a point of the fracture, not of unit length, towards the positive side.

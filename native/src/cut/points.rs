@@ -108,6 +108,9 @@ impl Sets {
 
     #[inline(always)]
     pub fn join(&mut self, a: u32, b: u32) {
+        if self.0[a as usize] == self.0[b as usize] {
+            return;
+        }
         let (a, b) = (self.find(a), self.find(b));
         if a < b {
             self.0[b as usize] = a;

@@ -1,8 +1,8 @@
 //! Everything that the simulation derives once from the rest shape of a body. See `Body` in src/physics/body.ts,
 //! and bench/reference/physics/body.ts for the TypeScript that this must equal to the last bit.
 
-use crate::lane::{max, min};
-use crate::number::{cross, hypot3, minus, round, wide};
+use crate::lane::{V, max, min};
+use crate::number::{cross, hypot3, hypot3_pair, minus, round, wide};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::arch::wasm32::*;
@@ -66,24 +66,34 @@ struct Lists {
     values: Vec<u32>,
 }
 
-/// Compressed lists: the values of all items that share a key are stored together, in the order of the items.
-fn group(key_count: usize, items: impl Iterator<Item = (u32, u32)> + Clone) -> Lists {
-    let mut start = vec![0u32; key_count + 1];
-    for (key, _) in items.clone() {
-        start[key as usize + 1] += 1;
+/// Compressed lists: the items that share a key are stored together, in order. Every item has `EACH` keys.
+fn group<T, const EACH: usize>(key_count: usize, items: &[T], keys_of: impl Fn(&T) -> [u32; EACH]) -> Lists {
+    // The start of list k is kept at k + 1 while the lists are filled, and ends up at k.
+    let mut start = vec![0u32; key_count + 2];
+    for item in items {
+        let keys = keys_of(item);
+        for k in 0..EACH {
+            start[keys[k] as usize + 2] += 1;
+        }
     }
     let mut total = 0;
     for s in &mut start {
         total += *s;
         *s = total;
     }
-    let mut cursor = start.clone();
     let mut values = vec![0; total as usize];
-    for (key, value) in items {
-        let at = &mut cursor[key as usize];
-        values[*at as usize] = value;
-        *at += 1;
+    for (i, item) in (0..).zip(items) {
+        let keys = keys_of(item);
+        for k in 0..EACH {
+            // Keys come from `keys_of` as they did in the count, so every place is within its list.
+            unsafe {
+                let at = start.get_unchecked_mut(keys[k] as usize + 1);
+                *values.get_unchecked_mut(*at as usize) = i;
+                *at += 1;
+            }
+        }
     }
+    start.pop();
     Lists { start, values }
 }
 
@@ -117,8 +127,8 @@ pub unsafe extern "C" fn derive_body(shape: &Shape) -> *const Derived {
     }
 
     let seamless = close_seams(mesh.rest);
-    let rings = group(mesh.rest.len(), (0..).zip(mesh.triangles).flat_map(|(t, corners)| corners.map(|v| (seamless[v as usize], t))));
-    let in_cell = group(mesh.fill.len(), (0..).zip(mesh.triangles).map(|(t, corners)| (mesh.cell[corners[0] as usize], t)));
+    let rings = group(mesh.rest.len(), mesh.triangles, |t| t.map(|v| seamless[v as usize]));
+    let in_cell = group(mesh.fill.len(), mesh.triangles, |t| [mesh.cell[t[0] as usize]]);
     let (contacts, sparse_count) = mesh.pick_contacts();
     let contact_area = mesh.measure_contacts(&contacts);
     let derived = Derived {
@@ -218,7 +228,7 @@ impl Mesh<'_> {
     /// Takes the extreme vertices of every cell, so that whatever the cell rests on is touched first by one of them.
     /// Those that are well spread come first, and their number is returned too.
     fn pick_contacts(&self) -> (Vec<u32>, usize) {
-        let lists = group(self.fill.len(), self.cell.iter().copied().zip(0..));
+        let lists = group(self.fill.len(), self.cell, |&c| [c]);
         let mut chosen: Vec<u32> = Vec::with_capacity(self.rest.len());
         let mut chosen_end: Vec<usize> = Vec::with_capacity(self.fill.len());
         let mut cloud = Cloud::default();
@@ -256,9 +266,20 @@ impl Mesh<'_> {
     fn measure_contacts(&self, contacts: &[u32]) -> Vec<f64> {
         let key_of = |v: u32| 6 * self.cell[v as usize] as usize + facing(self.normal[v as usize]);
         let mut area = vec![0.0; 6 * self.fill.len()];
-        for t in self.triangles {
+        let normal_of = |t: &[u32; 3]| {
             let [a, b, c] = t.map(|v| wide(self.rest[v as usize]));
-            let [x, y, z] = cross(minus(b, a), minus(c, a));
+            cross(minus(b, a), minus(c, a))
+        };
+        let mut pairs = self.triangles.chunks_exact(2);
+        for pair in &mut pairs {
+            let (one, two) = (normal_of(&pair[0]), normal_of(&pair[1]));
+            let sizes = hypot3_pair(core::array::from_fn(|k| V::new(one[k], two[k])));
+            for (t, size) in pair.iter().zip(sizes) {
+                area[key_of(t[0])] += size / 2.0;
+            }
+        }
+        for t in pairs.remainder() {
+            let [x, y, z] = normal_of(t);
             area[key_of(t[0])] += hypot3(x, y, z) / 2.0;
         }
         let mut count = vec![0u32; area.len()];
@@ -298,6 +319,27 @@ const DIRECTIONS: [[f64; 3]; 38] = {
     out
 };
 
+/// The directions in pairs that point away from each other.
+const OPPOSITE: [(usize, usize); 19] = {
+    let mut out = [(0, 0); 19];
+    let mut at = 0;
+    while at < 4 {
+        out[at] = (at, 7 - at);
+        at += 1;
+    }
+    let mut axis = 0;
+    while axis < 3 {
+        out[4 + axis] = (8 + 2 * axis, 9 + 2 * axis);
+        let mut tilt = 0;
+        while tilt < 4 {
+            out[7 + 4 * axis + tilt] = (14 + 8 * axis + tilt, 18 + 8 * axis + 3 - tilt);
+            tilt += 1;
+        }
+        axis += 1;
+    }
+    out
+};
+
 /// The vertices of one cell in single precision, four to a register.
 #[derive(Default)]
 struct Cloud {
@@ -317,24 +359,35 @@ impl Cloud {
         }
     }
 
+    /// About how far the vertices reach in each direction.
+    fn measure(&self) -> [f32; 38] {
+        let mut most = [0.0; 38];
+        for (there, back) in OPPOSITE {
+            let [x, y, z] = DIRECTIONS[there].map(|x| f32x4_splat(x as f32));
+            let (mut high, mut low) = (f32x4_splat(f32::NEG_INFINITY), f32x4_splat(f32::INFINITY));
+            for p in &self.points {
+                let reach = f32x4_add(f32x4_add(f32x4_mul(x, p[0]), f32x4_mul(y, p[1])), f32x4_mul(z, p[2]));
+                high = f32x4_pmax(high, reach);
+                low = f32x4_pmin(low, reach);
+            }
+            let high = f32x4_pmax(high, i32x4_shuffle::<2, 3, 0, 1>(high, high));
+            let low = f32x4_pmin(low, i32x4_shuffle::<2, 3, 0, 1>(low, low));
+            most[there] = f32x4_extract_lane::<0>(f32x4_pmax(high, i32x4_shuffle::<1, 0, 3, 2>(high, high)));
+            most[back] = -f32x4_extract_lane::<0>(f32x4_pmin(low, i32x4_shuffle::<1, 0, 3, 2>(low, low)));
+        }
+        most
+    }
+
     /// Adds the vertex that reaches out most in each direction, unless one that was chosen before does nearly as well.
     fn pick_extremes(&self, vertices: &[u32], uvw: &[[f32; 3]], chosen: &mut Vec<u32>) {
         let first = chosen.len();
-        for d in &DIRECTIONS {
+        for (d, most) in DIRECTIONS.iter().zip(self.measure()) {
             let reach_of = |v: u32| {
                 let p = wide(uvw[v as usize]);
                 d[0] * p[0] + d[1] * p[1] + d[2] * p[2]
             };
             let mut best_reach = chosen[first..].iter().fold(f64::NEG_INFINITY, |most, &v| max(most, reach_of(v) + REACH_GAIN));
-            let [x, y, z] = d.map(|x| f32x4_splat(x as f32));
-            let mut most = f32x4_splat(f32::NEG_INFINITY);
-            for p in &self.points {
-                let reach = f32x4_add(f32x4_add(f32x4_mul(x, p[0]), f32x4_mul(y, p[1])), f32x4_mul(z, p[2]));
-                most = f32x4_pmax(most, reach);
-            }
-            let most = f32x4_pmax(most, i32x4_shuffle::<2, 3, 0, 1>(most, most));
-            let most = f32x4_pmax(most, i32x4_shuffle::<1, 0, 3, 2>(most, most));
-            if (f32x4_extract_lane::<0>(most) as f64) < best_reach - ROUGH {
+            if (most as f64) < best_reach - ROUGH {
                 continue;
             }
             let mut best = None;

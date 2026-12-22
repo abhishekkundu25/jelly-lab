@@ -66,6 +66,9 @@ unsafe fn read_near<'a>(w: &World) -> impl Iterator<Item = Near<'a>> + Clone + u
     }
 }
 
+/// Rings hardly ever have more triangles than this.
+const MOST_REMEMBERED: usize = 16;
+
 fn hash(i: i32, j: i32, k: i32) -> usize {
     (i.wrapping_mul(73856093) ^ j.wrapping_mul(19349663) ^ k.wrapping_mul(83492791)) as u32 as usize & (HASH_SIZE - 1)
 }
@@ -374,10 +377,16 @@ impl Search<'_> {
             let mut triangle = 0;
             let mut corners = [0; 3];
             let mut hub = self.seamless(other, near);
+            // Squared distances of the ring that was measured last.
+            let mut measured = (NONE, [0.0; MOST_REMEMBERED]);
             for _ in 0..4 {
                 let mut improved = false;
-                for &t in self.ring(other, hub) {
+                measured.0 = hub;
+                for (i, &t) in self.ring(other, hub).iter().enumerate() {
                     let closest = self.measure(other, t, p);
+                    if i < MOST_REMEMBERED {
+                        measured.1[i] = closest.distance;
+                    }
                     if closest.distance >= nearest - SAME_POINT {
                         continue;
                     }
@@ -408,8 +417,9 @@ impl Search<'_> {
                     sum = face;
                 }
             } else {
-                for &t in self.ring(other, hub) {
-                    if self.measure(other, t, p).distance > nearest + SAME_POINT {
+                for (i, &t) in self.ring(other, hub).iter().enumerate() {
+                    let distance = if measured.0 == hub && i < MOST_REMEMBERED { measured.1[i] } else { self.measure(other, t, p).distance };
+                    if distance > nearest + SAME_POINT {
                         continue;
                     }
                     let Some(face) = self.face_normal(other, t) else { continue };

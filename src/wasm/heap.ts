@@ -86,8 +86,8 @@ export class Heap {
     return block.byteOffset;
   }
 
-  /** A block with anything in it. */
-  private takeAny<T extends Block>(type: BlockType<T> & { readonly BYTES_PER_ELEMENT: number }, length: number): T {
+  /** A block with anything in it, for those who write all of it before they read it. */
+  takeAny<T extends Block>(type: BlockType<T> & { readonly BYTES_PER_ELEMENT: number }, length: number): T {
     const start = Math.ceil(this.top / ALIGN) * ALIGN;
     this.top = start + length * type.BYTES_PER_ELEMENT;
     if (this.top > this.kernel.memory.buffer.byteLength) this.grow();

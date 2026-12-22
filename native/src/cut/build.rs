@@ -187,9 +187,7 @@ impl<'a> Builder<'a> {
     fn lattice(&self, skin: &Skin) -> Cells {
         let Source { grid, cells: old_cells, node_rest: old_rest, cell_size, .. } = self.source;
         let mut volumes = Volumes::of(grid);
-        for t in &skin.triangles {
-            volumes.add(t.map(|v| skin.rest[v as usize]));
-        }
+        volumes.add(&skin.rest, &skin.triangles);
         let mut cell_fill = volumes.fill(old_cells.len());
         let mut cell: Vec<u32> = Vec::with_capacity(skin.point.len());
         for (&p, &rest) in skin.point.iter().zip(&skin.rest) {

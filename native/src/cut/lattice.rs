@@ -84,12 +84,27 @@ impl Grid {
     }
 }
 
+/// Bit of each axis in a set of axes, and the order in which polygons are split.
 const AXES: [usize; 3] = [0, 2, 1];
+const ALL_AXES: usize = 0b111;
 const MOST_CORNERS: usize = 64;
 type Polygon = [Vector; MOST_CORNERS];
 static mut PENDING: [Polygon; 3] = [[[0.0; 3]; MOST_CORNERS]; 3];
 static mut LOWER: [Polygon; 3] = [[[0.0; 3]; MOST_CORNERS]; 3];
 static mut UPPER: Polygon = [[0.0; 3]; MOST_CORNERS];
+
+struct Corner {
+    /// In cells from the origin of the grid.
+    at: Vector,
+    cube: u32,
+}
+
+const UNCLEAR: u32 = 1 << 31;
+
+#[inline(always)]
+fn axes_of(cube: u32) -> [usize; 3] {
+    [cube & 255, cube >> 8 & 255, cube >> 16].map(|x| x as usize)
+}
 
 /// Exact jelly volume in every cube, as a fraction of the cube. Triangles are clipped to cubes; each part adds the
 /// volume below it inside its own cube, and its full column to all cubes underneath.
@@ -104,23 +119,80 @@ impl Volumes<'_> {
         Volumes { grid, sums: vec![[0.0; 2]; grid.cell_at.len()] }
     }
 
-    #[inline(always)]
-    pub fn add(&mut self, corners: [[f32; 3]; 3]) {
+    pub fn add(&mut self, rest: &[[f32; 3]], triangles: &[[u32; 3]]) {
         let scale = 1.0 / self.grid.cell_size;
         let origin = self.grid.origin;
-        let triangle = corners.map(|p| -> Vector { core::array::from_fn(|k| (p[k] as f64 - origin[k]) * scale) });
-        let is_whole = (0..3).all(|k| {
-            let (a, b, c) = (triangle[0][k], triangle[1][k], triangle[2][k]);
-            floor(min(min(a, b), c)) + 1.0 >= max(max(a, b), c)
-        });
-        if is_whole {
-            self.add_part(&triangle);
-        } else {
-            self.split(0, &triangle);
+        let corners: Vec<Corner> = rest.iter().map(|p| {
+            let at: Vector = core::array::from_fn(|k| (p[k] as f64 - origin[k]) * scale);
+            Corner { at, cube: self.cube_of(at) }
+        }).collect();
+        for t in triangles {
+            let [a, b, c] = t.map(|v| &corners[v as usize]);
+            let triangle = [a.at, b.at, c.at];
+            let differ = (a.cube ^ b.cube) | (a.cube ^ c.cube);
+            if (a.cube | b.cube | c.cube) & UNCLEAR != 0 {
+                self.split(0, &triangle, ALL_AXES);
+            } else if differ == 0 {
+                self.add_to(axes_of(a.cube), &triangle);
+            } else {
+                let crossed = (differ & 255 != 0) as usize | ((differ & 255 << 8 != 0) as usize) << 1 | ((differ >> 16 != 0) as usize) << 2;
+                let (low, high) = (a.cube.min(b.cube).min(c.cube), a.cube.max(b.cube).max(c.cube));
+                match (crossed, high - low) {
+                    (1, 1) => self.halve::<0>(&triangle, low, high),
+                    (2, 0x100) => self.halve::<1>(&triangle, low, high),
+                    (4, 0x10000) => self.halve::<2>(&triangle, low, high),
+                    _ => self.split(0, &triangle, crossed),
+                }
+            }
         }
     }
 
+    /// The same as `split` for a triangle in two cubes that are neighbours along one axis, which most others are.
     #[inline(always)]
+    fn halve<const AXIS: usize>(&mut self, triangle: &[Vector; 3], low: u32, high: u32) {
+        let plane = axes_of(high)[AXIS] as f64;
+        let (mut below, mut above) = ([[0.0; 3]; 4], [[0.0; 3]; 4]);
+        let (mut below_count, mut above_count) = (0, 0);
+        for i in 0..3 {
+            let (a, b) = (triangle[i], triangle[if i == 2 { 0 } else { i + 1 }]);
+            let (da, db) = (a[AXIS] - plane, b[AXIS] - plane);
+            if da <= 0.0 {
+                below[below_count & 3] = a;
+                below_count += 1;
+            } else {
+                above[above_count & 3] = a;
+                above_count += 1;
+            }
+            if da * db < 0.0 {
+                let t = da / (da - db);
+                let mut p: Vector = core::array::from_fn(|k| a[k] + t * (b[k] - a[k]));
+                p[AXIS] = plane;
+                below[below_count & 3] = p;
+                below_count += 1;
+                above[above_count & 3] = p;
+                above_count += 1;
+            }
+        }
+        for (cube, polygon, count) in [(low, &below, below_count), (high, &above, above_count)] {
+            if count == 3 { self.add_to(axes_of(cube), &polygon[..3]) } else { self.add_to(axes_of(cube), polygon) }
+        }
+    }
+
+    /// The cube around a point, in a byte per axis, or `UNCLEAR` where rounding could make it another one.
+    #[inline(always)]
+    fn cube_of(&self, at: Vector) -> u32 {
+        let mut cube = 0;
+        for k in 0..3 {
+            let low = floor(at[k]);
+            let within = at[k] - low;
+            if !(low >= 0.0 && low < min(256.0, self.grid.size[k] as f64) && within > 1e-6 && within < 1.0 - 1e-6) {
+                return UNCLEAR;
+            }
+            cube |= (low as u32) << (8 * k);
+        }
+        cube
+    }
+
     fn add_part(&mut self, polygon: &[Vector]) {
         let mut middle = [0.0; 3];
         for p in polygon {
@@ -130,7 +202,12 @@ impl Volumes<'_> {
         }
         let size = self.grid.size;
         let count = polygon.len() as f64;
-        let [i, j, k]: [usize; 3] = core::array::from_fn(|k| min((size[k] - 1) as f64, max(0.0, floor(middle[k] / count))) as usize);
+        self.add_to(core::array::from_fn(|k| min((size[k] - 1) as f64, max(0.0, floor(middle[k] / count))) as usize), polygon);
+    }
+
+    #[inline(always)]
+    fn add_to(&mut self, [i, j, k]: [usize; 3], polygon: &[Vector]) {
+        let size = self.grid.size;
         let [volume, area] = &mut self.sums[i + size[0] * (j + size[1] * k)];
         let a = polygon[0];
         for t in 1..polygon.len() - 1 {
@@ -141,7 +218,11 @@ impl Volumes<'_> {
         }
     }
 
-    fn split(&mut self, level: usize, polygon: &[Vector]) {
+    /// Splits a polygon at the sides of the cubes, for each axis that is in the set.
+    fn split(&mut self, mut level: usize, polygon: &[Vector], axes: usize) {
+        while level < 3 && axes >> AXES[level] & 1 == 0 {
+            level += 1;
+        }
         if level == 3 {
             return self.add_part(polygon);
         }
@@ -157,7 +238,7 @@ impl Volumes<'_> {
         }
         let first = floor(low) + 1.0;
         if first >= high {
-            return self.split(level + 1, polygon);
+            return self.split(level + 1, polygon, axes);
         }
         // Each level has buffers of its own, and nothing else runs in between.
         let (rest, below, upper) = unsafe { (&mut *(&raw mut PENDING[level]), &mut *(&raw mut LOWER[level]), &mut *(&raw mut UPPER)) };
@@ -190,12 +271,12 @@ impl Volumes<'_> {
             rest[..upper_count].copy_from_slice(&upper[..upper_count]);
             rest_count = upper_count;
             if below_count > 2 {
-                self.split(level + 1, &below[..below_count]);
+                self.split(level + 1, &below[..below_count], axes);
             }
             plane += 1.0;
         }
         if rest_count > 2 {
-            self.split(level + 1, &rest[..rest_count]);
+            self.split(level + 1, &rest[..rest_count], axes);
         }
     }
 
