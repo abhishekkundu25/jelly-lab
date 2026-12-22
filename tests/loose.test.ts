@@ -47,6 +47,18 @@ class Scene {
     return sum;
   }
 
+  /** How fast it goes and how much it spins around its middle, both for a mass of 1. */
+  get motion(): { speed: THREE.Vector3; spin: THREE.Vector3 } {
+    const { count, volume, total } = this.loose, shot = this.loose.save(), { middle } = this;
+    const speed = new THREE.Vector3(), spin = new THREE.Vector3(), v = new THREE.Vector3(), from = new THREE.Vector3();
+    for (let i = 0; i < count; i++) {
+      v.fromArray(shot, 8 * i + 3).multiplyScalar((2e-3 * volume[i]!) / total);
+      speed.add(v);
+      spin.add(from.fromArray(this.loose.place, 3 * i).sub(middle).cross(v));
+    }
+    return { speed, spin };
+  }
+
   /** How much longer it is along x than along z. */
   get length(): number {
     const { count, place } = this.loose, { x, z } = this.middle;
@@ -103,6 +115,20 @@ describe("under weight", () => {
     const scene = new Scene(WEIGHT).fill(ball(0.2), kind), all = scene.volume;
     for (let i = 0; i < 8; i++) expect(scene.run(0.5).volume).toBeCloseTo(all, 5);
     expect(scene.loose.count).toBe(0);
+  });
+
+  test.each(EACH)("%s that flies keeps its spin and only falls, however its thickness shapes it", (_, kind) => {
+    for (const radius of [0.18, 0.34]) {
+      const scene = new Scene(WEIGHT), long = ball(radius, 0, 3, 0, 1.6);
+      // It turns, and one half goes past the other.
+      for (let x = -1; x < 1; x += GAP)
+        for (let y = 2; y < 4; y += GAP)
+          for (let z = -1; z < 1; z += GAP) if (long(x, y, z)) scene.loose.add(kind, PARTICLE, x, y, z, 12 - 4 * y, 4 * x + (x > 0 ? 3 : 0), 0);
+      const before = scene.motion, after = scene.run(0.2).motion;
+      expect(before.spin.length()).toBeGreaterThan(0.2);
+      expect(after.spin.distanceTo(before.spin)).toBeLessThan(0.002);
+      expect(after.speed.sub(before.speed).distanceTo(new THREE.Vector3(0, -0.2 * WEIGHT, 0))).toBeLessThan(0.005);
+    }
   });
 
   test("thick liquid runs down a jelly later than thin liquid, and none stays on it", () => {

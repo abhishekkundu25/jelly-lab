@@ -27,7 +27,7 @@ A ray through jelly needs the mean colour along its way. The colours lie in eigh
 
 `native/loose` is a small WebAssembly module of its own (`node native/loose/build.mjs`). It moves up to 4096 particles by smoothed particle hydrodynamics:
 
-- Thickness is a drag between neighbours, solved for the end of the step, so honey needs no shorter steps than syrup. Pressure keeps the density from growing, and starts from that of the last step, which lets a full pocket stand still.
+- Thickness is a drag between neighbours, solved for the end of the step, so honey needs no shorter steps than syrup. Thick liquid moves in lumps, so each round of the solution also finds how lumps about four particles wide move (`lumps.rs`). That takes 3 to 5 rounds instead of 8 to 14. What is left of the error never pushes or turns a drop that flies. Pressure keeps the density from growing, and starts from that of the last step, which lets a full pocket stand still.
 - Particles pull on each other. Without gravity, a coarse grid also finds the area of the surface and makes it smaller, or drops would keep any shape.
 - A wall acts like liquid behind it that moves with it. Each mould is sampled once into a grid of distances. Cuts and pockets stay formulas. Liquid runs inside a pocket whose piece has `takes: false`.
 - Where a thread gets thinner than a particle, a new one goes between two that part, and small ones that meet become one.

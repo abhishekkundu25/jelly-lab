@@ -8,11 +8,13 @@
 
 mod kernel;
 mod lane;
+mod lumps;
 mod motion;
 mod pairs;
 mod rest;
 mod tension;
 mod thread;
+mod turn;
 mod walls;
 mod world;
 
@@ -157,7 +159,8 @@ pub extern "C" fn step(count: usize, solids: usize, dt: f32, weight: f32) -> usi
             }
         }
         // Among many, those near each other are about the same a moment later. The few new ones only just touch.
-        if s == 0 || w.count != listed || w.count < MANY || fastest * h > FARTHEST {
+        let anew = s == 0 || w.count != listed || w.count < MANY || fastest * h > FARTHEST;
+        if anew {
             pairs::find(w);
         }
         if s == 0 && thread::change(w) {
@@ -165,7 +168,7 @@ pub extern "C" fn step(count: usize, solids: usize, dt: f32, weight: f32) -> usi
             pairs::find(w);
         }
         listed = w.count;
-        motion::step(w, h);
+        motion::step(w, h, anew);
         write_places(w);
     }
     for i in 0..w.count {

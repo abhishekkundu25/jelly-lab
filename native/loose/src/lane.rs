@@ -14,6 +14,10 @@ impl V {
         V(f32x4(x, y, z, 0.0))
     }
     #[inline(always)]
+    pub fn all(a: f32) -> V {
+        V(f32x4_splat(a))
+    }
+    #[inline(always)]
     pub fn x(self) -> f32 {
         f32x4_extract_lane::<0>(self.0)
     }
@@ -41,6 +45,15 @@ impl V {
     #[inline(always)]
     pub fn back(self) -> V {
         V(v128_xor(self.0, i32x4(i32::MIN, i32::MIN, i32::MIN, 0)))
+    }
+    /// Lane by lane.
+    #[inline(always)]
+    pub fn by(self, o: V) -> V {
+        V(f32x4_mul(self.0, o.0))
+    }
+    #[inline(always)]
+    pub fn over_one(self) -> V {
+        V(f32x4_div(f32x4_splat(1.0), self.0))
     }
     #[inline(always)]
     pub fn length(self) -> f32 {

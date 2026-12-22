@@ -2,18 +2,21 @@
 
 use crate::kernel::*;
 use crate::lane::{Four, V, sqrt, turn, turn4};
+use crate::lumps::lumps;
 use crate::walls::with;
 use crate::world::*;
 
-/// The most rounds for the thickness, and the part of the error that may be left. What is left makes a thick liquid run a
-/// little faster. A few particles, as in a rope, get more care than thousands do.
-const DRAG_ROUNDS: usize = 40;
-const ENOUGH: f32 = 0.04;
-const DRAG_ROUNDS_BUSY: usize = 14;
-const ENOUGH_BUSY: f32 = 0.1;
-const BUSY: usize = 1200;
+/// The most rounds for the thickness, and the error that may be left, as a speed. A few particles, as in a rope, get more
+/// care than thousands do.
+const DRAG_ROUNDS: usize = 20;
+const ENOUGH: f32 = 0.03;
+const DRAG_ROUNDS_BUSY: usize = 8;
+const ENOUGH_BUSY: f32 = 0.15;
+/// Nor more than this part of the error at first, or slow liquid would have no thickness and never rest.
+const PART: f32 = 0.1;
 /// An error that nobody sees, as a speed.
 const UNSEEN: f32 = 0.001;
+const BUSY: usize = 1200;
 /// Rounds for the pressure, and the part of the change that one makes. With more than that the rounds build up.
 const PRESS_ROUNDS: usize = 4;
 const PRESS_STEP: f32 = 0.4;
@@ -55,10 +58,16 @@ macro_rules! each_pair {
     };
 }
 
-pub fn step(w: &mut World, h: f32) {
+/// `anew` tells whether the pairs were just listed. The lumps are found with them, and are good as long as they are.
+pub fn step(w: &mut World, h: f32, anew: bool) {
     unsafe {
-        measure(w);
-        meet_walls(w, h);
+        if anew {
+            lumps().gather(w);
+            measure::<true>(w);
+        } else {
+            measure::<false>(w);
+        }
+        meet_walls(w, h, anew);
         slow(w, h);
         press(w, h);
         go(w, h);
@@ -68,8 +77,9 @@ pub fn step(w: &mut World, h: f32) {
 /// Finds the distances and what follows from them, and the forces of the particles on each other at their speeds now.
 /// This is the largest loop, so it takes four pairs of a particle at once.
 #[inline(never)]
-unsafe fn measure(w: &mut World) {
+unsafe fn measure<const ANEW: bool>(w: &mut World) {
     unsafe {
+        let lumps = lumps();
         // Small drops have to hold together against gravity. Without it, `tension` does most of the work.
         let pull = PULL * if w.weight == 0.0 { 0.4 } else { 1.0 };
         for i in 0..w.count {
@@ -81,6 +91,7 @@ unsafe fn measure(w: &mut World) {
             at!(w.c, i) = V::new(sqrt(10.0 / SLOPE * kind.thick) * m, sqrt(pull * kind.tension) * m, 0.0);
             at!(w.grad, i) = with(V::ZERO, WHOLE * m.min(1.0));
             at!(w.force, i) = V::ZERO;
+            at!(w.alone, i) = V::ZERO;
         }
         let one = Four::all(1.0);
         let slope = Four::all(SLOPE);
@@ -93,6 +104,7 @@ unsafe fn measure(w: &mut World) {
             let [root, glue, ..] = split(at!(w.c, i));
             let mut grad = [Four::all(0.0); 4];
             let mut force = [Four::all(0.0); 4];
+            let mut alone = [Four::all(0.0); 4];
             let end = end as usize;
             while p < end {
                 let js: [usize; 4] = core::array::from_fn(|k| (at!(w.pair, p + k) >> 16) as usize);
@@ -118,16 +130,23 @@ unsafe fn measure(w: &mut World) {
                 // All along `push`, so without its length, which is `slope * q`.
                 let f = mi * mj * (press + other) - glue * their_glue * gap * gap * Four::all(1.0 / SLOPE) - couple * near;
                 let much = [px, py, pz, Four::all(WHOLE) * q * q];
+                let hold = [px * px * couple, py * py * couple, pz * pz * couple, Four::all(0.0)];
                 let pull = [px * f, py * f, pz * f, mi * mj * (slope * q) * (slope * q)];
                 for k in 0..4 {
                     grad[k] = grad[k] + much[k] * mj;
                     force[k] = force[k] + pull[k];
+                    alone[k] = alone[k] + hold[k];
                 }
                 let grads = turn((much[0] * mi).0, (much[1] * mi).0, (much[2] * mi).0, (much[3] * mi).0);
                 let forces = turn4(pull.map(|a| a.0));
+                let holds = turn4(hold.map(|a| a.0));
                 for k in 0..4 {
                     at!(w.grad, js[k]) += V(grads[k]).back();
                     at!(w.force, js[k]) += V(forces[k].0).back();
+                    at!(w.alone, js[k]) += V(holds[k].0);
+                    if ANEW {
+                        lumps.add_pair(i as usize, js[k], V(holds[k].0));
+                    }
                 }
                 p += 4;
             }
@@ -138,14 +157,16 @@ unsafe fn measure(w: &mut World) {
             };
             at!(w.grad, i) += sum(grad);
             at!(w.force, i) += sum(force);
+            at!(w.alone, i) += sum(alone);
         }
     }
 }
 
 /// Adds the walls to the density and the forces, and gets the equations for the speed at the end of the step ready.
 #[inline(never)]
-unsafe fn meet_walls(w: &mut World, h: f32) {
+unsafe fn meet_walls(w: &mut World, h: f32, anew: bool) {
     unsafe {
+        let lumps = lumps();
         let fall = V::new(0.0, -w.weight * h, 0.0);
         for i in 0..w.count {
             let x = at!(w.x, i);
@@ -153,6 +174,7 @@ unsafe fn meet_walls(w: &mut World, h: f32) {
             let m = at!(w.mass, i);
             let v = at!(w.v, i) + fall;
             let mut solid = V::ZERO;
+            let mut hold = V::ZERO;
             let mut force = at!(w.force, i) + at!(w.round, i) * (m * kind.tension);
             for k in 0..WALLS {
                 let Wall { plane, speed } = at!(w.walls, i)[k];
@@ -168,12 +190,21 @@ unsafe fn meet_walls(w: &mut World, h: f32) {
                 let slide = v - speed;
                 force += (n * (BACK * slope * at!(w.press, i) - pull * kind.tension - (across - along) * n.dot(slide)) - slide * along) * m;
                 at!(w.meets, i)[k] = V(core::arch::wasm32::f32x4(slope, along, across, 1.0));
+                hold += V::all(along) + n.by(n) * (across - along);
             }
             let grad = at!(w.grad, i);
             at!(w.dense, i) = grad.w() + solid.w();
             at!(w.stiff, i) = 1.0 / ((grad + solid).dot(grad + solid * BACK).max(0.0) + at!(w.force, i).w() + 0.5 * SLOPE * SLOPE);
             at!(w.v, i) = v;
             at!(w.a, i) = with(force * h, 0.0);
+            let hold = hold * (h * m);
+            at!(w.alone, i) = (at!(w.alone, i) * h + hold + V::all(m)).over_one();
+            if anew {
+                lumps.add_own(i, m, hold);
+            }
+        }
+        if anew {
+            lumps.close(h);
         }
     }
 }
@@ -214,44 +245,54 @@ unsafe fn apply(w: &mut World, h: f32) {
 }
 
 /// Thickness, by conjugate gradients: neighbours pull on each other along the line between them, which keeps spin as
-/// well as momentum. `a` is what is still wrong, `b` the direction, and `c` the matrix times that. Scaling by more than
-/// the mass would be faster, but what is left of the error would then turn drops that fly.
+/// well as momentum. `a` is what is still wrong, `b` the direction, and `c` the matrix times that, or how each particle
+/// alone would answer to `a`. Together with how the lumps answer, that is near to the real answer, and `a` times it is
+/// near to the square of the error in the speeds.
 #[inline(never)]
 unsafe fn slow(w: &mut World, h: f32) {
     unsafe {
-        let n = w.count;
-        let mut rest = 0.0;
+        let (n, lumps) = (w.count, lumps());
+        let mut mass = 0.0;
         for i in 0..n {
-            let r = at!(w.a, i);
-            let z = r * (1.0 / at!(w.mass, i));
-            at!(w.b, i) = z;
-            rest += r.dot(z);
+            mass += at!(w.mass, i);
+            at!(w.b, i) = V::ZERO;
+            at!(w.c, i) = V::ZERO;
         }
         let (rounds, enough) = if n < BUSY { (DRAG_ROUNDS, ENOUGH) } else { (DRAG_ROUNDS_BUSY, ENOUGH_BUSY) };
-        let enough = (enough * enough * rest).max(UNSEEN * UNSEEN * n as f32);
-        for _ in 0..rounds {
-            if rest <= enough {
+        let mut enough = enough * enough * mass;
+        let (mut rest, mut far) = (f32::INFINITY, 0.0);
+        for round in 0..=rounds {
+            lumps.begin();
+            let mut next = 0.0;
+            for i in 0..n {
+                at!(w.v, i) += at!(w.b, i) * far;
+                let r = at!(w.a, i) - at!(w.c, i) * far;
+                let answer = r.by(at!(w.alone, i));
+                at!(w.a, i) = r;
+                at!(w.c, i) = answer;
+                next += r.dot(answer);
+                lumps.push(i, r);
+            }
+            next += lumps.solve();
+            if round == 0 {
+                enough = enough.min(PART * PART * next).max(UNSEEN * UNSEEN * mass);
+            }
+            if next <= enough || round == rounds {
                 break;
+            }
+            let keep = next / rest;
+            rest = next;
+            for i in 0..n {
+                at!(w.b, i) = at!(w.c, i) + lumps.speed(i) + at!(w.b, i) * keep;
             }
             apply(w, h);
             let mut along = 0.0;
             for i in 0..n {
                 along += at!(w.b, i).dot(at!(w.c, i));
             }
-            let far = rest / along;
-            let mut next = 0.0;
-            for i in 0..n {
-                at!(w.v, i) += at!(w.b, i) * far;
-                let r = at!(w.a, i) - at!(w.c, i) * far;
-                at!(w.a, i) = r;
-                next += r.dot(r) / at!(w.mass, i);
-            }
-            let keep = next / rest;
-            rest = next;
-            for i in 0..n {
-                at!(w.b, i) = at!(w.a, i) * (1.0 / at!(w.mass, i)) + at!(w.b, i) * keep;
-            }
+            far = rest / along;
         }
+        lumps.free_drops(w);
     }
 }
 

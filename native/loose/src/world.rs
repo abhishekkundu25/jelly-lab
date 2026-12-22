@@ -105,6 +105,10 @@ pub struct World {
     pub sx: [f32; MOST + 4],
     pub sy: [f32; MOST + 4],
     pub sz: [f32; MOST + 4],
+
+    // For the thickness.
+    /// How much its neighbours drag it along x, y and z, and then the speed that a force gives it if they stand still.
+    pub alone: [V; MOST],
 }
 
 /// The pairs of one particle, which lie next to each other.
