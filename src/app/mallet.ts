@@ -8,7 +8,7 @@ const RECOVER_TIME = 0.35;
 /** Each round cuts every piece in two. */
 const ROUNDS = 4;
 /** Milliseconds of cutting per frame. The jelly squashes meanwhile and bursts when all cuts are done. */
-const CUT_BUDGET = 7;
+const CUT_BUDGET = 3;
 const SMALLEST = 0.05;
 const BURST = 4;
 

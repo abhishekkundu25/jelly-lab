@@ -10,7 +10,7 @@ import { alike } from "./alike";
 import { areaOf } from "./area";
 import { LightMaps, type Bounds, type LightDetail } from "./lightmaps";
 import { clear, floatTarget, screenMesh, ScreenPass, screenShader, shader, type Uniforms } from "./passes";
-import { Seams } from "./seams";
+import { Seams } from "../geometry/seams";
 import { TimeStone, type StoneVisual } from "./timestone";
 import { Tools, type ToolVisual } from "./tools";
 import tableChunk from "./shaders/table.glsl?raw";

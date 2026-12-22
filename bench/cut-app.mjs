@@ -1,11 +1,10 @@
 // Usage: node bench/cut-app.mjs [--rounds 5] [--mould Pudding] [--only now]
 // Plays the finished app in Chrome: a knife slices a fresh jelly four times, then a mallet smashes a new one. Every load
 // of the page is a new process, so the first slice is as slow as it is for a visitor. Times the work of the main thread
-// per frame, in the same app with four versions of the code that cuts:
+// per frame, in the same app with three versions of the code that cuts:
 // before  the frozen geometry and physics of bench/reference-geometry
 // now     src as it is
-// next    the same, and the renderer takes its seams from src/geometry/seams.ts
-// spread  the same as next, and the knife makes one cut per frame and the mallet spends 1 ms on cuts instead of 7
+// spread  the same, and the knife makes one cut per frame and the mallet spends 1 ms on cuts instead of 3
 import { createReadStream, existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
@@ -22,7 +21,7 @@ const option = (name, fallback) => (args.includes(name) ? args[args.indexOf(name
 const rounds = Number(option("--rounds", 5));
 const mould = option("--mould", "Pudding");
 const only = option("--only", null);
-const variants = only ? only.split(",") : ["before", "now", "next", "spread"];
+const variants = only ? only.split(",") : ["before", "now", "spread"];
 
 /** Times what the app asks of geometry and physics. */
 const CLOCK = `
@@ -69,12 +68,12 @@ async function bundle(variant) {
       resolveId(id, importer) {
         if (id === "virtual:clock") return "\0clock";
         if (importer?.includes("/src/app/") && (id === "../geometry" || id === "../physics")) return `\0timed${id.slice(2)}`;
-        if (importer?.endsWith("/src/render/stage.ts") && id === "./seams") return "\0timed/seams";
+        if (importer?.endsWith("/src/render/stage.ts") && id === "../geometry/seams") return "\0timed/seams";
       },
       transform(code, id) {
         if (variant !== "spread") return;
         const edits = {
-          "/src/app/mallet.ts": ["const CUT_BUDGET = 7;", "const CUT_BUDGET = 1;"],
+          "/src/app/mallet.ts": ["const CUT_BUDGET = 3;", "const CUT_BUDGET = 1;"],
           "/src/app/knife.ts": ["      learned = true;\n    }\n  }", "      learned = true;\n      break;\n    }\n  }"],
         };
         const edit = Object.entries(edits).find(([file]) => id.endsWith(file))?.[1];
@@ -85,7 +84,7 @@ async function bundle(variant) {
       load(id) {
         if (id === "\0clock") return CLOCK;
         if (id === "\0timed/geometry") return GEOMETRY(join(from, "geometry/index.ts"));
-        if (id === "\0timed/seams") return SEAMS(join(root, variant === "next" || variant === "spread" ? "src/geometry/seams.ts" : "src/render/seams.ts"));
+        if (id === "\0timed/seams") return SEAMS(join(root, variant === "before" ? "bench/reference-geometry/seams.ts" : "src/geometry/seams.ts"));
         if (id === "\0timed/physics") return PHYSICS(join(from, "physics/index.ts"));
       },
     }],
