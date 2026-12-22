@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, test } from "vitest";
 import { CORES, coreField } from "../src/geometry/core.ts";
+import { levelAir } from "../src/liquid/air.ts";
 import { thicknessOf } from "../src/liquid/kinds.ts";
 import { GAP, Loose, MOST, PARTICLE } from "../src/liquid/loose.ts";
 import type { Pose } from "../src/liquid/pocket.ts";
@@ -62,7 +63,7 @@ function cube(cut: number, takes = false): Solid {
   const middle = new THREE.Vector3(0, 0.7, 0), pose: Pose = { place: middle, turn: new THREE.Matrix3(), back: new THREE.Matrix3(), middle };
   const side = { normal: new THREE.Vector3(0, 1, 0), reach: cut };
   const openings = [{ key: 1, points: new Float32Array(3), middle: [0, cut, 0] as const, side }];
-  const pocket = { mould: "cube" as const, liquid: "honey", points: new Float32Array(3), openings, sides: [side], volume: 0, leanX: 0, leanZ: 0, swingX: 0, swingZ: 0 };
+  const pocket = { mould: "cube" as const, liquid: "honey", points: new Float32Array(3), openings, sides: [side], volume: 0, air: levelAir() };
   return { pocket, pose, last: pose, took: FRAME, reach: 1.5, takes };
 }
 const inCore: Inside = (x, y, z) => coreField(CORES.cube)(x, y, z) < -0.4 * GAP;

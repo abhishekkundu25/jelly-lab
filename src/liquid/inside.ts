@@ -5,7 +5,7 @@ import type { Pocket, Pose } from "./pocket";
 import { aboveSurface, type Surface } from "./air";
 
 /** Edge of the cells, and how far the kernel of a particle reaches. */
-const CELL = 0.08, WIDE = 0.17;
+const CELL = 0.08, WIDE = 0.14;
 /** The integral of (1 - r²)³ over a ball of radius 1. */
 const KERNEL = 0.6383;
 /** Less of the kernel than this inside the pocket tells nothing about the liquid there. */
