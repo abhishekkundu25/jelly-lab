@@ -67,6 +67,7 @@ pub unsafe extern "C" fn weigh_contacts(from: usize, to: usize) {
                 let b = *a.contact_weight.add(8 * i + k);
                 let inverse = *a.inv_mass.add(corners[k] as usize);
                 *a.contact_push.add(8 * i + k) = b * inverse;
+                (*a.contact_corner.add(i))[k] = 24 * corners[k];
                 sum += b * b * inverse;
             }
             *a.contact_inverse.add(i) = sum;
@@ -103,7 +104,10 @@ pub unsafe extern "C" fn substeps(count: u32, left: u32, fall: f64, sticky: u32,
             nodes::weld(w);
             contacts::solve_joints(w, dt);
             contacts::solve_tools(w, dt, remaining - dt);
-            contacts::solve_table(w, sticky != 0, dt);
+            // Whatever touches the table for the first time in a frame may be an impact, and those are heard in order.
+            let news = w.bodies().iter().any(|b| b.asleep == 0 && b.since_touch[contacts::TABLE] > 0.0);
+            let table = core::slice::from_raw_parts(if news { w.arrays.table } else { w.arrays.table_order }, w.counts.table as usize);
+            contacts::solve_table(w, table, sticky != 0, dt);
             nodes::weld(w);
             for body in w.bodies().iter().filter(|b| b.asleep == 0) {
                 nodes::find_velocity(w, body, dt);
@@ -147,6 +151,7 @@ pub unsafe extern "C" fn detect_table(span: f64) {
                 surface::detect_table(w, i, span);
             }
         }
+        contacts::schedule_table(w);
     }
 }
 

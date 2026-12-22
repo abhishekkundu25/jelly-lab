@@ -10,15 +10,29 @@ const HANDLE_SPEED: f64 = 40.0;
 pub unsafe fn integrate(w: &World, body: &Body, fall: f64, dt: f64) {
     unsafe {
         let (x, prev, v) = (w.arrays.x, w.arrays.prev, w.arrays.v);
-        let first = body.first_node as usize;
-        let fall = Vec3::new(0.0, fall, 0.0);
-        for i in first..first + body.node_count as usize {
-            let at = Vec3::load(x.add(3 * i));
-            at.store(prev.add(3 * i));
-            if *w.arrays.inv_mass.add(i) == 0.0 {
-                continue;
+        let step = V::splat(dt);
+        // Six doubles are two nodes, and gravity acts on the second and the fifth.
+        let falls = [V::new(0.0, fall), V::new(0.0, 0.0), V::new(fall, 0.0)];
+        let (mut o, end) = (3 * body.first_node as usize, 3 * (body.first_node + body.node_count) as usize);
+        while o + 6 <= end {
+            for (k, fall) in falls.into_iter().enumerate() {
+                let o = o + 2 * k;
+                let at = V::load(x.add(o));
+                at.store(prev.add(o));
+                (at + (V::load(v.add(o)) - fall) * step).store(x.add(o));
             }
-            (at + (Vec3::load(v.add(3 * i)) - fall).scale(dt)).store(x.add(3 * i));
+            o += 6;
+        }
+        if o < end {
+            let at = Vec3::load(x.add(o));
+            at.store(prev.add(o));
+            (at + (Vec3::load(v.add(o)) - Vec3::new(0.0, fall, 0.0)).scale(dt)).store(x.add(o));
+        }
+        // Nodes without any jelly around them stay where they are.
+        for i in body.first_node..body.first_node + body.node_count * (body.loose != 0) as u32 {
+            if *w.arrays.inv_mass.add(i as usize) == 0.0 {
+                Vec3::load(prev.add(3 * i as usize)).store(x.add(3 * i as usize));
+            }
         }
     }
 }

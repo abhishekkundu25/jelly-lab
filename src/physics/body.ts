@@ -27,6 +27,8 @@ export class Body implements BodyState {
   /** Heavy enough to press through a contact, like a whole jelly or half of one. */
   readonly large: boolean;
   readonly nodeMass: Float64Array;
+  /** Whether some node belongs to no cell. */
+  readonly loose: boolean;
   readonly cellVolume: Float64Array;
   /** Surface vertices used as contact points. The first `sparseContacts` of them are well spread. */
   readonly contacts: Uint32Array;
@@ -105,6 +107,7 @@ export class Body implements BodyState {
       mass += this.nodeMass[i];
     }
     this.mass = mass;
+    this.loose = this.nodeMass.includes(0);
 
     const triangleCount = surface.indices.length / 3;
     const corners = surface.indices;

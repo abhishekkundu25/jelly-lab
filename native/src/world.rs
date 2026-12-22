@@ -4,6 +4,7 @@
 use crate::cells::Pair;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Arrays {
     pub x: *mut f64,
     pub prev: *mut f64,
@@ -19,6 +20,8 @@ pub struct Arrays {
     pub bodies: *mut Body,
     pub contact_cell: *const u32,
     pub contact_weight: *const f64,
+    /// Where the corners of each contact point are in the arrays of nodes, in bytes.
+    pub contact_corner: *mut [u32; 8],
     pub contact_push: *mut f64,
     pub contact_inverse: *mut f64,
     pub contact_rest_normal: *const f64,
@@ -29,6 +32,12 @@ pub struct Arrays {
     pub table_anchor: *mut f64,
     pub table_grip: *mut f64,
     pub table: *mut Standing,
+    /// The same contacts, level by level.
+    pub table_order: *mut Standing,
+    /// Room for `schedule_table`: one per node and two times one per contact.
+    pub node_level: *mut u32,
+    pub table_level: *mut u32,
+    pub level_start: *mut u32,
     pub last_load: *mut f64,
     pub joints: *mut Joint,
     pub tools: *const Tool,
@@ -49,6 +58,9 @@ pub struct Body {
     pub contact_count: u32,
     pub asleep: u32,
     pub large: u32,
+    /// Whether some node has no mass.
+    pub loose: u32,
+    unused: u32,
     pub welded: f64,
     pub slick: f64,
     pub seal: f64,

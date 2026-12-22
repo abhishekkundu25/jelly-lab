@@ -8,16 +8,16 @@ const EMPTY_DRAG = 0.01;
 /** The arrays that the kernel uses, in the order of `Arrays` in native/src/world.rs. */
 const ARRAYS = [
   "x", "prev", "v", "invMass", "cells", "cellVolume", "cellDrag", "cellScale", "gradient", "creep", "pairs", "bodies",
-  "contactCell", "contactWeight", "contactPush", "contactInverse", "contactRestNormal", "contactPoint", "contactNormal", "contactArea",
-  "tableLoad", "tableAnchor", "tableGrip", "table", "lastLoad", "joints", "tools", "touches", "clusterStart", "clusterNode", "grabs", "held",
+  "contactCell", "contactWeight", "contactCorner", "contactPush", "contactInverse", "contactRestNormal", "contactPoint", "contactNormal", "contactArea",
+  "tableLoad", "tableAnchor", "tableGrip", "table", "tableOrder", "nodeLevel", "tableLevel", "levelStart", "lastLoad", "joints", "tools", "touches", "clusterStart", "clusterNode", "grabs", "held",
 ] as const satisfies (keyof Pool)[];
 
 /** Lengths of the lists that change during a frame, in the order of `Counts` in native/src/world.rs. */
 const COUNTS = ["pairs", "bodies", "table", "joints", "touches", "clusters", "grabs"] as const;
 
 /** Doubles per record of `Body` in native/src/world.rs, and where its first double is. */
-const BODY_SIZE = 23;
-const BODY_NUMBERS = 4;
+const BODY_SIZE = 24;
+const BODY_NUMBERS = 5;
 
 /**
  * Dynamic state of all bodies in contiguous double precision arrays, in memory shared with the compiled
@@ -49,6 +49,8 @@ export class Pool {
 
   contactCell = new Uint32Array(0);
   contactWeight = new Float64Array(0);
+  /** Byte offsets of the corners in the arrays of nodes. */
+  contactCorner = new Uint32Array(0);
   /** Weight times inverse mass of each corner, and the inverse mass of the point itself. */
   contactPush = new Float64Array(0);
   contactInverse = new Float64Array(0);
@@ -65,6 +67,10 @@ export class Pool {
 
   /** Records and lists for the kernel. native/src/world.rs has their fields. */
   table = new Uint32Array(0);
+  tableOrder = new Uint32Array(0);
+  nodeLevel = new Uint32Array(0);
+  tableLevel = new Uint32Array(0);
+  levelStart = new Uint32Array(0);
   lastLoad = new Float64Array(0);
   joints = new Float64Array(0);
   tools = new Float64Array(0);
@@ -114,6 +120,7 @@ export class Pool {
     this.creep = floats(6 * cells);
     this.contactCell = words(contacts);
     this.contactWeight = floats(8 * contacts);
+    this.contactCorner = words(8 * contacts);
     this.contactPush = floats(8 * contacts);
     this.contactInverse = floats(contacts);
     this.contactRestNormal = floats(3 * contacts);
@@ -124,6 +131,10 @@ export class Pool {
     this.contactArea = floats(contacts);
     this.tableGrip = floats(contacts);
     this.table = words(2 * contacts);
+    this.tableOrder = words(2 * contacts);
+    this.nodeLevel = words(nodes);
+    this.tableLevel = words(contacts);
+    this.levelStart = words(contacts);
     this.bodies = floats(BODY_SIZE * bodies.length);
     // In the worst case no two cells can share a pair.
     this.order = words(2 * cells);
@@ -231,7 +242,7 @@ export class Pool {
     this.setCount("bodies", bodies.length);
     for (const body of bodies) {
       const at = BODY_SIZE * body.index;
-      words.set([body.firstNode, body.nodeCount, body.firstCell, body.cellCount, body.firstContact, body.contacts.length, +body.asleep, +body.large], 2 * at);
+      words.set([body.firstNode, body.nodeCount, body.firstCell, body.cellCount, body.firstContact, body.contacts.length, +body.asleep, +body.large, +body.loose], 2 * at);
       let to = at + BODY_NUMBERS;
       for (const value of [+body.welded, body.slick, body.seal, body.seal ** 4, body.topSpeed, body.spread]) numbers[to++] = value;
       for (const list of [body.drift, body.low, body.high, body.sinceTouch]) for (let k = 0; k < 3; k++) numbers[to++] = list[k];

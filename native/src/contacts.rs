@@ -2,7 +2,7 @@
 //! bench/reference/physics/contacts.ts, operation by operation. Read that file for the reasons.
 
 use crate::lane::{V, Vec3, max, min, sqrt};
-use crate::world::{Body, World, impact};
+use crate::world::{Body, Standing, World, impact};
 
 const TABLE_STATIC: f64 = 0.7;
 const TABLE_KINETIC: f64 = 0.35;
@@ -49,7 +49,7 @@ const IMPACT_SPEED: f64 = 1.2;
 const IMPACT_INTERVAL: f64 = 0.15;
 const TOUCH_MEMORY: f64 = 0.1;
 
-const TABLE: usize = 0;
+pub const TABLE: usize = 0;
 const JELLY: usize = 1;
 const TOOL: usize = 2;
 
@@ -100,76 +100,136 @@ unsafe fn apply(w: &World, corners: &[u32; 8], weights: *const f64, f: Vec3) {
     }
 }
 
-pub unsafe fn solve_table(w: &World, sticky: bool, dt: f64) {
+/// Sorts the contacts with the table so that neighbours in the list seldom wait for each other, while all
+/// contacts that share a node keep their order. See `levelsOf` in src/physics/schedule.ts.
+pub unsafe fn schedule_table(w: &World) {
     unsafe {
-        let a = &w.arrays;
+        let a = w.arrays;
+        let table = core::slice::from_raw_parts(a.table, w.counts.table as usize);
+        let nodes_of = |at: &Standing| w.corners(*a.contact_cell.add(at.contact as usize)).iter().map(|&n| a.node_level.add(n as usize));
+        for at in table {
+            for level in nodes_of(at) {
+                *level = 0;
+            }
+        }
+        // `level_start` holds the size of each level at first.
+        let mut levels = 0;
+        for (i, at) in table.iter().enumerate() {
+            let level = nodes_of(at).fold(0, |most, level| most.max(*level));
+            for next in nodes_of(at) {
+                *next = level + 1;
+            }
+            *a.table_level.add(i) = level;
+            if level == levels {
+                *a.level_start.add(level as usize) = 0;
+                levels += 1;
+            }
+            *a.level_start.add(level as usize) += 1;
+        }
+        let mut start = 0;
+        for level in 0..levels as usize {
+            start += core::mem::replace(&mut *a.level_start.add(level), start);
+        }
+        for (i, at) in table.iter().enumerate() {
+            let next = &mut *a.level_start.add(*a.table_level.add(i) as usize);
+            *a.table_order.add(*next as usize) = *at;
+            *next += 1;
+        }
+    }
+}
+
+pub unsafe fn solve_table(w: &World, table: &[Standing], sticky: bool, dt: f64) {
+    unsafe {
+        // A copy, so that no store below can make the compiler load the addresses again.
+        let a = w.arrays;
         let bodies = w.bodies();
-        for i in 0..w.counts.table as usize {
-            let at = *a.table.add(i);
+        // Numbers live in the first lane of a register, where `Math.max` is a single instruction.
+        let number = V::splat;
+        let (zero, one, step) = (number(0.0), number(1.0), number(dt));
+        for at in table {
             let id = at.contact as usize;
             let body = &bodies[at.body as usize];
-            let corners = w.corners(*a.contact_cell.add(id));
+            let corners = &*a.contact_corner.add(id);
+            let node = |of: *mut f64, k: usize| (of as *mut u8).add(corners[k] as usize) as *mut f64;
             let weights = a.contact_weight.add(8 * id);
-            // The point now and before, blended from the corners.
-            let (mut p, mut q, mut z) = (V::splat(0.0), V::splat(0.0), V::splat(0.0));
-            for k in 0..8 {
-                let o = 3 * corners[k] as usize;
-                let b = V::load_splat(weights.add(k));
-                p += b * V::load(a.x.add(o));
-                q += b * V::load(a.prev.add(o));
-                z += b * V::gather(a.x.add(o + 2), a.prev.add(o + 2));
+            // The point now, and how high it was before.
+            let (mut p, mut z_was) = (zero, zero);
+            for k in 0..4 {
+                let two = V::load(weights.add(2 * k));
+                for (k, b) in [(2 * k, two.firsts(two)), (2 * k + 1, two.seconds(two))] {
+                    let x = node(a.x, k);
+                    p += b * V::load(x);
+                    z_was += b * V::load_first(x.add(2)).firsts(V::load(node(a.prev, k).add(1)));
+                }
             }
-            let (px, y, pz) = (p.first(), p.second(), z.first());
-            let (qx, qy, qz) = (q.first(), q.second(), z.second());
-            let grip = &mut *a.table_grip.add(id);
-            let load = &mut *a.table_load.add(id);
-            let anchor = &mut *(a.table_anchor.add(2 * id) as *mut [f64; 2]);
-            if y > (if *grip > 0.0 { FILM } else { TOUCHING }) {
+            let y = p.seconds(p);
+            let was = z_was.seconds(z_was);
+            let grip = a.table_grip.add(id);
+            let load = a.table_load.add(id);
+            let anchor = a.table_anchor.add(2 * id);
+            if y.first() > (if *grip > 0.0 { FILM } else { TOUCHING }) {
                 *grip = 0.0;
                 *load = 0.0;
-                anchor[0] = f64::NAN;
+                *anchor = f64::NAN;
                 continue;
             }
-            let inverse = *a.contact_inverse.add(id);
-            let area = *a.contact_area.add(id);
-            let mut depth = max(0.0, min(-y, max(0.0, qy - y) + TABLE_RECOVERY * dt));
+            let inverse = V::load_first(a.contact_inverse.add(id));
+            let area = V::load_first(a.contact_area.add(id));
+            let mut held = V::load_first(grip);
             if !sticky {
-                *grip = 0.0;
-            } else if y <= TOUCHING {
+                held = zero;
+            } else if y.first() <= TOUCHING {
                 if body.welded == 0.0 {
-                    *grip = min(1.0, *grip + dt / FILM_TIME);
+                    held = one.min(held + number(dt / FILM_TIME));
                 }
             } else {
-                *grip = max(0.0, *grip - dt / PEEL_TIME);
+                held = zero.max(held - number(dt / PEEL_TIME));
             }
-            let rise = y - max(0.0, qy);
-            if rise > 0.0 {
-                let open = 1.0 - max(0.0, y) / FILM;
-                let hold = SUCTION * body.seal * *grip * (open * open) * area * inverse * dt;
-                depth = -min((rise * hold) / (1.0 + hold), SUCTION_LIMIT * body.seal * area * inverse * dt * dt);
+            let mut depth = zero.max((-y).min(zero.max(was - y) + number(TABLE_RECOVERY * dt)));
+            let rise = y - zero.max(was);
+            if rise.first() > 0.0 {
+                let seal = V::load_first(&body.seal);
+                let open = one - zero.max(y) / number(FILM);
+                let hold = number(SUCTION) * seal * held * (open * open) * area * inverse * step;
+                depth = -((rise * hold) / (one + hold)).min(number(SUCTION_LIMIT) * seal * area * inverse * step * step);
             }
-            *load += (depth.abs() - *load) * LOAD_BLEND;
-            if anchor[0].is_nan() {
-                *anchor = [qx, qz];
+            let bearing = V::load_first(load);
+            let bearing = bearing + (depth.abs() - bearing) * number(LOAD_BLEND);
+            bearing.store_first(load);
+            if (*anchor).is_nan() {
+                let q = blend(a.prev, w.corners(*a.contact_cell.add(id)), weights);
+                q.xy.firsts(q.z).store(anchor);
             }
-            let (sx, sz) = (px - anchor[0], pz - anchor[1]);
-            let slide = sqrt(sx * sx + sz * sz);
-            let wet = if body.slick > 0.0 { SLICK } else { 1.0 };
-            let tack = TACK * body.seal4 * *grip * area * inverse * dt * dt;
-            let hold = if slide <= tack { 1.0 } else { friction(slide, *load + tack / TABLE_KINETIC, wet * TABLE_STATIC, wet * TABLE_KINETIC) };
-            if hold < 1.0 {
-                *grip = max(0.0, *grip - (slide * (1.0 - hold)) / SLIP);
-                *anchor = [px - sx * hold, pz - sz * hold];
+            let spot = p.firsts(z_was);
+            let s = spot - V::load(anchor);
+            let square = s * s;
+            let slide = (square + square.seconds(square)).sqrt();
+            let tack = number(TACK) * V::load_first(&body.seal4) * held * area * inverse * step * step;
+            let mut hold = one;
+            if !(slide.first() <= tack.first()) {
+                let wet = if body.slick > 0.0 { SLICK } else { 1.0 };
+                let bears = bearing + tack / number(TABLE_KINETIC);
+                hold = number(friction(slide.first(), bears.first(), wet * TABLE_STATIC, wet * TABLE_KINETIC));
+                if hold.first() < 1.0 {
+                    held = zero.max(held - (slide * (one - hold)) / number(SLIP));
+                    (spot - s * hold).store(anchor);
+                }
             }
-            let f = Vec3::new((-sx * hold) / inverse, depth / inverse, (-sz * hold) / inverse);
+            held.store_first(grip);
+            let across = (-s * hold.firsts(hold)) / inverse.firsts(inverse);
+            let (xy, z) = (across.firsts(depth / inverse), across.seconds(across));
             let push = a.contact_push.add(8 * id);
-            for k in 0..8 {
-                let x = a.x.add(3 * corners[k] as usize);
-                (Vec3::load(x) + f.scale(*push.add(k))).store(x);
+            for k in 0..4 {
+                let two = V::load(push.add(2 * k));
+                for (k, b) in [(2 * k, two.firsts(two)), (2 * k + 1, two.seconds(two))] {
+                    let x = node(a.x, k);
+                    (V::load(x) + b * xy).store(x);
+                    (V::load_first(x.add(2)) + b * z).store_first(x.add(2));
+                }
             }
             if body.since_touch[TABLE] > 0.0 {
                 let point = a.contact_point.add(3 * id);
-                record(bodies, at.body, TABLE, (qy - y) / dt, *point, 0.0, *point.add(2));
+                record(bodies, at.body, TABLE, ((was - y) / step).first(), *point, 0.0, *point.add(2));
             }
         }
     }

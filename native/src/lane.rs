@@ -37,6 +37,10 @@ impl V {
         V(f64x2_pmax(other.0, self.0))
     }
     #[inline(always)]
+    pub fn abs(self) -> V {
+        V(f64x2_abs(self.0))
+    }
+    #[inline(always)]
     pub fn sqrt(self) -> V {
         V(f64x2_sqrt(self.0))
     }
@@ -66,6 +70,15 @@ impl V {
     #[inline(always)]
     pub unsafe fn load_splat(from: *const f64) -> V {
         unsafe { V(v128_load64_splat(from as *const u64)) }
+    }
+    /// One double in the first lane.
+    #[inline(always)]
+    pub unsafe fn load_first(from: *const f64) -> V {
+        unsafe { V(v128_load64_zero(from as *const u64)) }
+    }
+    #[inline(always)]
+    pub unsafe fn store_first(self, to: *mut f64) {
+        unsafe { v128_store64_lane::<0>(self.0, to as *mut u64) }
     }
     /// One double from each address.
     #[inline(always)]

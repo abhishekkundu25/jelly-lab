@@ -1,34 +1,49 @@
-// Usage: node bench/run.ts [scenario ...] [--rounds 3]
-// Times the solver in src against the frozen reference on the same scripts, and measures how far the jelly differs.
+// Usage: node bench/run.ts [scene ...] [--rounds 9] [--fresh] [--holdout]
+// Times the solver in src against the frozen reference on the same scripts, and checks that the jelly is the same.
+// Whole runs of both alternate in random order. With --fresh every run gets a process of its own.
+import { spawnSync } from "node:child_process";
+import { cpus } from "node:os";
+import { fileURLToPath } from "node:url";
 import type { BodyState, Physics } from "../src/core/types.ts";
 import { deformSurface } from "../src/geometry/index.ts";
 import { createPhysics } from "../src/physics/index.ts";
 import { deformSurface as referenceDeform } from "./reference/deform.ts";
 import { createPhysics as createReference } from "./reference/physics/index.ts";
+import { HOLDOUT } from "./holdout.ts";
 import { takeTurn } from "./lock.ts";
 import { FRAME, SCENARIOS, type Scenario } from "./scenarios.ts";
 
-const args = process.argv.slice(2);
-const flag = args.indexOf("--rounds");
-const rounds = flag < 0 ? 3 : Number(args.splice(flag, 2)[1]);
+/** Substeps of the solver per frame of a scenario. */
+const SUBSTEPS = 12;
 
-interface Run {
-  /** Milliseconds per frame in `step`, and in deforming the surfaces of all moving bodies. */
-  readonly step: Float64Array;
-  readonly deform: Float64Array;
-  /** Node positions of all bodies after each frame. */
-  readonly track: Float32Array[][];
-  readonly cells: number;
+const ENGINES = {
+  reference: { create: createReference, deform: referenceDeform },
+  now: { create: createPhysics, deform: deformSurface },
+};
+type Engine = keyof typeof ENGINES;
+
+const args = process.argv.slice(2);
+const flag = (name: string) => args.includes(name) && args.splice(args.indexOf(name), 1).length > 0;
+const option = (name: string) => (args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : undefined);
+const rounds = Number(option("--rounds") ?? 9);
+/** Set in the processes that --fresh starts: which engine to time. */
+const only = option("--only") as Engine | undefined;
+const fresh = flag("--fresh");
+const holdout = flag("--holdout");
+const scenes = (holdout ? HOLDOUT : SCENARIOS).filter((s) => args.length === 0 || args.includes(s.name));
+
+/** Milliseconds per frame in `step`, and in deforming the surfaces of all moving bodies. */
+interface Times {
+  readonly step: number[];
+  readonly deform: number[];
 }
 
-function play(scenario: Scenario, create: () => Physics, deform: typeof deformSurface, nudge = 0): Run {
+function time(scenario: Scenario, engine: Engine): Times {
+  const { create, deform } = ENGINES[engine];
   const physics = create();
   scenario.setUp(physics);
-  if (nudge) for (const body of physics.bodies.values()) body.velocity[0] += nudge;
-  const step = new Float64Array(scenario.frames), deforming = new Float64Array(scenario.frames);
-  const track: Float32Array[][] = [];
+  const times: Times = { step: [], deform: [] };
   const surfaces = new Map<BodyState, { position: Float32Array; normal: Float32Array }>();
-  let cells = 0;
   for (let f = 0; f < scenario.frames; f++) {
     scenario.act?.(physics, f);
     for (const body of physics.bodies.values()) {
@@ -37,66 +52,93 @@ function play(scenario: Scenario, create: () => Physics, deform: typeof deformSu
     }
     let start = performance.now();
     physics.step(FRAME);
-    step[f] = performance.now() - start;
+    times.step.push(performance.now() - start);
+    const moving = [...physics.bodies.values()].filter((body) => body.velocity.some((v) => v !== 0));
     start = performance.now();
-    cells = 0;
-    for (const body of physics.bodies.values()) {
-      cells += body.shape.lattice.fill.length;
-      if (body.velocity.some((v) => v !== 0)) deform(body.shape, body.position, surfaces.get(body)!);
-    }
-    deforming[f] = performance.now() - start;
-    track.push([...physics.bodies.values()].map((b) => b.position.slice()));
+    for (const body of moving) deform(body.shape, body.position, surfaces.get(body)!);
+    times.deform.push(performance.now() - start);
   }
-  return { step, deform: deforming, track, cells };
+  return times;
 }
 
-/** Root mean square and largest distance between matching nodes, over all frames. */
-function compare(a: Run, b: Run) {
-  let sum = 0, count = 0, worst = 0, exact = true;
-  for (let f = 0; f < a.track.length; f++) {
-    if (a.track[f].length !== b.track[f].length) return { rms: Infinity, worst: Infinity, exact: false };
-    a.track[f].forEach((p, i) => {
-      const q = b.track[f][i];
-      for (let o = 0; o < p.length; o += 3) {
-        const square = (p[o] - q[o]) ** 2 + (p[o + 1] - q[o + 1]) ** 2 + (p[o + 2] - q[o + 2]) ** 2;
-        if (square !== 0) exact = false;
-        sum += square;
-        count++;
-        worst = Math.max(worst, square);
-      }
+function timeFresh(scenario: Scenario, engine: Engine): Times {
+  const child = spawnSync(process.execPath, [
+    fileURLToPath(import.meta.url), scenario.name, "--only", engine, ...(holdout ? ["--holdout"] : []),
+  ], { encoding: "utf8" });
+  if (child.status !== 0) throw new Error(child.stderr);
+  return JSON.parse(child.stdout);
+}
+
+/** What both solvers keep in their pool in the same layout. */
+interface Inside extends Physics {
+  readonly pool: Record<"x" | "v" | "creep", Float64Array>;
+  readonly list: readonly { readonly asleep: boolean; readonly cellCount: number }[];
+}
+
+/** FNV-1a over the bits of the numbers, 32 at a time. */
+function hash(numbers: Float64Array, seed: number): number {
+  let h = seed;
+  for (const word of new Uint32Array(numbers.buffer, numbers.byteOffset, 2 * numbers.length)) h = Math.imul(h ^ word, 16777619);
+  return h >>> 0;
+}
+
+/** Plays both side by side and compares position, velocity, creep strain and events after every frame. */
+function check(scenario: Scenario) {
+  const [a, b] = [createReference(), createPhysics()] as unknown as Inside[];
+  let print = [2166136261, 2166136261];
+  let changed = -1, worst = 0, awake = 0, cells = 0;
+  for (const world of [a, b]) scenario.setUp(world);
+  for (let f = 0; f < scenario.frames; f++) {
+    const events = [a, b].map((world) => {
+      scenario.act?.(world, f);
+      world.step(FRAME);
+      return JSON.stringify([world.drainImpacts(), world.drainTears()]);
     });
+    print = [a, b].map((world, i) => (["x", "v", "creep"] as const).reduce((h, name) => hash(world.pool[name], h), print[i]));
+    if (changed < 0 && (print[0] !== print[1] || events[0] !== events[1])) changed = f;
+    const p = a.pool.x, q = b.pool.x;
+    if (p.length !== q.length) worst = Infinity;
+    else for (let o = 0; o < p.length; o += 3) worst = Math.max(worst, Math.hypot(p[o] - q[o], p[o + 1] - q[o + 1], p[o + 2] - q[o + 2]));
+    cells = a.list.reduce((sum, body) => sum + body.cellCount, 0);
+    awake += a.list.reduce((sum, body) => sum + (body.asleep ? 0 : body.cellCount), 0);
   }
-  return { rms: Math.sqrt(sum / count), worst: Math.sqrt(worst), exact };
+  const same = changed < 0 ? `exact ${print[0].toString(16).padStart(8, "0")}` : `differs from frame ${changed}, by ${worst.toExponential(1)} at most`;
+  return { cells, awake: awake / scenario.frames, same };
 }
 
-const total = (a: Float64Array) => a.reduce((s, x) => s + x, 0);
-const quantile = (a: Float64Array, q: number) => a.slice().sort()[Math.min(a.length - 1, Math.floor(q * a.length))];
-/** The fastest of all rounds for each frame, which leaves out whatever else the machine was doing. */
-const fastest = (runs: Float64Array[]) => runs[0].map((_, f) => Math.min(...runs.map((r) => r[f])));
+const mean = (a: readonly number[]) => a.reduce((s, x) => s + x, 0) / a.length;
+const quantile = (a: readonly number[], q: number) => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(q * a.length))];
+const ms = (x: number) => +x.toFixed(3);
 
-await takeTurn();
-const rows: Record<string, Record<string, string | number>> = {};
-for (const scenario of SCENARIOS.filter((s) => args.length === 0 || args.includes(s.name))) {
-  play(scenario, createReference, referenceDeform);
-  play(scenario, createPhysics, deformSurface);
-  const old: Run[] = [], now: Run[] = [];
-  for (let r = 0; r < rounds; r++) {
-    old.push(play(scenario, createReference, referenceDeform));
-    now.push(play(scenario, createPhysics, deformSurface));
+if (only) {
+  time(scenes[0], only);
+  console.log(JSON.stringify(time(scenes[0], only)));
+} else {
+  await takeTurn();
+  console.log(`Node ${process.versions.node}, V8 ${process.versions.v8}, ${cpus()[0].model}, one core. ${rounds} runs each, ${fresh ? "every run in a fresh process" : "one process"}.`);
+  const times: Record<string, Record<string, number>> = {}, results: Record<string, Record<string, string | number>> = {};
+  for (const scenario of scenes) {
+    const { cells, awake, same } = check(scenario);
+    const runs: Record<Engine, Times[]> = { reference: [], now: [] };
+    const order = Array.from({ length: 2 * rounds }, (_, i): [Engine, number] => [i % 2 ? "now" : "reference", Math.random()]).sort((x, y) => x[1] - y[1]);
+    if (!fresh) for (const engine of ["reference", "now"] as const) time(scenario, engine);
+    for (const [engine] of order) runs[engine].push((fresh ? timeFresh : time)(scenario, engine));
+    // The median over the runs of the mean over a run, which counts every frame once.
+    const summary = (engine: Engine, part: keyof Times) => quantile(runs[engine].map((run) => mean(run[part])), 0.5);
+    const frames = (engine: Engine) => runs[engine].flatMap((run) => run.step);
+    const [a, b, c, d] = [summary("reference", "step"), summary("now", "step"), summary("reference", "deform"), summary("now", "deform")];
+    times[scenario.name] = {
+      "ref step": ms(a), "ref p50": ms(quantile(frames("reference"), 0.5)), "ref p95": ms(quantile(frames("reference"), 0.95)),
+      step: ms(b), p50: ms(quantile(frames("now"), 0.5)), p95: ms(quantile(frames("now"), 0.95)),
+      "ref deform": ms(c), deform: ms(d),
+    };
+    results[scenario.name] = {
+      cells, "awake, mean": Math.round(awake),
+      "ref M cell-substeps/s": +((awake * SUBSTEPS) / a / 1000).toFixed(1), "M cell-substeps/s": +((awake * SUBSTEPS) / b / 1000).toFixed(1),
+      "x step": +(a / b).toFixed(2), "x deform": +(c / d).toFixed(2), "x both": +((a + c) / (b + d)).toFixed(2), state: same,
+    };
   }
-  const a = fastest(old.map((r) => r.step)), b = fastest(now.map((r) => r.step));
-  const c = fastest(old.map((r) => r.deform)), d = fastest(now.map((r) => r.deform));
-  const error = compare(old[0], now[0]);
-  // How far the reference strays from itself when its start is changed by less than anyone could see.
-  const floor = compare(old[0], play(scenario, createReference, referenceDeform, 1e-4));
-  rows[scenario.name] = {
-    cells: old[0].cells,
-    "ref step ms": +(total(a) / a.length).toFixed(3), "ref p95": +quantile(a, 0.95).toFixed(3),
-    "step ms": +(total(b) / b.length).toFixed(3), "p95": +quantile(b, 0.95).toFixed(3),
-    "ref deform": +(total(c) / c.length).toFixed(3), "deform": +(total(d) / d.length).toFixed(3),
-    speedup: +((total(a) + total(c)) / (total(b) + total(d))).toFixed(2),
-    "rms err": error.exact ? "bit-exact" : error.rms.toExponential(1), "max err": error.worst.toExponential(1),
-    "floor rms": floor.rms.toExponential(1), "floor max": floor.worst.toExponential(1),
-  };
+  console.log("Milliseconds per frame");
+  console.table(times);
+  console.table(results);
 }
-console.table(rows);
