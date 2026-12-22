@@ -52,6 +52,7 @@ const view = new View(stage.camera, canvas);
 const audio = createAudio();
 const lab = new Lab(stage, audio, view);
 const thermostat = (lab.liquids.thermostat = new Thermostat());
+if (new URLSearchParams(location.search).has("liquid")) void import("./app/gauge").then(({ showGauge }) => showGauge(thermostat));
 const bench: Bench = { lab, view, stage, audio };
 
 const stone = createStone(bench);
