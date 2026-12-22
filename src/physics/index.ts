@@ -245,8 +245,7 @@ class World implements Physics {
     for (let done = 0; done < count; done += span) {
       const batch = Math.min(span, count - done);
       if (done > 0) {
-        // Only a search between bodies needs the normals.
-        this.updateMotion(batch * SUBSTEP, this.list.length > 1);
+        this.updateMotion(batch * SUBSTEP, false);
         this.contacts.detectFastPairs(this.list, batch * SUBSTEP, count * SUBSTEP);
       } else {
         // The contact points are still those from the end of the last step, but the app may have pushed something.
@@ -309,16 +308,18 @@ class World implements Physics {
   }
 
   /** Refreshes what contact search needs, and applies the limits on speed and place. */
-  private updateMotion(span: number, normals: boolean): void {
+  private updateMotion(span: number, gradients: boolean): void {
     this.limitMotion(span);
-    this.updateSurface(this.list.filter((body) => !body.asleep), normals);
+    // Only a search between bodies needs the normals, and they need the gradients.
+    const normals = this.list.length > 1;
+    this.updateSurface(this.list.filter((body) => !body.asleep), gradients || normals, normals);
   }
 
-  /** Refreshes the contact points and bounds of the bodies, and with `normals` also their gradients. */
-  private updateSurface(bodies: readonly Body[], normals: boolean): void {
+  /** Refreshes the contact points and bounds of the bodies, and what else is asked for. */
+  private updateSurface(bodies: readonly Body[], gradients: boolean, normals: boolean): void {
     this.pool.send(this.list);
     for (const { index } of bodies) {
-      if (normals) this.kernel.update_gradients(index);
+      if (gradients) this.kernel.update_gradients(index);
       this.kernel.update_contact_points(index, +normals);
     }
     this.pool.receive(this.list);
@@ -494,7 +495,7 @@ class World implements Physics {
     this.contacts.clear(this.list.length);
     this.links.length = 0;
     this.welds.rebuild(pool, this.list);
-    this.updateSurface(this.list, true);
+    this.updateSurface(this.list, true, true);
     // A cut happens in a deformed body, whose slow strain is unknown per piece. Settled is the best guess.
     for (const piece of fresh) relax(pool, piece.firstCell, piece.firstCell + piece.cellCount);
     fresh.clear();

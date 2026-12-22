@@ -140,6 +140,16 @@ pub unsafe extern "C" fn update_contact_points(body: usize, normals: u32) {
     }
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn begin_stretch(body: usize) {
+    unsafe { surface::begin_stretch(world(), &world().bodies()[body]) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn finish_stretch(body: usize, blend: f64) {
+    unsafe { surface::finish_stretch(world(), &world().bodies()[body], blend) }
+}
+
 /// Lists the contact points of all moving bodies that may reach the table within `span` seconds.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn detect_table(span: f64) {

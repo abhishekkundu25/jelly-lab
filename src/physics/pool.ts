@@ -7,7 +7,8 @@ const EMPTY_DRAG = 0.01;
 
 /** The arrays that the kernel uses, in the order of `Arrays` in native/src/world.rs. */
 const ARRAYS = [
-  "x", "prev", "v", "invMass", "cells", "cellVolume", "cellDrag", "cellScale", "gradient", "creep", "pairs", "bodies",
+  "x", "prev", "v", "invMass", "cells", "cellVolume", "cellDrag", "cellScale", "gradient", "creep",
+  "stretch", "stretchMean", "stretchSpread", "stretchAngle", "nodeStretch", "pairs", "bodies",
   "contactCell", "contactWeight", "contactCorner", "contactPush", "contactInverse", "contactRestNormal", "contactPoint", "contactNormal", "contactArea",
   "tableLoad", "tableAnchor", "tableGrip", "table", "tableOrder", "nodeLevel", "tableLevel", "levelStart", "lastLoad", "joints", "tools", "touches", "clusterStart", "clusterNode", "grabs", "held",
 ] as const satisfies (keyof Pool)[];
@@ -44,6 +45,10 @@ export class Pool {
   stretch = new Float64Array(0);
   /** The same, averaged over the cells around each node. */
   nodeStretch = new Float64Array(0);
+  /** Steps on the way from the gradient to the stretch, see `updateStretch`. */
+  stretchMean = new Float64Array(0);
+  stretchSpread = new Float64Array(0);
+  stretchAngle = new Float64Array(0);
   /** 1 for cells with a welded node. */
   cellWelded = new Uint8Array(0);
 
@@ -103,7 +108,7 @@ export class Pool {
       cells += body.cellCount;
       contacts += body.contacts.length;
     }
-    const old = { x: this.x.slice(), v: this.v.slice(), creep: this.creep.slice(), grip: this.tableGrip.slice(), stretch: this.stretch };
+    const old = { x: this.x.slice(), v: this.v.slice(), creep: this.creep.slice(), grip: this.tableGrip.slice(), stretch: this.stretch.slice() };
     const { heap } = this;
     heap.reset();
     const floats = (length: number) => heap.take(Float64Array, length);
@@ -118,6 +123,11 @@ export class Pool {
     this.cellScale = floats(cells);
     this.gradient = floats(9 * cells);
     this.creep = floats(6 * cells);
+    this.stretch = floats(cells).fill(1);
+    this.stretchMean = floats(cells);
+    this.stretchSpread = floats(cells);
+    this.stretchAngle = floats(cells);
+    this.nodeStretch = floats(nodes).fill(1);
     this.contactCell = words(contacts);
     this.contactWeight = floats(8 * contacts);
     this.contactCorner = words(8 * contacts);
@@ -143,8 +153,6 @@ export class Pool {
     this.joints = this.tools = this.grabs = this.held = floats(0);
     this.touches = this.clusterStart = this.clusterNode = words(0);
     this.lastLoad = floats(0);
-    this.stretch = new Float64Array(cells).fill(1);
-    this.nodeStretch = new Float64Array(nodes).fill(1);
     this.cellWelded = new Uint8Array(cells);
 
     nodes = cells = contacts = 0;

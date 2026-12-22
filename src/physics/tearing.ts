@@ -4,31 +4,17 @@ import type { Pool } from "./pool.ts";
 import type { HeldNode } from "./grabs.ts";
 import { pointInCell } from "./surface.ts";
 
-/** Stretch is averaged over this time, so that pokes and landings pass without damage. */
+/** Stretch is averaged over this time. The same number is in native/src/surface.rs. */
 const MEMORY = 0.06;
-/**
- * Jelly pulled fast gives way sooner than jelly that has time to flow. In seconds: this much of the
- * rate of stretching counts as stretch.
- */
-const BRITTLE = 0.1;
 export const TEAR_COOLDOWN = 0.35;
 
 /** Updates the smoothed stretch per cell and per node from the current gradients. */
 export function updateStretch(pool: Pool, body: Body, dt: number): void {
-  const { gradient, stretch, nodeStretch, cells, cellVolume, invMass } = pool;
-  const blend = 1 - Math.exp(-dt / MEMORY);
-  nodeStretch.fill(0, body.firstNode, body.firstNode + body.nodeCount);
-  const end = body.firstCell + body.cellCount;
-  for (let cell = body.firstCell; cell < end; cell++) {
-    const now = Math.min(6, Math.sqrt(largestEigenvalue(gradient, cell * 9)));
-    const rate = Math.max(0, now - stretch[cell]) / MEMORY;
-    stretch[cell] += (now - stretch[cell]) * blend;
-    const share = ((stretch[cell] + BRITTLE * rate) * cellVolume[cell]) / 8;
-    for (let k = 0; k < 8; k++) {
-      const node = cells[cell * 8 + k];
-      nodeStretch[node] += share * invMass[node];
-    }
-  }
+  pool.kernel.begin_stretch(body.index);
+  const { stretchAngle: angle } = pool;
+  // Every JavaScript engine rounds these two in its own way, so they cannot move into the kernel.
+  for (let c = body.firstCell; c < body.firstCell + body.cellCount; c++) angle[c] = Math.cos(Math.acos(angle[c]) / 3);
+  pool.kernel.finish_stretch(body.index, 1 - Math.exp(-dt / MEMORY));
 }
 
 /** The most stretched place of the body, if it exceeds the limit. */
@@ -117,20 +103,6 @@ export function tearAtNeck(pool: Pool, body: Body, held: readonly HeldNode[], te
   const off = height - best[0] * x[start] - best[1] * x[start + 1] - best[2] * x[start + 2];
   const point: [number, number, number] = [x[start] + off * best[0], x[start + 1] + off * best[1], x[start + 2] + off * best[2]];
   return { ...tear, point, direction: best };
-}
-
-/** Largest eigenvalue of F^T F, in closed form. */
-function largestEigenvalue(f: Float64Array, o: number): number {
-  const a = f[o], b = f[o + 1], c = f[o + 2], d = f[o + 3], e = f[o + 4], g = f[o + 5], h = f[o + 6], i = f[o + 7], j = f[o + 8];
-  const xx = a * a + d * d + h * h, yy = b * b + e * e + i * i, zz = c * c + g * g + j * j;
-  const xy = a * b + d * e + h * i, xz = a * c + d * g + h * j, yz = b * c + e * g + i * j;
-  const mean = (xx + yy + zz) / 3;
-  const p = xx - mean, q = yy - mean, r = zz - mean;
-  const spread = Math.sqrt((p * p + q * q + r * r + 2 * (xy * xy + xz * xz + yz * yz)) / 6);
-  if (spread < 1e-9) return mean;
-  const det = p * (q * r - yz * yz) - xy * (xy * r - yz * xz) + xz * (xy * yz - q * xz);
-  const cosine = Math.min(1, Math.max(-1, det / (2 * spread * spread * spread)));
-  return mean + 2 * spread * Math.cos(Math.acos(cosine) / 3);
 }
 
 /** World direction of the greatest stretch, by power iteration on F F^T. */

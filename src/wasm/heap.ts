@@ -18,6 +18,8 @@ export interface Kernel {
   update_gradients(body: number): void;
   update_contact_points(body: number, normals: number): void;
   detect_table(span: number): void;
+  begin_stretch(body: number): void;
+  finish_stretch(body: number, blend: number): void;
   deform(
     around: number, nodeCount: number, nodePosition: number, cellSize: number, scratch: number,
     cells: number, cell: number, uvw: number, restNormal: number, count: number, position: number, normal: number,
