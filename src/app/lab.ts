@@ -77,7 +77,7 @@ export class Lab {
 
   constructor(private readonly stage: Stage, private readonly audio: Audio, private readonly view: View) {
     this.warmUp();
-    this.partner.prepareMoulds(["pudding", "cube", "ring", "heart", "star", "dome", "bear"]);
+    this.partner.prepareMoulds(["pudding", "cube", "ring", "heart", "star", "dome", "bear", "bunny", "duck", "octopus"]);
     this.partner.supply(audio.larder);
     this.partner.onImpacts = (impacts, steps) => {
       for (const { bodyId, against, speed } of impacts) {

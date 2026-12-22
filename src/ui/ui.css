@@ -545,6 +545,10 @@
     width: min(352px, 100vw - 36px);
   }
 
+  .jl-moulds {
+    grid-template-columns: repeat(5, 44px);
+  }
+
   .jl-settings {
     top: calc(var(--top) + 60px);
     width: min(320px, 100vw - 24px);

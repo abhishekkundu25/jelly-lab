@@ -1,4 +1,5 @@
 import type { MouldId } from "../../../src/core/types.ts";
+import { MOULD_FIELDS as NOW } from "../../../src/geometry/fields.ts";
 import type { Field } from "./polygonise.ts";
 
 export interface MouldField {
@@ -132,4 +133,6 @@ export const MOULD_FIELDS: Record<MouldId, MouldField> = {
   star: around(star, 1.2, 1.05),
   dome: around(dome, 1.15, 1.15),
   bear: around(bear, 0.9, 1.5),
+  // Newer than the frozen code, which only has to cut them the same way.
+  bunny: NOW.bunny, duck: NOW.duck, octopus: NOW.octopus,
 };

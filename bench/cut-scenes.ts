@@ -1,7 +1,7 @@
 import type { BodyShape, BodyState, CutPlane, CutResult, DeformedSurface, MouldId, Physics, Vec3 } from "../src/core/types.ts";
 
 export const FRAME = 1 / 60;
-export const MOULDS: readonly MouldId[] = ["pudding", "cube", "ring", "heart", "star", "dome", "bear"];
+export const MOULDS: readonly MouldId[] = ["pudding", "cube", "ring", "heart", "star", "dome", "bear", "bunny", "duck", "octopus"];
 
 /** One version of the geometry and physics code. */
 export interface Engine {

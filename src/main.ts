@@ -29,6 +29,9 @@ const MOULDS: readonly { id: MouldId; name: string }[] = [
   { id: "star", name: "Star" },
   { id: "dome", name: "Dome" },
   { id: "bear", name: "Bear" },
+  { id: "bunny", name: "Bunny" },
+  { id: "duck", name: "Duck" },
+  { id: "octopus", name: "Octopus" },
 ];
 const SLOW = 0.18;
 const LONGEST_FRAME = 1 / 30;

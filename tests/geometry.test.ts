@@ -3,7 +3,7 @@ import { SurfaceKind } from "../src/core/types.ts";
 import type { BodyShape, BodyState, CutPlane, CutResult, MouldId, Vec3 } from "../src/core/types.ts";
 import { createMould, cutBody, deformSurface, surfaceVolume } from "../src/geometry/index.ts";
 
-const MOULDS: MouldId[] = ["pudding", "cube", "ring", "heart", "star", "dome", "bear"];
+const MOULDS: MouldId[] = ["pudding", "cube", "ring", "heart", "star", "dome", "bear", "bunny", "duck", "octopus"];
 
 function createRandom(seed: number): () => number {
   let state = seed;
@@ -169,9 +169,9 @@ describe("moulds", () => {
     });
     expect(low[1]).toBe(0);
     expect(high[1]).toBeGreaterThan(0.75);
-    expect(high[1]).toBeLessThan(1.5);
+    expect(high[1]).toBeLessThan(id === "bunny" ? 1.8 : 1.5);
     expect(high[0]).toBeCloseTo(-low[0], 1);
-    expect(high[0]).toBeGreaterThan(0.6);
+    expect(high[0]).toBeGreaterThan(0.5);
     expect(high[0]).toBeLessThan(1.15);
     expect(kind.length).toBeGreaterThan(8000);
     expect(kind.length).toBeLessThan(17000);

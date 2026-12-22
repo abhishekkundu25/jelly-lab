@@ -84,7 +84,7 @@ class Scene {
   }
 }
 
-const MOULDS: MouldId[] = ["pudding", "cube", "ring", "heart", "star", "dome", "bear"];
+const MOULDS: MouldId[] = ["pudding", "cube", "ring", "heart", "star", "dome", "bear", "bunny", "duck", "octopus"];
 const CUBE = 0.04;
 /** Nothing is left but the little cubes that the grinder makes. */
 const isGround = (scene: Scene) => scene.volumes.every((volume) => volume < CUBE);

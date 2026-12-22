@@ -77,7 +77,7 @@ function cutFace({ state, surface }: Piece, top: number): THREE.Vector3 {
 }
 
 describe("dropping", () => {
-  test.each(["pudding", "cube", "ring", "heart", "star", "dome", "bear"] as MouldId[])("a second %s lands on the first", (mould) => {
+  test.each(["pudding", "cube", "ring", "heart", "star", "dome", "bear", "bunny", "duck", "octopus"] as MouldId[])("a second %s lands on the first", (mould) => {
     const play = new Play(mould);
     const flavour = Object.values(FLAVOURS)[0]!;
     const height = (piece: Piece) => piece.surface.position.reduce((top, y, i) => (i % 3 === 1 ? Math.max(top, y) : top), 0);

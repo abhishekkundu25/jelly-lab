@@ -120,6 +120,57 @@ const bear: Field = (x, y, z) => {
   return smoothMax(d, -y, 0.2);
 };
 
+/** Sits upright and looks to the front, with ears that flop. */
+const bunny: Field = (x, y, z) => {
+  const ax = Math.abs(x);
+  let d = ellipsoid(ax, y, z, 0, 0.42, -0.1, 0.53, 0.47, 0.5);
+  d = smoothMin(d, ellipsoid(ax, y, z, 0, 0.94, 0.06, 0.43, 0.37, 0.4), 0.12);
+  // The ears lean outwards.
+  const ear = ax - 0.18 - 0.22 * (y - 1.2);
+  d = smoothMin(d, ellipsoid(ear, y, z, 0, 1.42, -0.04, 0.15, 0.37, 0.125), 0.09);
+  d = smoothMax(d, -ellipsoid(ear, y, z, 0, 1.46, 0.12, 0.075, 0.25, 0.075), 0.07);
+  d = smoothMin(d, ellipsoid(ax, y, z, 0.1, 0.84, 0.4, 0.15, 0.125, 0.13), 0.06);
+  d = smoothMin(d, ellipsoid(ax, y, z, 0, 0.93, 0.5, 0.075, 0.06, 0.07), 0.05);
+  d = smoothMax(d, -ellipsoid(ax, y, z, 0.2, 1.07, 0.42, 0.075, 0.095, 0.1), 0.05);
+  d = smoothMin(d, ellipsoid(ax, y, z, 0.2, 0.46, 0.38, 0.14, 0.2, 0.17), 0.08);
+  d = smoothMin(d, ellipsoid(ax, y, z, 0.33, 0.15, 0.36, 0.19, 0.17, 0.38), 0.09);
+  d = smoothMin(d, ellipsoid(ax, y, z, 0, 0.34, -0.62, 0.2, 0.2, 0.18), 0.07);
+  return smoothMax(d, -y, 0.2);
+};
+
+/** A bath duck, turned so that it is seen from the side and a little from the front. */
+const duck: Field = (worldX, y, worldZ) => {
+  const x = 0.8 * worldX + 0.6 * worldZ - 0.015;
+  const z = Math.abs(0.8 * worldZ - 0.6 * worldX - 0.041);
+  let d = ellipsoid(x, y, z, -0.08, 0.38, 0, 0.74, 0.43, 0.54);
+  d = smoothMin(d, ellipsoid(x, y, z, -0.74, 0.68, 0, 0.2, 0.17, 0.22), 0.3);
+  d = smoothMin(d, ellipsoid(x, y, z, 0.3, 1.04, 0, 0.4, 0.38, 0.38), 0.14);
+  // The bill is a flat scoop with its tip up.
+  const lift = 0.35 * Math.max(0, x - 0.68) ** 2;
+  d = smoothMin(d, ellipsoid(x, y - lift, z, 0.74, 0.96, 0, 0.25, 0.09, 0.21), 0.07);
+  d = smoothMax(d, -ellipsoid(x, y, z, 0.6, 1.16, 0.25, 0.08, 0.085, 0.08), 0.08);
+  d = smoothMin(d, ellipsoid(x, y - 0.18 * (0.1 - x), z, -0.14, 0.45, 0.5, 0.4, 0.21, 0.14), 0.05);
+  return smoothMax(d, -y, 0.2);
+};
+
+/** Stands on eight arms with tips that curl up. */
+const octopus: Field = (x, y, z) => {
+  const ax = Math.abs(x);
+  let d = ellipsoid(ax, y, z, 0, 0.92, -0.02, 0.56, 0.5, 0.53);
+  d = smoothMin(d, ellipsoid(ax, y, z, 0, 0.42, 0, 0.45, 0.36, 0.45), 0.16);
+  const r = Math.hypot(x, z);
+  const angle = Math.atan2(z, x) / (Math.PI / 4);
+  const side = r * Math.sin((angle - Math.floor(angle) - 0.5) * (Math.PI / 4));
+  const middle = 0.15 + 0.24 * (1 - smoothStep(0.2, 0.65, r)) + 0.2 * smoothStep(0.72, 1.1, r);
+  const past = Math.max(r - 0.98, 0);
+  const arm = Math.hypot(side, 0.9 * (y - middle), past) - (0.185 - 0.055 * smoothStep(0.4, 1.05, r));
+  d = smoothMin(d, 0.9 * arm, 0.09);
+  d = smoothMin(d, ellipsoid(ax, y, z, 0.22, 0.95, 0.45, 0.15, 0.17, 0.12), 0.05);
+  d = smoothMax(d, -ellipsoid(ax, y, z, 0.2, 0.95, 0.57, 0.075, 0.095, 0.08), 0.03);
+  d = smoothMax(d, -ellipsoid(ax, y, z, 0, 0.72, 0.49, 0.085, 0.065, 0.12), 0.04);
+  return smoothMax(d, -y, 0.2);
+};
+
 function around(field: Field, radius: number, height: number): MouldField {
   return { field, low: [-radius, -0.1, -radius], high: [radius, height + 0.1, radius] };
 }
@@ -132,4 +183,7 @@ export const MOULD_FIELDS: Record<MouldId, MouldField> = {
   star: around(star, 1.2, 1.05),
   dome: around(dome, 1.15, 1.15),
   bear: around(bear, 0.9, 1.5),
+  bunny: around(bunny, 0.95, 1.85),
+  duck: around(duck, 1.1, 1.5),
+  octopus: around(octopus, 1.25, 1.5),
 };

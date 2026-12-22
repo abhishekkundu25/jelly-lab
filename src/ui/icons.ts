@@ -72,6 +72,18 @@ export const mouldIcons: Record<MouldId, string> = {
      <ellipse cx="12" cy="15.2" rx="5" ry="5.6"/>
      <path fill="none" stroke="currentColor" stroke-width="3.4" d="m8.5 12.6-2.8 1.5M15.5 12.6l2.8 1.5M8.7 19.3l-1.5 1.8M15.3 19.3l1.5 1.8"/>`,
   ),
+  bunny: icon(
+    `<path fill="none" stroke="currentColor" stroke-width="3.3" d="M10 7.5 8.9 2.7M14 7.5l1.1-4.8"/>
+     <ellipse cx="12" cy="9.6" rx="4.3" ry="3.7"/><ellipse cx="12" cy="17.2" rx="5" ry="4.8"/>
+     <path fill="none" stroke="currentColor" stroke-width="3" d="m8.6 20.6-1.6.2M15.4 20.6l1.6.2"/>`,
+  ),
+  duck: icon(
+    `<path fill-rule="evenodd" d="M14.6 3.2a4.7 4.7 0 0 1 4.6 3.9l2.5.4c1 .2 1 1.6 0 1.9l-2.8.7c-.3.9-.8 1.6-1.4 2.3 1.6.9 2.4 2.3 2.4 4 0 3-2.7 4.9-6.6 4.9h-3C5.7 21.3 2.3 18 2.3 13.4v-2.1c0-.8.9-1.2 1.5-.7 1.7 1.4 3.7 1.9 6.9 1.6a4.7 4.7 0 0 1 3.9-9zM15.8 5.9a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/>`,
+  ),
+  octopus: icon(
+    `<path fill-rule="evenodd" d="M12 2.6c4 0 6.7 2.9 6.7 6.5 0 2.2-.8 3.7-1.7 5.2H7C6.1 12.8 5.3 11.3 5.3 9.1c0-3.6 2.7-6.5 6.7-6.5zM9.5 8.2a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6zm5 0a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6z"/>
+     <path fill="none" stroke="currentColor" stroke-width="2.7" d="M7.9 13.7c-.3 2.9-2.1 4.1-5 3.5M10.5 14.5c0 3-1 5.1-3.2 6.2M13.5 14.5c0 3 1 5.1 3.2 6.2M16.1 13.7c.3 2.9 2.1 4.1 5 3.5"/>`,
+  ),
 };
 
 const line = (d: string) => `<path fill="none" stroke="currentColor" stroke-width="2" d="${d}"/>`;

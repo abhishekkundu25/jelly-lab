@@ -8,7 +8,7 @@ import { FLAVOURS } from "../src/render/index.ts";
 
 const FRAME = 1 / 60;
 
-test.each(["pudding", "cube", "ring", "bear"] as const)("a %s leaves the table without gravity, stays near, and falls back", (mould) => {
+test.each(["pudding", "cube", "ring", "bear", "octopus"] as const)("a %s leaves the table without gravity, stays near, and falls back", (mould) => {
   const silent = new Proxy({}, { get: () => () => {} }) as never;
   const canvas = { clientWidth: 1440, clientHeight: 900, getBoundingClientRect: () => ({ left: 0, bottom: 900 }) } as HTMLCanvasElement;
   const view = new View(new THREE.PerspectiveCamera(28, 1.6, 0.1, 100), canvas);

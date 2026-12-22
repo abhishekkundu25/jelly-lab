@@ -12,7 +12,7 @@ import { createStage, FLAVOURS, type ToolVisual } from "../src/render";
 
 const FRAME = 1 / 60;
 const SLOW = 1 / 6;
-const MOULDS: readonly MouldId[] = ["pudding", "cube", "ring", "heart", "star", "dome", "bear"];
+const MOULDS: readonly MouldId[] = ["pudding", "cube", "ring", "heart", "star", "dome", "bear", "bunny", "duck", "octopus"];
 const TOOLS = { hand: "Pull", finger: "Poke", hit: "Hit", knife: "Slice", mallet: "Smash" } as const;
 type ToolName = keyof typeof TOOLS;
 
