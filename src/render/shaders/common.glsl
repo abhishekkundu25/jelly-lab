@@ -38,4 +38,9 @@ float interleavedNoise(vec2 pixel) {
   return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
 }
 
+// Hides the steps between the 256 shades of the screen.
+float grain(vec2 pixel) {
+  return (interleavedNoise(pixel) + interleavedNoise(pixel.yx + 47.0) - 1.0) / 255.0;
+}
+
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }

@@ -6,8 +6,9 @@ import { FLAVOURS, flavourIndex, type Flavour } from "./flavours";
 import { Hole, type HoleVisual } from "./hole";
 import type { GrinderVisual } from "./grinder";
 import { jellyGeometry } from "./jellyGeometry";
+import { areaOf } from "./area";
 import { LightMaps, type Bounds, type LightDetail } from "./lightmaps";
-import { clear, floatTarget, ScreenPass, shader, type Uniforms } from "./passes";
+import { clear, floatTarget, screenMesh, ScreenPass, screenShader, shader, type Uniforms } from "./passes";
 import { Seams } from "./seams";
 import { TimeStone, type StoneVisual } from "./timestone";
 import { Tools, type ToolVisual } from "./tools";
@@ -20,7 +21,12 @@ import surfaceVertex from "./shaders/surface.vert.glsl?raw";
 import surfaceFragment from "./shaders/surface.frag.glsl?raw";
 import jellyFragment from "./shaders/jelly.frag.glsl?raw";
 import backdropFragment from "./shaders/backdrop.frag.glsl?raw";
-import copyFragment from "./shaders/copy.frag.glsl?raw";
+import facesFragment from "./shaders/faces.frag.glsl?raw";
+import solidVertex from "./shaders/solid.vert.glsl?raw";
+import solidFragment from "./shaders/solid.frag.glsl?raw";
+import pictureChunk from "./shaders/picture.glsl?raw";
+import toolsFragment from "./shaders/tools.frag.glsl?raw";
+import enlargeFragment from "./shaders/enlarge.frag.glsl?raw";
 import bloomDownFragment from "./shaders/bloomdown.frag.glsl?raw";
 import bloomUpFragment from "./shaders/bloomup.frag.glsl?raw";
 import mirrorBlurFragment from "./shaders/mirrorblur.frag.glsl?raw";
@@ -74,6 +80,10 @@ const DETAIL: Record<Quality, Detail> = {
   low: { maxPixels: 1.2e6, minPixelRatio: 1, layers: 2, bloomLevels: 4, mirror: 0.4, map: 512, photons: 288, softPhotons: 96 },
 };
 const NOTHING_IN_FRONT = 100;
+/** The window in which the picture has its full size reaches this many pixels past the jelly and the tools. */
+const WINDOW_MARGIN = 28;
+/** Pixels at its border that are there for the sake of others: smoothing an edge reads this far. */
+const WINDOW_BORDER = 18;
 /** Wet marks dry this much faster than time is turned back. */
 const DRYING_BACK = 4;
 /** Jelly that moves less than this counts as still, like in the timeline of the app. */
@@ -93,6 +103,8 @@ interface Body {
 interface Layer {
   front: THREE.WebGLRenderTarget;
   back: THREE.WebGLRenderTarget;
+  /** Depths of both, see faces.frag.glsl. */
+  faces: THREE.WebGLRenderTarget;
   /** This layer shaded over everything behind it. */
   color: THREE.WebGLRenderTarget;
   shade: ScreenPass;
@@ -128,6 +140,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   nothing.needsUpdate = true;
   const nothingBehind = new THREE.DataTexture(new Float32Array([0, 0, 0, -NOTHING_IN_FRONT]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
   nothingBehind.needsUpdate = true;
+
 
   const vectors = (pick: (f: Flavour) => readonly number[]) => FLAVOURS.map((f) => new THREE.Vector3(...(pick(f) as [number, number, number])));
   const shared = {
@@ -166,11 +179,24 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     uPower: { value: 0 },
   } satisfies Uniforms;
 
-  const table = new THREE.Scene();
   const tableMesh = new THREE.Mesh(tableGeometry(), shader({
     vertex: tableVertex, fragment: `${tableChunk}\n${tableFragment}`, uniforms: shared,
   }));
-  table.add(tableMesh);
+  const backdrop = screenMesh(screenShader(backdropFragment, shared));
+  backdrop.renderOrder = -1;
+  const mipmapped = { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter } as const;
+  const depthTexture = () => new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
+  /** Tools at full size on an empty ground, with the depth of tools and table. */
+  const solids = floatTarget(1, 1, { depthBuffer: true, depthTexture: depthTexture() });
+  const hiding = new THREE.Scene();
+  hiding.add(new THREE.Mesh(tableMesh.geometry, shader({ vertex: solidVertex, fragment: solidFragment, uniforms: {} })));
+  const overlay = screenMesh(screenShader(toolsFragment, { uSource: { value: solids.texture } }));
+  Object.assign(overlay.material, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
+  overlay.renderOrder = 1;
+  /** Everything but the jelly. Whatever covers it and stands in focus is drawn into `solids` first. */
+  const surroundings = new THREE.Scene();
+  surroundings.add(backdrop, tableMesh, overlay);
+  const behind = floatTarget(1, 1, { ...mipmapped, depthBuffer: true, depthTexture: depthTexture() });
   const mirrorMaterial = shader({
     vertex: mirrorVertex, fragment: `${tableChunk}\n${mirrorFragment}`, uniforms: shared, side: THREE.BackSide,
   });
@@ -181,28 +207,28 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const nextFront = surface({ FRONT: 1, BEHIND: 1 }, THREE.FrontSide);
   const nextBack = surface({ BEHIND: 1 }, THREE.BackSide);
 
-  const backdrop = new ScreenPass(backdropFragment, shared);
-  const copy = new ScreenPass(copyFragment, { uSource: { value: null } });
+  const uWindow = { value: new THREE.Vector4(0, 0, 1, 1) };
+  const uBehind = { value: behind.texture };
+  const faces = new ScreenPass(facesFragment, { uFront: { value: null }, uBack: { value: null } });
+  const bloom = Array.from({ length: DETAIL.high.bloomLevels }, () => floatTarget(1, 1));
   const bloomDown = new ScreenPass(bloomDownFragment, { uSource: { value: null }, uFirst: { value: false } });
   const bloomUp = new ScreenPass(bloomUpFragment, { uSource: { value: null } });
   bloomUp.material.blending = THREE.CustomBlending;
   bloomUp.material.blendSrc = THREE.OneFactor;
   bloomUp.material.blendDst = THREE.OneFactor;
   const mirrorBlur = new ScreenPass(mirrorBlurFragment, { uSource: { value: null } });
-  const focusPass = new ScreenPass(focusFragment, { ...shared, uSource: { value: null } });
+  const focusPass = new ScreenPass(`${pictureChunk}\n${focusFragment}`, { ...shared, uSource: { value: null }, uBehind, uWindow });
   const lens = new ScreenPass(lensFragment, { uSource: { value: null } });
-  const grade = new ScreenPass(gradeFragment, { ...shared, uSource: { value: null }, uSoft: { value: null }, uBloom: { value: null }, uBloomGain: { value: 1 } });
+  const grade = new ScreenPass(gradeFragment, { ...shared, uSource: { value: null }, uSoft: { value: null }, uBloom: { value: bloom[0]!.texture }, uWideBloom: { value: bloom[1]!.texture }, uBloomGain: { value: 1 } });
+  const enlarge = new ScreenPass(enlargeFragment, { uSource: { value: null } });
   const antialias = new ScreenPass(antialiasFragment, { ...shared, uSource: { value: null } });
 
-  const opaque = floatTarget(1, 1, { depthBuffer: true, depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) });
-  const behind = floatTarget(1, 1, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   const mirror = floatTarget(1, 1, { depthBuffer: true });
   const mirrorSoft = floatTarget(1, 1);
   const focused = floatTarget(1, 1);
   const soft = floatTarget(1, 1);
   const graded = floatTarget(1, 1);
-  const bloom = Array.from({ length: DETAIL.high.bloomLevels }, () => floatTarget(1, 1));
-  shared.uOpaqueDepth.value = opaque.depthTexture;
+  const gradedBehind = floatTarget(1, 1);
   shared.uMirror.value = mirror.texture;
   shared.uMirrorSoft.value = mirrorSoft.texture;
   mirrorBlur.uniforms.uSource!.value = mirror.texture;
@@ -212,11 +238,12 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const layers: Layer[] = Array.from({ length: DETAIL.high.layers }, (_, i) => ({
     front: floatTarget(1, 1, { depthBuffer: true, count: 2 }),
     back: floatTarget(1, 1, { depthBuffer: true, count: 2 }),
-    color: floatTarget(1, 1, i === 0 ? {} : { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }),
+    faces: floatTarget(1, 1, { format: THREE.RGFormat }),
+    color: floatTarget(1, 1, i === 0 ? {} : mipmapped),
     shade: new ScreenPass(`${tableChunk}\n${jellyFragment}`, {
       ...shared,
       uFrontNormal: { value: null }, uFrontRest: { value: null }, uBackNormal: { value: null }, uBackRest: { value: null },
-      uNextFront: { value: nothing }, uNextBack: { value: nothingBehind }, uPicture: { value: null }, uScene: { value: null },
+      uFaces: { value: null }, uNextFront: { value: nothing }, uNextBack: { value: nothingBehind }, uPicture: { value: null }, uScene: { value: null },
     }),
   }));
   layers.forEach((layer) => {
@@ -225,6 +252,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     u.uFrontRest!.value = layer.front.textures[1];
     u.uBackNormal!.value = layer.back.textures[0];
     u.uBackRest!.value = layer.back.textures[1];
+    u.uFaces!.value = layer.faces.texture;
   });
   shared.uFrontNormal.value = layers[0]!.front.textures[0]!;
 
@@ -270,14 +298,14 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     const tangent = Math.max(Math.tan(THREE.MathUtils.degToRad(VERTICAL_FOV / 2)), MIN_HORIZONTAL_TANGENT / camera.aspect);
     camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(tangent));
     camera.updateProjectionMatrix();
-    shared.uTargetSize.value.set(w, h);
+    shared.uTargetSize.value.set(Math.ceil(w / 2), Math.ceil(h / 2));
     shared.uAspect.value = w / h;
 
     const innerScale = 0.5;
     const iw = Math.ceil(w * innerScale), ih = Math.ceil(h * innerScale);
     const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
-    for (const target of [opaque, graded, lastPicture, layers[0]!.front, layers[0]!.back, layers[0]!.color]) target.setSize(w, h);
-    for (const target of [behind, ...layers.slice(1).flatMap((l) => [l.front, l.back, l.color])]) target.setSize(iw, ih);
+    for (const target of [solids, graded, lastPicture, layers[0]!.front, layers[0]!.back, layers[0]!.faces, layers[0]!.color]) target.setSize(w, h);
+    for (const target of [behind, gradedBehind, ...layers.slice(1).flatMap((l) => [l.front, l.back, l.faces, l.color])]) target.setSize(iw, ih);
     for (const target of [focused, soft]) target.setSize(hw, hh);
     mirror.setSize(Math.ceil(w * detail.mirror), Math.ceil(h * detail.mirror));
     mirrorSoft.setSize(Math.ceil(mirror.width / 2), Math.ceil(mirror.height / 2));
@@ -357,7 +385,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     shared.uPull.value.set(jellyCentre.x, jellyCentre.z, (-(stone.visual?.turn ?? 0) * 0.075) % 1, stone.power);
   }
 
-  function drawOpaque(): void {
+  function drawMirror(): void {
     clear(renderer, mirror, 0);
     draw(jelly, mirror, mirrorMaterial);
     if (tools.present) {
@@ -368,10 +396,30 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       tools.scene.scale.y = 1;
     }
     mirrorBlur.draw(renderer, mirrorSoft);
-    clear(renderer, opaque, 1);
-    backdrop.draw(renderer, opaque);
-    draw(table, opaque);
-    if (tools.present) draw(tools.scene, opaque);
+  }
+
+  function drawBehind(): void {
+    // The hole and the stone look up depths too.
+    const exact = tools.present || hole.visual !== null || stone.visual !== null;
+    if (exact) {
+      clear(renderer, solids, 0);
+      draw(hiding, solids);
+      if (tools.present) draw(tools.scene, solids);
+    }
+    shared.uOpaqueDepth.value = null;
+    overlay.visible = tools.present;
+    clear(renderer, behind, 1);
+    draw(surroundings, behind);
+    shared.uOpaqueDepth.value = (exact ? solids : behind).depthTexture;
+  }
+
+  /** The part of the screen that needs its full size, or null for all of it. */
+  function findWindow(): THREE.Vector4 | null {
+    // Bent light and sparks can be anywhere.
+    if (hole.visual || stone.visual) return null;
+    const boxes = [...[...bodies.values()].map(({ bounds }) => bounds), ...tools.boxes()];
+    if (!debris.bounds.isEmpty()) boxes.push(debris.bounds);
+    return areaOf(boxes, shared.uViewProjection.value, graded.width, graded.height, WINDOW_MARGIN);
   }
 
   function peel(target: THREE.WebGLRenderTarget, previous: THREE.WebGLRenderTarget | null, material: THREE.Material, empty: number): void {
@@ -381,42 +429,58 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     draw(jelly, target, material);
   }
 
-  function drawJelly(): void {
+  function drawJelly(area: THREE.Vector4 | null): void {
     let previous: THREE.WebGLRenderTarget | null = null;
     for (const layer of layersInUse) {
       peel(layer.front, previous, previous ? nextFront : firstFront, NOTHING_IN_FRONT);
       peel(layer.back, layer.front, nextBack, -NOTHING_IN_FRONT);
       previous = layer.back;
+      faces.uniforms.uFront!.value = layer.front.textures[0];
+      faces.uniforms.uBack!.value = layer.back.textures[0];
+      faces.draw(renderer, layer.faces);
     }
-    copy.uniforms.uSource!.value = opaque.texture;
-    copy.draw(renderer, behind);
     [lastPicture, layers[0]!.color] = [layers[0]!.color, lastPicture];
     for (const layer of layersInUse.toReversed()) {
       layer.shade.uniforms.uPicture!.value = lastPicture.texture;
-      layer.shade.draw(renderer, layer.color);
+      layer.shade.draw(renderer, layer.color, layer === layers[0] ? area : null);
     }
   }
 
-  function develop(): void {
+  function develop(area: THREE.Vector4 | null): void {
     const picture = layers[0]!.color.texture;
+    const { width, height } = graded;
+    const { x, y, z, w } = area ?? new THREE.Vector4(-9, -9, width + 18, height + 18);
+    uWindow.value.set((x + 4) / width, (y + 4) / height, (x + z - 4) / width, (y + w - 4) / height);
     focusPass.uniforms.uSource!.value = picture;
     focusPass.draw(renderer, focused);
     lens.draw(renderer, soft);
     bloomInUse.forEach((target, i) => {
-      bloomDown.uniforms.uSource!.value = i === 0 ? picture : bloom[i - 1]!.texture;
+      bloomDown.uniforms.uSource!.value = (i === 0 ? focused : bloom[i - 1]!).texture;
       bloomDown.uniforms.uFirst!.value = i === 0;
       bloomDown.draw(renderer, target);
     });
-    for (let i = bloomInUse.length - 1; i > 0; i--) {
+    for (let i = bloomInUse.length - 1; i > 1; i--) {
       bloomUp.uniforms.uSource!.value = bloom[i]!.texture;
       bloomUp.draw(renderer, bloom[i - 1]!);
     }
-    grade.uniforms.uSource!.value = picture;
     grade.uniforms.uSoft!.value = soft.texture;
-    grade.uniforms.uBloom!.value = bloom[0]!.texture;
-    grade.draw(renderer, graded);
+    if (area) {
+      grade.uniforms.uSource!.value = behind.texture;
+      grade.draw(renderer, gradedBehind);
+      enlarge.uniforms.uSource!.value = gradedBehind.texture;
+      enlarge.draw(renderer, null);
+    }
+    grade.uniforms.uSource!.value = picture;
+    grade.draw(renderer, graded, area);
     antialias.uniforms.uSource!.value = graded.texture;
-    antialias.draw(renderer, null);
+    antialias.draw(renderer, null, area && inset(area));
+  }
+
+  /** The window without its border, except where that is the border of the screen. */
+  function inset({ x, y, z, w }: THREE.Vector4): THREE.Vector4 {
+    const left = x === 0 ? 0 : x + WINDOW_BORDER, low = y === 0 ? 0 : y + WINDOW_BORDER;
+    const right = x + z === graded.width ? x + z : x + z - WINDOW_BORDER, high = y + w === graded.height ? y + w : y + w - WINDOW_BORDER;
+    return new THREE.Vector4(left, low, Math.max(right - left, 0), Math.max(high - low, 0));
   }
 
   function removeBody(id: number): void {
@@ -444,14 +508,18 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     updateGlow(jellyCentre);
     const lit = new THREE.Box3(bounds.min, bounds.max);
     tools.grinder.extend(lit);
-    lights.update(jelly, tools.scene, lit, dt, dt + drying);
+    // The bounds are taken from a part of the vertices. Of a tool in the hand the height is not known.
+    const top = tools.inHand ? Infinity : Math.max(lit.max.y + 0.05, debris.top);
+    lights.update(jelly, tools.scene, lit, top, dt, dt + drying);
     drying = 0;
     shared.uWetMap.value = lights.wet.texture;
-    drawOpaque();
-    drawJelly();
+    drawMirror();
+    drawBehind();
+    const area = findWindow();
+    drawJelly(area);
     hole.draw(renderer, layers[0]!.color, dt);
     stone.draw(renderer, layers[0]!.color, jellyCentre);
-    develop();
+    develop(area);
   }
 
   /** Draws everything once, very small, because the first use of a shader stalls while it compiles. */
@@ -514,11 +582,13 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     dispose() {
       for (const body of bodies.values()) body.mesh.geometry.dispose();
       debris.mesh.geometry.dispose();
-      tableMesh.geometry.dispose();
-      tableMesh.material.dispose();
+      for (const mesh of [backdrop, tableMesh, overlay, ...hiding.children as THREE.Mesh[]]) {
+        mesh.geometry.dispose();
+        (mesh.material as THREE.Material).dispose();
+      }
       for (const material of [mirrorMaterial, firstFront, nextFront, nextBack]) material.dispose();
-      for (const pass of [backdrop, copy, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.map((l) => l.shade)]) pass.dispose();
-      for (const target of [opaque, lastPicture, behind, mirror, mirrorSoft, focused, soft, graded, marble, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.color])]) target.dispose();
+      for (const pass of [faces, enlarge, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.map((l) => l.shade)]) pass.dispose();
+      for (const target of [behind, solids, gradedBehind, lastPicture, mirror, mirrorSoft, focused, soft, graded, marble, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.faces, l.color])]) target.dispose();
       nothing.dispose();
       nothingBehind.dispose();
       hole.dispose();

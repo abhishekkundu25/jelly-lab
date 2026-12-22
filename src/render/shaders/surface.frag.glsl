@@ -3,6 +3,7 @@ in vec3 vNormal;
 in vec3 vRest;
 in float vZ;
 in float vGap;
+in float vHeight;
 flat in float vCode;
 layout(location = 0) out vec4 outNormalZ;
 layout(location = 1) out vec4 outRestCode;
@@ -11,6 +12,8 @@ uniform sampler2D uOpaqueDepth;
 uniform vec2 uTargetSize;
 uniform vec2 uClip;
 uniform float uFocusZ;
+uniform vec3 uEye;
+uniform bool uToolPresent;
 
 const float SEAM = 0.004;
 
@@ -28,9 +31,11 @@ void main() {
 #endif
 #endif
 #ifdef FRONT
-  float d = texture(uOpaqueDepth, uv).r * 2.0 - 1.0;
-  float opaqueZ = 2.0 * uClip.x * uClip.y / (uClip.y + uClip.x - d * (uClip.y - uClip.x)) - uFocusZ;
-  if (vZ > opaqueZ + 0.004) discard;
+  if (uToolPresent) {
+    float d = texture(uOpaqueDepth, uv).r * 2.0 - 1.0;
+    float opaqueZ = 2.0 * uClip.x * uClip.y / (uClip.y + uClip.x - d * (uClip.y - uClip.x)) - uFocusZ;
+    if (vZ > opaqueZ + 0.004) discard;
+  } else if (-vHeight * (vZ + uFocusZ) > 0.004 * (uEye.y - vHeight)) discard; // behind the table by as much
 #endif
   outNormalZ = vec4(normalize(vNormal), vZ);
   outRestCode = vec4(vRest, vCode + 1.0);

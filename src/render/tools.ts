@@ -248,6 +248,16 @@ export class Tools {
     return this.scene.children.some((object) => object.visible && object instanceof THREE.Group);
   }
 
+  /** Where the things that show are. */
+  *boxes(): Iterable<THREE.Box3> {
+    for (const group of [this.finger, this.knife, this.hammer, this.spatula, this.grinder.group])
+      if (group.visible) yield new THREE.Box3().setFromObject(group);
+  }
+
+  get inHand(): boolean {
+    return [this.finger, this.knife, this.hammer, this.spatula].some((group) => group.visible);
+  }
+
   set(tool: ToolVisual): void {
     this.finger.visible = tool.type === "finger";
     this.knife.visible = tool.type === "knife";

@@ -8,6 +8,7 @@ out vec3 vNormal;
 out vec3 vRest;
 out float vZ;
 out float vGap;
+out float vHeight;
 flat out float vCode;
 uniform mat4 viewMatrix;
 uniform mat4 projectionMatrix;
@@ -17,6 +18,7 @@ void main() {
   vRest = rest;
   vCode = code;
   vGap = gap;
+  vHeight = position.y;
   vec4 view = viewMatrix * vec4(position, 1.0);
   vZ = -view.z - uFocusZ;
   gl_Position = projectionMatrix * view;

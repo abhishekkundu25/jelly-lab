@@ -18,7 +18,7 @@ function bakeCube(renderer: THREE.WebGLRenderer, size: number, fragment: string,
   const pass = new ScreenPass(`${cubeFace}\n${fragment}`, { uFace: { value: 0 }, ...uniforms });
   for (let face = 0; face < 6; face++) {
     pass.uniforms.uFace!.value = face;
-    pass.draw(renderer, cube, face);
+    pass.draw(renderer, cube, null, face);
   }
   pass.dispose();
   return cube;

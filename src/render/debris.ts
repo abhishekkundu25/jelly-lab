@@ -55,6 +55,10 @@ export class Debris {
   /** The furthest moment that has happened, ahead of the clock while time is turned back. */
   private latest = 0;
   private rewound = false;
+  /** No crumb or drop that shows is higher than this. */
+  top = 0;
+  /** Holds every crumb and drop that shows. */
+  readonly bounds = new THREE.Box3();
 
   constructor() {
     const ball = mergeVertices(new THREE.IcosahedronGeometry(1, 2).deleteAttribute("uv").deleteAttribute("normal"));
@@ -135,9 +139,17 @@ export class Debris {
   private show(): void {
     let changed = false;
     let any = false;
+    this.top = 0;
+    this.bounds.makeEmpty();
     this.particles.forEach((particle, index) => {
       const moment = particle.birth > this.clock ? -1 : Math.min(this.clock, particle.rest);
-      if (moment >= 0) any = true;
+      if (moment >= 0) {
+        any = true;
+        this.top = Math.max(this.top, highest(particle));
+        // Drops stretch to less than twice their size.
+        const { position } = whereabouts(particle, moment), reach = 2 * particle.radius;
+        this.bounds.expandByPoint(position.clone().addScalar(reach)).expandByPoint(position.clone().addScalar(-reach));
+      }
       if (moment === particle.shown) return;
       particle.shown = moment;
       changed = true;
@@ -150,11 +162,11 @@ export class Debris {
     this.normal.needsUpdate = true;
   }
 
-  private write({ flights, landed, radius, liquid }: Particle, index: number, moment: number): void {
+  private write(particle: Particle, index: number, moment: number): void {
+    const { landed, radius, liquid } = particle;
     const positions = this.position.array as Float32Array;
     const normals = this.normal.array as Float32Array;
-    const flight = flights.findLast((f) => f.start <= moment) ?? flights[0]!;
-    const { position, velocity, rotation } = fly(flight, Math.min(moment, landed) - flight.start);
+    const { position, velocity, rotation } = whereabouts(particle, moment);
     const flat = liquid && moment >= landed ? Math.min(1, (moment - landed) * FLATTENING) : 0;
     const wide = radius * (1 + 0.55 * flat);
     const tall = radius * (1 - 0.35 * flat);
@@ -182,6 +194,17 @@ export class Debris {
       n.toArray(normals, 3 * (index * this.stride + v));
     }
   }
+}
+
+function whereabouts({ flights, landed }: Particle, moment: number): Pick<Flight, "position" | "velocity" | "rotation"> {
+  const flight = flights.findLast((f) => f.start <= moment) ?? flights[0]!;
+  return fly(flight, Math.min(moment, landed) - flight.start);
+}
+
+/** The top of its first flight, which is the highest. A crumb is at most 1.4 times its radius across. */
+function highest({ flights, radius }: Particle): number {
+  const { position, velocity } = flights[0]!;
+  return position.y + velocity.y ** 2 / (2 * GRAVITY) + 2 * radius;
 }
 
 function fly({ position, velocity, rotation, spin }: Flight, t: number): Pick<Flight, "position" | "velocity" | "rotation"> {

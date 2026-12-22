@@ -7,6 +7,7 @@ uniform sampler2D uFrontNormal;
 uniform sampler2D uFrontRest;
 uniform sampler2D uBackNormal;
 uniform sampler2D uBackRest;
+uniform sampler2D uFaces; // depths of the front and back above
 uniform sampler2D uNextFront;
 uniform sampler2D uNextBack;
 uniform sampler2D uOpaqueDepth;
@@ -38,12 +39,27 @@ const float STRIP_MARGIN = 0.1;
 const vec3 KEY_COLOR = KEY * 5.1;
 const vec3 SKY = vec3(0.36, 0.37, 0.38);
 
+// Clip coordinates change linearly along a ray, and their w is the depth from the eye.
+struct Track {
+  vec3 start;
+  vec3 change;
+};
+
+Track trackOf(vec3 origin, vec3 dir) {
+  vec4 a = uViewProjection * vec4(origin, 1.0), b = uViewProjection * vec4(dir, 0.0);
+  return Track(vec3(a.xy * 0.5 + 0.5 * a.w, a.w), vec3(b.xy * 0.5 + 0.5 * b.w, b.w));
+}
+
+// Where a ray is on screen after a distance t, and its depth from the focus plane.
+vec3 screenAt(Track track, float t) {
+  vec3 p = track.start + track.change * t;
+  return vec3(p.xy / p.z, p.z - uFocusZ);
+}
+
 vec2 project(vec3 p) {
   vec4 clip = uViewProjection * vec4(p, 1.0);
   return clip.xy / clip.w * 0.5 + 0.5;
 }
-
-float zOf(vec3 p) { return dot(p - uEye, uForward) - uFocusZ; }
 
 float opaqueZ(vec2 uv) {
   if (!uToolPresent) return 90.0;
@@ -74,19 +90,17 @@ struct Hit {
 // A ray can also run behind a nearer lobe of the same jelly. It is then inside the second pair of
 // faces, unless it has just gone out through the first back face.
 bool betweenFaces(vec2 uv, float z, float previousZ) {
-  float back = textureLod(uBackNormal, uv, 0.0).w;
-  if (z < back) return z > textureLod(uFrontNormal, uv, 0.0).w - FRONT_SLACK;
-  if (back > previousZ - 0.002) return false;
+  vec2 faces = textureLod(uFaces, uv, 0.0).xy;
+  if (z < faces.y) return z > faces.x - FRONT_SLACK;
+  if (faces.y > previousZ - 0.002) return false;
   return z < textureLod(uNextBack, uv, 0.0).w && z > textureLod(uNextFront, uv, 0.0).w - FRONT_SLACK;
 }
 
 // Along the outline of a nearer lobe the stored depths change abruptly and a strip of texels fits
 // neither side. `stride` steps over that strip along the ray, to see whether the jelly goes on.
 // The margin keeps a steep back face from passing for such a strip.
-bool insideJelly(vec3 p, float previousZ, vec2 stride, out vec2 uv, out float z) {
-  uv = project(p);
-  z = zOf(p);
-  return betweenFaces(uv, z, previousZ) || betweenFaces(uv + stride, z + STRIP_MARGIN, previousZ);
+bool insideJelly(vec3 at, float previousZ, vec2 stride) {
+  return betweenFaces(at.xy, at.z, previousZ) || betweenFaces(at.xy + stride, at.z + STRIP_MARGIN, previousZ);
 }
 
 vec4 backFace(vec2 uv, bool deep) { return deep ? textureLod(uNextBack, uv, 0.0) : textureLod(uBackNormal, uv, 0.0); }
@@ -100,37 +114,39 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
     hit.table = true;
   }
   float low = 0.0, high = reach;
-  vec2 uv;
-  float z;
+  Track track = trackOf(origin, dir);
+  vec3 at = screenAt(track, 0.0);
   vec2 texel = 1.0 / vec2(textureSize(uBackNormal, 0));
-  vec2 stride = normalize((project(origin + dir * 0.1) - project(origin)) / texel + 1e-4) * STRIP * texel;
-  float lowZ = zOf(origin);
+  vec2 stride = normalize((screenAt(track, 0.1).xy - at.xy) / texel + 1e-4) * STRIP * texel;
+  float lowZ = at.z;
   // The ray meets a tool where it goes from in front of the opaque depth to behind it.
   // A ray that starts behind a thin tool must not count as touching it.
-  bool ahead = lowZ - opaqueZ(project(origin)) < 0.005;
+  bool ahead = lowZ - opaqueZ(at.xy) < 0.005;
   bool crossed = false;
   for (int i = 1; i <= steps; i++) {
     float u = float(i) / float(steps);
     float t = reach * u * mix(0.4, 1.0, u);
-    bool inside = insideJelly(origin + dir * t, lowZ, stride, uv, z);
-    float depth = z - opaqueZ(uv);
+    at = screenAt(track, t);
+    bool inside = insideJelly(at, lowZ, stride);
+    float depth = at.z - opaqueZ(at.xy);
     crossed = ahead && depth > 0.0 && depth < 0.7;
     if (!inside || crossed) { high = t; hit.table = false; break; }
     ahead = depth <= 0.0;
     low = t;
-    lowZ = z;
+    lowZ = at.z;
   }
   if (!hit.table)
     for (int i = 0; i < 6; i++) {
       float middle = 0.5 * (low + high);
-      bool inside = insideJelly(origin + dir * middle, lowZ, stride, uv, z);
-      if (inside && !(crossed && z > opaqueZ(uv))) low = middle; else high = middle;
+      at = screenAt(track, middle);
+      if (insideJelly(at, lowZ, stride) && !(crossed && at.z > opaqueZ(at.xy))) low = middle; else high = middle;
     }
   hit.distance = high;
   hit.point = origin + dir * high;
   hit.table = hit.table || hit.point.y < 0.02;
-  uv = project(hit.point);
-  z = zOf(hit.point);
+  at = screenAt(track, high);
+  vec2 uv = at.xy;
+  float z = at.z;
   hit.solid = !hit.table && crossed && abs(z - opaqueZ(uv)) < 0.06;
 
   vec4 back = backFace(uv, false), front = frontFace(uv, false);
@@ -170,20 +186,23 @@ vec3 traceOutside(vec3 origin, vec3 dir, float blur, float roomBlur) {
   float t = 0.06;
   // Only a ray that was in front of a neighbour can hit its face. This also keeps a thin slice from
   // seeing itself, which would darken with every frame.
-  bool ahead = zOf(origin) < textureLod(uFrontNormal, project(origin), 0.0).w + 0.02;
+  Track track = trackOf(origin, dir);
+  vec3 at = screenAt(track, 0.0);
+  bool ahead = at.z < textureLod(uFaces, at.xy, 0.0).x + 0.02;
   for (int i = 0; i < 8; i++) {
-    vec3 p = origin + dir * t;
-    if (p.y < 0.0) break;
-    vec2 uv = project(p);
+    float height = origin.y + dir.y * t;
+    if (height < 0.0) break;
+    at = screenAt(track, t);
+    vec2 uv = at.xy;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
-    float z = zOf(p);
+    float z = at.z;
     float solid = opaqueZ(uv);
     float next = textureLod(uNextFront, uv, 0.0).w;
     float surface = min(solid, next);
-    bool isTable = solid <= next && p.y < 0.35 && solid - z > -0.02 && z - solid < 0.02;
+    bool isTable = solid <= next && height < 0.35 && solid - z > -0.02 && z - solid < 0.02;
     float thick = 0.25 + t * 0.6;
     if (z > surface && z - surface < thick && !isTable) return textureLod(uScene, uv, blur + t * blur).rgb;
-    float beside = textureLod(uFrontNormal, uv, 0.0).w;
+    float beside = textureLod(uFaces, uv, 0.0).x;
     bool passed = z > beside + 0.02;
     if (ahead && passed && z - beside < thick) return min(textureLod(uPicture, uv, 0.0).rgb, vec3(6.0));
     ahead = !passed;

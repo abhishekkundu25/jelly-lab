@@ -7,10 +7,11 @@ uniform sampler2D uFar;
 uniform vec3 uLight;
 uniform vec3 uRegion;
 uniform int uGrid;
-uniform int uSoftGrid;
+// Light that the jelly scatters on the way lands in wide spots, so it is drawn on a smaller map.
+uniform bool uScattered;
+uniform float uShrink;
 uniform float uMapSize;
 out vec3 vEnergy;
-flat out float vRadius;
 
 const float IOR = 1.36;
 const float SCATTERED = 0.45;
@@ -26,26 +27,21 @@ vec2 jitter(vec2 cell) {
   return fract((q.xx + q.yz) * q.zy);
 }
 
-void place(vec2 landing, float radius, vec3 energy, int grid) {
+void place(vec2 landing, float radius, vec3 energy) {
   float texel = 2.0 * uRegion.z / uMapSize;
-  vRadius = clamp(radius / texel, 2.4, 30.0);
-  gl_PointSize = 2.0 * ceil(vRadius);
+  float texels = clamp(radius / texel, 2.4, 30.0);
   gl_Position = vec4((landing - uRegion.xy) / uRegion.z, 0.0, 1.0);
-  float cells = uMapSize / float(grid);
-  vEnergy = energy * cells * cells * 3.0 / (3.14159265 * vRadius * vRadius);
+  float cells = uMapSize / float(uGrid);
+  vEnergy = energy * cells * cells * 3.0 / (3.14159265 * texels * texels);
+  gl_PointSize = 2.0 * texels / uShrink;
 }
 
 void main() {
   gl_Position = vec4(3.0, 3.0, 0.0, 1.0);
   gl_PointSize = 1.0;
-  vRadius = 1.0;
   vEnergy = vec3(0.0);
-  // The first photons refract sharply. The rest stand for light the jelly scatters on the way.
-  bool scattered = gl_VertexID >= uGrid * uGrid;
-  int grid = scattered ? uSoftGrid : uGrid;
-  int index = scattered ? gl_VertexID - uGrid * uGrid : gl_VertexID;
-  vec2 cell = vec2(index % grid, index / grid);
-  vec2 uv = (cell + jitter(cell)) / float(grid);
+  vec2 cell = vec2(gl_VertexID % uGrid, gl_VertexID / uGrid);
+  vec2 uv = (cell + jitter(cell)) / float(uGrid);
   vec4 depth = texture(uDepth, uv);
   if (depth.w < 0.5) return;
   vec4 near = texture(uNear, uv);
@@ -59,7 +55,7 @@ void main() {
   float skim = smoothstep(0.0, 0.12, facing);
   float fresnel = 0.023 + 0.977 * pow(1.0 - facing, 5.0);
 
-  if (scattered) {
+  if (uScattered) {
     float height = max(texture(uFar, uv).w, 0.0);
     vec2 lean = vec2(0.0);
     for (int i = 0; i < 12; i++) {
@@ -68,7 +64,7 @@ void main() {
       lean += texture(uNear, uv + o).xz / 12.0;
     }
     vec2 gathered = ground - lean * 0.42 * max(near.w - height, 0.0);
-    place(gathered, 0.1 + 0.24 * min(near.w * 0.5 + height, 1.2), 0.95 * pow(passed, vec3(0.33)) * smoothstep(0.0, 0.62, facing), grid);
+    place(gathered, 0.1 + 0.24 * min(near.w * 0.5 + height, 1.2), 0.95 * pow(passed, vec3(0.33)) * smoothstep(0.0, 0.62, facing));
     return;
   }
 
@@ -99,5 +95,5 @@ void main() {
 
   vec3 energy = (1.0 - SCATTERED) * passed * (1.0 - fresnel) * skim;
   if (max(energy.r, max(energy.g, energy.b)) < 0.003) return;
-  place(landing, 0.014 + flight * 0.045, energy, grid);
+  place(landing, 0.014 + flight * 0.045, energy);
 }

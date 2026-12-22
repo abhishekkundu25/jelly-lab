@@ -58,6 +58,5 @@ void main() {
     c.r = textureLod(uSource, vUv - split, 0.0).r;
     c.b = textureLod(uSource, vUv + split, 0.0).b;
   }
-  float grain = interleavedNoise(gl_FragCoord.xy) + interleavedNoise(gl_FragCoord.yx + 47.0) - 1.0;
-  outColor = vec4(c + grain / 255.0, 1.0);
+  outColor = vec4(c + grain(gl_FragCoord.xy), 1.0);
 }

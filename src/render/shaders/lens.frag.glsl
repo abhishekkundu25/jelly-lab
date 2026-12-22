@@ -19,7 +19,7 @@ void main() {
     vec4 tap = texture(uSource, vUv + vec2(cos(a), sin(a)) * r * aspect);
     float w = tap.a < own - 0.001 ? smoothstep(0.0, 1.0, abs(tap.a) / max(r, 1e-5)) : 1.0;
     w = max(w, 0.001);
-    sum += w * tap.rgb;
+    sum += w * min(tap.rgb, vec3(12.0));
     total += w;
   }
   outColor = vec4(sum / total, abs(own));

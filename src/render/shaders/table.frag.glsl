@@ -39,5 +39,5 @@ void main() {
   moist = moist * (1.0 - clear.a) + clear.rgb;
   float moistF = 0.03 + 0.6 * schlick;
 
-  outColor = vec4(diffuse + mix(dry * dryF, moist * moistF, 0.6 * film.w), 1.0);
+  outColor = vec4(min(diffuse + mix(dry * dryF, moist * moistF, 0.6 * film.w), vec3(40.0)), 1.0);
 }

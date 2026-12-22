@@ -10,12 +10,20 @@ import surfaceFragment from "./shaders/lightsurface.frag.glsl?raw";
 import contactFragment from "./shaders/contact.frag.glsl?raw";
 import photonVertex from "./shaders/photon.vert.glsl?raw";
 import photonFragment from "./shaders/photon.frag.glsl?raw";
+import coverFragment from "./shaders/cover.frag.glsl?raw";
+import penumbraFragment from "./shaders/penumbra.frag.glsl?raw";
+import shadowChunk from "./shaders/shadow.glsl?raw";
 import keyFragment from "./shaders/keymap.frag.glsl?raw";
 import ambientFragment from "./shaders/ambient.frag.glsl?raw";
 import dryFragment from "./shaders/dry.frag.glsl?raw";
 import ambientMixFragment from "./shaders/ambientmix.frag.glsl?raw";
 
 const AMBIENT_SIZE = 256;
+/** Blocks across the maps of what stands in the light. Divides every `map` of LightDetail. */
+const COVER_SIZE = 64;
+const FIRST_BLOCK = 4;
+/** Texels across the map of scattered light, which has no detail. */
+const SOFT_SIZE = 256;
 const WET_SIZE = 768;
 const WET_HALF = 7.5;
 const DRYING_SECONDS = 7;
@@ -53,6 +61,10 @@ export class LightMaps {
   private wetBefore = floatTarget(WET_SIZE, WET_SIZE);
   private readonly far = floatTarget(1, 1, { depthBuffer: true });
   private readonly photons = floatTarget(1, 1);
+  private readonly softPhotons = floatTarget(1, 1);
+  private readonly finerCover = floatTarget(1, 1);
+  private readonly cover = floatTarget(COVER_SIZE, COVER_SIZE);
+  private readonly penumbra = floatTarget(COVER_SIZE, COVER_SIZE);
   private readonly overhead = floatTarget(AMBIENT_SIZE, AMBIENT_SIZE);
   private readonly blurA = floatTarget(AMBIENT_SIZE, AMBIENT_SIZE);
   private readonly tight = floatTarget(AMBIENT_SIZE, AMBIENT_SIZE);
@@ -68,11 +80,14 @@ export class LightMaps {
   private readonly farMaterial: THREE.RawShaderMaterial;
   private readonly contactMaterial: THREE.RawShaderMaterial;
   private readonly photonPass: PointPass;
+  private readonly coverPass: ScreenPass;
+  private readonly penumbraPass: ScreenPass;
   private readonly keyPass: ScreenPass;
   private readonly blurPass: ScreenPass;
   private readonly mixPass: ScreenPass;
   private readonly dryPass: ScreenPass;
   private readonly camera = new THREE.Camera();
+  private grids = { sharp: 1, soft: 1 };
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
     const uRegion = { value: this.region };
@@ -117,12 +132,20 @@ export class LightMaps {
       uniforms: {
         ...base,
         uDepth: { value: this.depth.texture }, uNear: { value: this.near.texture }, uFar: { value: this.far.texture },
-        uGrid: { value: 1 }, uSoftGrid: { value: 1 }, uMapSize: { value: 1 },
+        uGrid: { value: 1 }, uScattered: { value: false }, uShrink: { value: 1 }, uMapSize: { value: 1 },
       },
     }));
-    this.keyPass = new ScreenPass(keyFragment, {
-      uRegion, uDepth: { value: this.depth.texture }, uFar: { value: this.far.texture }, uPhotons: { value: this.photons.texture },
+    const uDepth = { value: this.depth.texture }, uFar = { value: this.far.texture };
+    this.coverPass = new ScreenPass(coverFragment, {
+      uDepth, uFiner: { value: null }, uFirst: { value: true }, uBlock: { value: 1 },
     });
+    this.penumbraPass = new ScreenPass(`${shadowChunk}\n${penumbraFragment}`, {
+      uRegion, uCover: { value: this.cover.texture }, uTop: { value: 0 },
+    }, { COVER_SIZE });
+    this.keyPass = new ScreenPass(`${shadowChunk}\n${keyFragment}`, {
+      uRegion, uDepth, uFar, uPhotons: { value: this.photons.texture }, uSoftPhotons: { value: this.softPhotons.texture },
+      uPenumbra: { value: this.penumbra.texture },
+    }, { COVER_SIZE });
     this.blurPass = new ScreenPass(ambientFragment, {
       uSource: { value: null }, uStep: { value: new THREE.Vector2() }, uFirst: { value: false },
     });
@@ -135,11 +158,10 @@ export class LightMaps {
 
   setDetail({ map, photons, softPhotons }: LightDetail): void {
     for (const target of [this.depth, this.near, this.far, this.key, this.photons]) target.setSize(map, map);
-    const { uGrid, uSoftGrid, uMapSize } = this.photonPass.uniforms;
-    uGrid!.value = photons;
-    uSoftGrid!.value = softPhotons;
-    uMapSize!.value = map;
-    this.photonPass.setCount(photons ** 2 + softPhotons ** 2);
+    this.softPhotons.setSize(SOFT_SIZE, SOFT_SIZE);
+    this.finerCover.setSize(map / FIRST_BLOCK, map / FIRST_BLOCK);
+    this.photonPass.uniforms.uMapSize!.value = map;
+    this.grids = { sharp: photons, soft: softPhotons };
   }
 
   clearWet(): void {
@@ -147,14 +169,19 @@ export class LightMaps {
     clear(this.renderer, this.wetBefore, 0);
   }
 
-  update(jelly: THREE.Scene, tools: THREE.Scene, bounds: Bounds, dt: number, drying: number): void {
+  /** Nothing that casts a shadow is higher than `top`. */
+  update(jelly: THREE.Scene, tools: THREE.Scene, bounds: Bounds, top: number, dt: number, drying: number): void {
     this.fit(bounds);
     this.light.value.copy(this.keyLight);
     this.drawInto(this.depth, 0, 1, [[jelly, this.depthMaterial], [tools, this.blockMaterial]]);
     this.drawInto(this.near, 0, 1, [[jelly, this.nearMaterial]]);
     this.drawInto(this.far, -1, 0, [[jelly, this.farMaterial], [tools, this.blockHeightMaterial]]);
-    clear(this.renderer, this.photons, 0);
-    this.photonPass.draw(this.renderer);
+    this.throwPhotons(this.photons, this.grids.sharp, false);
+    this.throwPhotons(this.softPhotons, this.grids.soft, true);
+    this.findCover(this.finerCover, true, FIRST_BLOCK);
+    this.findCover(this.cover, false, this.finerCover.width / COVER_SIZE);
+    this.penumbraPass.uniforms.uTop!.value = top;
+    this.penumbraPass.draw(this.renderer, this.penumbra);
     this.keyPass.draw(this.renderer, this.key);
 
     this.light.value.copy(this.overheadLight);
@@ -170,6 +197,24 @@ export class LightMaps {
     uDried!.value = drying / DRYING_SECONDS;
     this.dryPass.draw(this.renderer, this.wet);
     this.drawScene(jelly, this.contactMaterial);
+  }
+
+  private findCover(target: THREE.WebGLRenderTarget, first: boolean, block: number): void {
+    const { uFiner, uFirst, uBlock } = this.coverPass.uniforms;
+    uFiner!.value = first ? null : this.finerCover.texture;
+    uFirst!.value = first;
+    uBlock!.value = block;
+    this.coverPass.draw(this.renderer, target);
+  }
+
+  private throwPhotons(target: THREE.WebGLRenderTarget, grid: number, scattered: boolean): void {
+    const { uGrid, uScattered, uShrink } = this.photonPass.uniforms;
+    uGrid!.value = grid;
+    uScattered!.value = scattered;
+    uShrink!.value = this.photons.width / target.width;
+    this.photonPass.setCount(grid ** 2);
+    clear(this.renderer, target, 0);
+    this.photonPass.draw(this.renderer);
   }
 
   private fit({ min, max }: Bounds): void {
@@ -208,8 +253,8 @@ export class LightMaps {
   }
 
   dispose(): void {
-    for (const target of [this.depth, this.near, this.far, this.key, this.ambient, this.wet, this.wetBefore, this.photons, this.overhead, this.blurA, this.tight, this.wide]) target.dispose();
+    for (const target of [this.depth, this.near, this.far, this.key, this.ambient, this.wet, this.wetBefore, this.photons, this.softPhotons, this.finerCover, this.cover, this.penumbra, this.overhead, this.blurA, this.tight, this.wide]) target.dispose();
     for (const material of [this.depthMaterial, this.blockMaterial, this.nearMaterial, this.farMaterial, this.blockHeightMaterial, this.contactMaterial]) material.dispose();
-    for (const pass of [this.photonPass, this.keyPass, this.blurPass, this.mixPass, this.dryPass]) pass.dispose();
+    for (const pass of [this.photonPass, this.coverPass, this.penumbraPass, this.keyPass, this.blurPass, this.mixPass, this.dryPass]) pass.dispose();
   }
 }

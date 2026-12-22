@@ -34,27 +34,50 @@ function attributeless(count: number): THREE.BufferGeometry {
   return geometry;
 }
 
+/** A triangle that covers the screen, for a shader with fullscreen.vert.glsl. */
+export function screenMesh(material: THREE.Material): THREE.Mesh {
+  const mesh = new THREE.Mesh(attributeless(3), material);
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+export function screenShader(fragment: string, uniforms: Uniforms, defines: Record<string, number> = {}): THREE.RawShaderMaterial {
+  return shader({ vertex: fullscreenVertex, fragment, uniforms, defines, depthTest: false, depthWrite: false });
+}
+
 /** Draws a full-screen triangle. */
 export class ScreenPass {
   readonly material: THREE.RawShaderMaterial;
   private readonly scene = new THREE.Scene();
-  private readonly geometry = attributeless(3);
+  private readonly mesh: THREE.Mesh;
 
-  constructor(fragment: string, readonly uniforms: Uniforms) {
-    this.material = shader({ vertex: fullscreenVertex, fragment, uniforms, depthTest: false, depthWrite: false });
-    const mesh = new THREE.Mesh(this.geometry, this.material);
-    mesh.frustumCulled = false;
-    this.scene.add(mesh);
+  constructor(fragment: string, readonly uniforms: Uniforms, defines: Record<string, number> = {}) {
+    this.material = screenShader(fragment, uniforms, defines);
+    this.mesh = screenMesh(this.material);
+    this.scene.add(this.mesh);
   }
 
-  draw(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget | null, face = 0): void {
+  /** With an area, given in pixels from the lower left, the rest of the target stays as it is. */
+  draw(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget | null, area: THREE.Vector4 | null = null, face = 0): void {
+    if (area) scissor(renderer, target, area);
     renderer.setRenderTarget(target, face);
     renderer.render(this.scene, screenCamera);
+    if (area) scissor(renderer, target, null);
   }
 
   dispose(): void {
-    this.geometry.dispose();
+    this.mesh.geometry.dispose();
     this.material.dispose();
+  }
+}
+
+function scissor(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget | null, area: THREE.Vector4 | null): void {
+  if (target) {
+    target.scissorTest = area !== null;
+    if (area) target.scissor.copy(area);
+  } else {
+    renderer.setScissorTest(area !== null);
+    if (area) renderer.setScissor(area);
   }
 }
 
