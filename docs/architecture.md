@@ -22,8 +22,17 @@ A ray through jelly needs the mean colour along its way. The colours lie in eigh
 `src/liquid` holds all liquid. It counts volume, and passes it on between three forms:
 
 - **In a pocket** (`pocket.ts`). The pocket is up to three ellipsoids melted together (`src/geometry/core.ts`), and stays a formula even after a cut. Each piece keeps the points of the pocket that lie in it, a volume and a lean, which is a damped pendulum. The level is where enough of its points lie below. The shader finds the wall and the level for each pixel, and looks in through an open cut (`src/render/shaders/core.glsl`).
-- **On its way down** (`index.ts`). A cut divides points and liquid by where they are. An opening lets out only what stands above its lowest edge, as fast as the depth there presses it out, and nothing while the two sides touch. What leaves is a thread of beads that drag each other, crawl along jelly and fall into open pockets (`src/render/flow.ts` draws it).
+- **On its way down** (`index.ts`, `loose.ts`). A cut divides points and liquid by where they are. An opening lets out only what stands above its lowest edge, as fast as the depth there presses it out, and nothing while the two sides touch. What leaves is a set of particles that `native/loose` moves: see below. `src/render/flow.ts` draws them.
 - **On the table** (`puddle.ts`). A grid of depths follows the thin film equation, with a depth below which the liquid stands. It goes around jelly.
+
+`native/loose` is a small WebAssembly module of its own (`node native/loose/build.mjs`). It moves up to 4096 particles by smoothed particle hydrodynamics:
+
+- Thickness is a drag between neighbours, solved for the end of the step, so honey needs no shorter steps than syrup. Pressure keeps the density from growing, and starts from that of the last step, which lets a full pocket stand still.
+- Particles pull on each other. Without gravity, a coarse grid also finds the area of the surface and makes it smaller, or drops would keep any shape.
+- A wall acts like liquid behind it that moves with it. Each mould is sampled once into a grid of distances. Cuts and pockets stay formulas. Liquid runs inside a pocket whose piece has `takes: false`.
+- Where a thread gets thinner than a particle, a new one goes between two that part, and small ones that meet become one.
+- Liquid in which nothing gets anywhere for half a second sleeps until a piece moves.
+- What touches the puddle goes over into it bit by bit, and so does a coat on a jelly that is too thin to run.
 
 How thick each liquid is stands in `kinds.ts`. Physics uses the lattice of the solid jelly, in which the cells with liquid are softer (`Lattice.liquid`). The timeline keeps a snapshot of all liquid with its frames.
 
