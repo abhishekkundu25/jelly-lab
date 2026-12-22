@@ -54,9 +54,9 @@ const samePlane = (a: CutPlane, b: CutPlane): boolean =>
  * if it was made from the same bits. So the jelly does not depend on whether the worker is fast, slow or missing.
  */
 export class Partner {
-  /** What became of steps and cuts: taken from the worker, ordered but not there in time, or never ordered. */
   /** Told about impacts as soon as they are known, with the number of steps until they come. */
   onImpacts: ((impacts: readonly ImpactEvent[], steps: number) => void) | null = null;
+  /** What became of steps and cuts: taken from the worker, ordered but not there in time, or never ordered. */
   readonly tally = { step: 0, lateStep: 0, ownStep: 0, cut: 0, lateCut: 0, ownCut: 0 };
   private larder: Larder | null = null;
   private readonly keys = new WeakMap<BodyShape, ShapeKey>();

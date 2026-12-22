@@ -92,4 +92,4 @@ What stayed: four spots are now tested at once for the whole score (183 to about
 
 ## 6. Not checked
 
-Firefox (the installed build does not start), real Safari, phones, and a display with 120 Hz. WebKit 2370 from Playwright cut, smashed and used the worker without errors. The worker's file adds 122 kB of compressed download, most of it a second copy of the compiled solver.
+Firefox (the installed build does not start), real Safari, phones, and a display with 120 Hz. WebKit 2370 from Playwright smashed and used the worker without errors, but the scripted slice cut nothing there, in the old build either. The worker's file adds 122 kB of compressed download, most of it a second copy of the compiled solver.
