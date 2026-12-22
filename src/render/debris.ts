@@ -37,6 +37,8 @@ interface Particle {
   rest: number;
   /** The moment its vertices show, -1 when it is hidden. */
   shown: number;
+  /** Where it is at that moment. */
+  place: THREE.Vector3;
 }
 
 /** Crumbs and juice drops. They share one mesh that is shaded like any other jelly. */
@@ -79,7 +81,7 @@ export class Debris {
     for (let p = 0; p < CAPACITY; p++) {
       for (let i = 0; i < ballIndex.length; i++) indices[p * ballIndex.length + i] = ballIndex[i]! + p * this.stride;
       for (let v = 0; v < 3 * this.stride; v++) rest[3 * p * this.stride + v] = this.shape[v]! * 0.05 + ((p * 7.31 + v % 3) % 13);
-      this.particles.push({ liquid: false, radius: 0, birth: Infinity, flights: [], landed: 0, rest: 0, shown: -1 });
+      this.particles.push({ liquid: false, radius: 0, birth: Infinity, flights: [], landed: 0, rest: 0, shown: -1, place: new THREE.Vector3() });
     }
     const geometry = jellyGeometry(
       new Float32Array(3 * count), new Float32Array(3 * count).fill(0.577), rest, new Float32Array(count), new Float32Array(count).fill(1), indices);
@@ -107,7 +109,7 @@ export class Debris {
       velocity.y = Math.abs(velocity.y) * 0.8 + 1.5 * Math.random();
       const spin = new THREE.Vector3().randomDirection().multiplyScalar(14 * Math.random());
       const first = { start: this.clock, position, velocity, rotation: new THREE.Quaternion().random(), spin };
-      this.particles[this.next] = { liquid, radius, birth: this.clock, shown: -1, ...plan(first, radius, liquid) };
+      this.particles[this.next] = { liquid, radius, birth: this.clock, shown: -1, place: new THREE.Vector3(), ...plan(first, radius, liquid) };
       (this.code.array as Float32Array).fill(flavour * 4 + DROP, this.next * this.stride, (this.next + 1) * this.stride);
       this.next = (this.next + 1) % CAPACITY;
     }
@@ -148,15 +150,16 @@ export class Debris {
       if (moment >= 0) {
         any = true;
         this.top = Math.max(this.top, highest(particle));
+        if (moment !== particle.shown) this.write(particle, index, moment);
         // Drops stretch to less than twice their size.
-        const { position } = whereabouts(particle, moment), reach = 2 * particle.radius;
-        this.bounds.expandByPoint(position.clone().addScalar(reach)).expandByPoint(position.clone().addScalar(-reach));
+        const { min, max } = this.bounds, { place, radius } = particle;
+        min.min(corner.copy(place).subScalar(2 * radius));
+        max.max(corner.copy(place).addScalar(2 * radius));
       }
       if (moment === particle.shown) return;
       particle.shown = moment;
       changed = true;
       if (moment < 0) (this.position.array as Float32Array).fill(0, 3 * index * this.stride, 3 * (index + 1) * this.stride);
-      else this.write(particle, index, moment);
     });
     this.mesh.visible = any;
     if (!changed) return;
@@ -170,6 +173,7 @@ export class Debris {
     const positions = this.position.array as Float32Array;
     const normals = this.normal.array as Float32Array;
     const { position, velocity, rotation } = whereabouts(particle, moment);
+    particle.place.copy(position);
     const flat = liquid && moment >= landed ? Math.min(1, (moment - landed) * FLATTENING) : 0;
     const wide = radius * (1 + 0.55 * flat);
     const tall = radius * (1 - 0.35 * flat);
@@ -198,6 +202,8 @@ export class Debris {
     }
   }
 }
+
+const corner = new THREE.Vector3();
 
 function whereabouts({ flights, landed }: Particle, moment: number): Pick<Flight, "position" | "velocity" | "rotation"> {
   const flight = flights.findLast((f) => f.start <= moment) ?? flights[0]!;

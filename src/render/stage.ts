@@ -5,7 +5,7 @@ import { bakeStone, createRoom, TO_KEY } from "./environment";
 import { FLAVOURS, flavourIndex, type Flavour } from "./flavours";
 import { Hole, type HoleVisual } from "./hole";
 import type { GrinderVisual } from "./grinder";
-import { jellyGeometry } from "./jellyGeometry";
+import { Herd } from "./herd";
 import { alike } from "./alike";
 import { areaOf } from "./area";
 import { LightMaps, type Bounds, type LightDetail } from "./lightmaps";
@@ -101,7 +101,6 @@ const VERTICAL_FOV = 28;
 const MIN_HORIZONTAL_TANGENT = 0.225;
 
 interface Body {
-  mesh: THREE.Mesh;
   position: Float32Array;
   bounds: THREE.Box3;
   /** Its bounds when it was last seen moving. */
@@ -146,7 +145,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const bodies = new Map<number, Body>();
   const jelly = new THREE.Scene();
   jelly.matrixWorldAutoUpdate = false;
-  jelly.add(debris.mesh);
+  const herd = new Herd();
+  jelly.add(debris.mesh, herd.mesh);
 
   const nothing = new THREE.DataTexture(new Float32Array([0, 0, 0, NOTHING_IN_FRONT]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
   nothing.needsUpdate = true;
@@ -386,25 +386,27 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   function measure(body: Body): void {
     const { position, bounds } = body;
-    bounds.makeEmpty();
-    const { min, max } = bounds;
     const stride = 3 * Math.max(1, Math.floor(position.length / 3 / 1500));
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
     for (let i = 0; i < position.length; i += stride) {
       const x = position[i]!, y = position[i + 1]!, z = position[i + 2]!;
-      if (x < min.x) min.x = x;
-      if (x > max.x) max.x = x;
-      if (y < min.y) min.y = y;
-      if (y > max.y) max.y = y;
-      if (z < min.z) min.z = z;
-      if (z > max.z) max.z = z;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+      if (z < z0) z0 = z;
+      if (z > z1) z1 = z;
     }
+    bounds.min.set(x0, y0, z0);
+    bounds.max.set(x1, y1, z1);
   }
+
+  const near = (a: THREE.Vector3, b: THREE.Vector3) => Math.abs(a.x - b.x) < STILL && Math.abs(a.y - b.y) < STILL && Math.abs(a.z - b.z) < STILL;
 
   function jellyMoves(): boolean {
     let moves = false;
     for (const { bounds, still } of bodies.values()) {
-      const far = Math.max(...bounds.min.clone().sub(still.min).toArray().map(Math.abs), ...bounds.max.clone().sub(still.max).toArray().map(Math.abs));
-      if (far < STILL) continue;
+      if (near(bounds.min, still.min) && near(bounds.max, still.max)) continue;
       still.copy(bounds);
       moves = true;
     }
@@ -608,8 +610,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   function removeBody(id: number): void {
     const body = bodies.get(id);
     if (!body) return;
-    jelly.remove(body.mesh);
-    body.mesh.geometry.dispose();
+    herd.remove(id);
     bodies.delete(id);
     seams.remove(id);
     bodiesMoved = true;
@@ -634,7 +635,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     toolsMoved = debris.changed = false;
     tools.grinder.set(grinder, dt);
     if (bodiesMoved) {
-      for (const id of seams.update()) bodies.get(id)!.mesh.geometry.attributes.gap!.needsUpdate = true;
+      for (const id of seams.update()) herd.changeGap(id);
+      herd.update();
       bodiesMoved = false;
     }
     const bounds = sceneBounds();
@@ -694,10 +696,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       const { rest, kind, indices } = shape.surface;
       const code = Float32Array.from(kind, (k) => index * 4 + k);
       const gap = seams.add(id, shape, deformed);
-      const mesh = new THREE.Mesh(jellyGeometry(deformed.position, deformed.normal, rest, code, gap, indices));
-      mesh.frustumCulled = false;
-      jelly.add(mesh);
-      const body = { mesh, position: deformed.position, bounds: new THREE.Box3(), still: new THREE.Box3() };
+      herd.add(id, { position: deformed.position, normal: deformed.normal, rest, code, gap, indices });
+      const body = { position: deformed.position, bounds: new THREE.Box3(), still: new THREE.Box3() };
       measure(body);
       bodies.set(id, body);
       bodiesMoved = true;
@@ -705,8 +705,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     updateBody(id) {
       const body = bodies.get(id);
       if (!body) return;
-      body.mesh.geometry.attributes.position!.needsUpdate = true;
-      body.mesh.geometry.attributes.normal!.needsUpdate = true;
+      herd.move(id);
       measure(body);
       bodiesMoved = true;
     },
@@ -739,7 +738,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     },
     render,
     dispose() {
-      for (const body of bodies.values()) body.mesh.geometry.dispose();
+      herd.dispose();
       debris.mesh.geometry.dispose();
       for (const mesh of [backdrop, tableMesh, overlay, ...hiding.children as THREE.Mesh[]]) {
         mesh.geometry.dispose();
