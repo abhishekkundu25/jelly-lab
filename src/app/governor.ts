@@ -33,9 +33,9 @@ export class Governor {
   private retry = false;
   quality: Quality = "high";
 
-  /** Returns true when `quality` has changed. */
-  watch(frame: number): boolean {
-    if (frame > GAP) return false;
+  /** Returns true when `quality` has changed. `excused` is a frame that was late for a reason that will be gone soon. */
+  watch(frame: number, excused = false): boolean {
+    if (frame > GAP || excused) return false;
     if (this.settle > 0) {
       this.settle -= frame;
       return false;

@@ -708,13 +708,15 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   /** Returns whether anything on its way down has changed, and whether a puddle has. Those cast no shadow, nor does a level. */
   function showLiquid(): [falls: boolean, pours: boolean] {
-    const { version, drops, puddle } = liquids!;
+    const { version, drops, puddle, thermostat } = liquids!, start = thermostat ? performance.now() : 0;
     shownLiquid = version;
     cores.update((id) => liquids!.viewOf(id));
     const pours = puddle.version !== shownPuddle;
     shownPuddle = puddle.version;
     if (pours) pool.show(puddle, drops);
-    return [flow.show(drops, bodies.values()), pours];
+    const falls = flow.show(drops, bodies.values());
+    thermostat?.drew(performance.now() - start);
+    return [falls, pours];
   }
 
   function render(dt: number): void {
