@@ -43,10 +43,15 @@ export interface Choice {
   readonly softenEvery: number;
   /** Substeps between two pushes of the hourglass terms, each as many times stronger. 1 is exact. */
   readonly hourglassEvery: number;
+  /**
+   * Where the volume of a cell comes from. "strain" takes the root of det S, which is cheaper by a few operations but
+   * squares the numbers first and cannot tell a cell that is inside out. "gradient" takes det F.
+   */
+  readonly volume: "strain" | "gradient";
   /** By how many substeps the rarer work of a cell at this place of the lattice is ahead of the others. */
   readonly offset: (i: number, j: number, k: number) => number;
 }
-export const EXACT: Choice = { halves: [], creepEvery: 1, lossEvery: 1, lossBetween: "hold", lossCarry: false, foldEvery: 1, foldAt: 1, calmBelow: 0, softenEvery: 1, hourglassEvery: 1, offset: () => 0 };
+export const EXACT: Choice = { halves: [], creepEvery: 1, lossEvery: 1, lossBetween: "hold", lossCarry: false, foldEvery: 1, foldAt: 1, calmBelow: 0, softenEvery: 1, hourglassEvery: 1, volume: "strain", offset: () => 0 };
 
 /**
  * Shifts are stored this many times larger than places, and impulses this many times larger than for a full cell of
@@ -177,9 +182,18 @@ export function solveCell(choice: Choice, duty: Duty, calm: boolean): Outputs {
   A.push(...half(is("shear"), () => [
     fma(S[4], S[5], neg(mul(S[3], S[2]))), fma(S[3], S[5], neg(mul(S[4], S[1]))), fma(S[3], S[4], neg(mul(S[5], S[0]))),
   ]));
-  const root = rsqrt(fma(S[4], A[4], fma(S[3], A[3], mul(S[0], A[0]))));
   const b1 = fma(neg(c.q1), half(is("loss"), () => mul(tau, trace)), c.b1c);
-  const p = div(fma(neg(c.b0), root, b1), half(is("press"), () => fma(c.q1, sum(A[0], A[1], A[2]), c.q0)));
+  const against = half(is("press"), () => fma(c.q1, sum(A[0], A[1], A[2]), c.q0));
+  let p: Val;
+  if (choice.volume === "strain") {
+    const root = rsqrt(fma(S[4], A[4], fma(S[3], A[3], mul(S[0], A[0]))));
+    p = div(fma(neg(c.b0), root, b1), against);
+  } else {
+    const [u, v, w] = F;
+    const across = [0, 1, 2].map((a) => { const b = (a + 1) % 3, d = (a + 2) % 3; return fma(v[b], w[d], neg(mul(v[d], w[b]))); });
+    const J = fma(u[2], across[2], fma(u[1], across[1], mul(u[0], across[0])));
+    p = div(fma(b1, J, neg(c.b0)), mul(J, against));
+  }
   const M = [0, 1, 2].map((i) => add(fma(p, A[i], c.psh), lossOf(i)));
   M.push(...[3, 4, 5].map((i) => half(is("shear"), () => fma(p, A[i], lossOf(i)))));
   const rows = [[M[0], M[3], M[4]], [M[3], M[1], M[5]], [M[4], M[5], M[2]]];

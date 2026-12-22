@@ -84,8 +84,8 @@ function sweepError(kernel: Kernel, far: number): string {
   }
   return `${(worst / most).toExponential(1)}, creep ${creep.toExponential(1)}`;
 }
-const table = [shaderKernel("shader", "f64"), leanKernel("lean", lean(), "f64"), leanKernel("lean, parts in 16 bits", lean({ halves: PARTS }), "f64")].map((kernel) => {
+const table = [shaderKernel("shader", "f64"), leanKernel("lean", lean(), "f64"), leanKernel("lean, volume from the gradient", lean({ volume: "gradient" }), "f64"), leanKernel("lean, parts in 16 bits", lean({ halves: PARTS }), "f64")].map((kernel) => {
   const { counts } = kernel.cost(0);
-  return { kernel: kernel.name, ...counts, instructions: instructions(counts), "error at 0.01": sweepError(kernel, 0.01), "at 0.3": sweepError(kernel, 0.3), "at 0.8": sweepError(kernel, 0.8) };
+  return { kernel: kernel.name, ...counts, instructions: instructions(counts), "error at 0.01": sweepError(kernel, 0.01), "at 0.3": sweepError(kernel, 0.3), "at 0.8": sweepError(kernel, 0.8), "at 3, inside out": sweepError(kernel, 3) };
 });
 console.table(table);
