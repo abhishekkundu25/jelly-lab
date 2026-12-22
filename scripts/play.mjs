@@ -193,6 +193,21 @@ const scenarios = {
     await page.waitForTimeout(900);
     await shot();
   },
+  async hole({ page, shot }) {
+    await page.keyboard.press("b");
+    await page.waitForTimeout(900);
+    await shot();
+    const at = await page.evaluate(() => {
+      const p = window.project(1.9, 1.75, 0);
+      return [((p.x + 1) / 2) * innerWidth, ((1 - p.y) / 2) * innerHeight];
+    });
+    await page.mouse.move(...at);
+    await page.mouse.down();
+    await glide(page, at, [cx + 60, cy - 190], 900);
+    await shot();
+    for (const ms of [700, 1200, 1800, 3000, 4000]) await page.waitForTimeout(ms), await shot();
+    await page.mouse.up();
+  },
   async stack({ page, shot }) {
     await page.keyboard.press("d");
     await page.waitForTimeout(500);

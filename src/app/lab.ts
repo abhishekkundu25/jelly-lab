@@ -52,6 +52,8 @@ export class Lab {
   maxPieces = MAX_PIECES;
   /** Set by a gadget that bends jelly, like a black hole. */
   warp: Warp | null = null;
+  /** Grows with every reset, so that a gadget can drop what it was busy with. */
+  resets = 0;
   private readonly timeline = new Timeline();
   /** The moment on show while time runs backwards, else null. */
   private moment: number | null = null;
@@ -79,6 +81,7 @@ export class Lab {
   }
 
   reset(mould: MouldId, flavour: Flavour): void {
+    this.resets++;
     this.moment = null;
     this.timeline.clear();
     for (const id of [...this.pieces.keys()]) this.stage.removeBody(id);
@@ -118,6 +121,11 @@ export class Lab {
     this.physics.removeBody(id);
     this.stage.removeBody(id);
     this.pieces.delete(id);
+  }
+
+  /** Takes a piece out of physics but keeps it in view. The caller moves its nodes from now on and removes it. */
+  detach(id: number): void {
+    this.physics.removeBody(id);
   }
 
   /** Adds a loose piece, like what a machine makes of the jelly it was fed. Returns null when there are too many. */
