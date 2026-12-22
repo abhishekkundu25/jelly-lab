@@ -13,6 +13,8 @@ export const PARTICLE = GAP ** 3;
 export const REACH = 2.1 * GAP;
 /** There are never more. An opening waits when there is no room. */
 export const MOST = 4096;
+/** Of the grid for `spread`. */
+const MOST_CORNERS = 28 ** 3;
 /** More would only make rounding errors. */
 const MOST_SOLIDS = 128, MOST_SIDES = 2048;
 /** Part of a particle on the table that goes into the puddle in a second. A thick one stays as a heap for a moment. */
@@ -41,6 +43,9 @@ interface Kernel {
   dry(): number;
   taken(): number;
   moulds(): number;
+  form(): number;
+  shares(): number;
+  spread(count: number): void;
   mould_size(): number;
   prepare(): void;
   forget(from: number): void;
@@ -75,6 +80,8 @@ export class Loose {
   private readonly solids: Float32Array;
   private readonly sides: Float32Array;
   private readonly taken: Float64Array;
+  private readonly form: Float32Array;
+  private readonly shares: Float32Array;
   private readonly moulds = new Map<MouldId, number>();
   private seed = 1;
 
@@ -95,6 +102,8 @@ export class Loose {
     this.solids = new Float32Array(buffer, kernel.solids(), SOLID * MOST_SOLIDS);
     this.sides = new Float32Array(buffer, kernel.sides(), 4 * MOST_SIDES);
     this.taken = new Float64Array(buffer, kernel.taken(), MOST_SOLIDS);
+    this.form = new Float32Array(buffer, kernel.form(), 17);
+    this.shares = new Float32Array(buffer, kernel.shares(), MOST_CORNERS);
     new Float32Array(buffer, kernel.kinds(), 2 * kinds.length).set(kinds.flatMap(({ thick, tension }) => [thick, tension]));
   }
 
@@ -141,6 +150,19 @@ export class Loose {
     this.pairs = this.kernel.pair_count();
     near.forEach((number, k) => (taken[number] = this.taken[k]!));
     return taken;
+  }
+
+  /**
+   * How much liquid there is at the corners of a grid of `size`, where a particle counts `much * volume * (1 - r²)³` up to
+   * `wide` cells away, which is less than 2. `to` has three rows of four that turn a place in the world into one in cells.
+   * The list is good until the next call.
+   */
+  spread(to: readonly number[], size: readonly [number, number, number], wide: number, much: number): Float32Array {
+    const corners = size[0] * size[1] * size[2];
+    if (corners > MOST_CORNERS) throw new RangeError("grid too large");
+    this.form.set([...to, ...size, wide, much]);
+    this.kernel.spread(this.count);
+    return this.shares.subarray(0, corners);
   }
 
   save(): Int16Array {

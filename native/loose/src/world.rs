@@ -1,6 +1,7 @@
 //! All state of the solver, in one block of static memory, so that views on it stay good for ever.
 
 use crate::lane::V;
+use crate::spread::{Form, MOST_CORNERS};
 use crate::walls::{Mould, Solid};
 
 /// How far two particles in liquid at rest are apart. The same as in src/liquid/loose.ts.
@@ -53,6 +54,9 @@ pub struct World {
     pub dry: [f32; MOST],
     pub taken: [f64; MOST_SOLIDS],
     pub moulds: [Mould; MOST_MOULDS],
+    pub form: Form,
+    /// A row can be read and written three numbers beyond its end.
+    pub shares: [f32; MOST_CORNERS + 3],
 
     pub count: usize,
     pub pairs: usize,
