@@ -16,6 +16,7 @@ const vec3 FILL = 0.25 * vec3(0.96, 1.0, 1.06);
 const float TABLE_RADIUS = 9.0;
 const float STONE_SIZE = 6.5;
 const float WET_HALF = 7.5;
+const float FILM_COLOUR = 0.22; // the colour of the film for each unit of absorption, as in contact.frag
 
 vec2 regionUv(vec2 xz) { return (xz - uRegion.xy) / (2.0 * uRegion.z) + 0.5; }
 
@@ -42,10 +43,7 @@ vec3 stoneAlbedo(vec2 xz, float bias) {
   return fine * (0.60 + 0.2 * broad);
 }
 
-// How strongly a full pool colours the stone.
-const float POOL_DEPTH = 4.2;
-
-// xyz: absorbance left by the juice, w: how moist the stone is, and above 1 how high a pool stands on it.
+// xyz: absorbance left by the juice, w: how moist the stone is, and above 1 how deep it is under a puddle.
 // Four taps give a cubic B-spline, which hides the texels of the film map.
 vec4 filmAt(vec2 xz) {
   vec2 size = vec2(textureSize(uWetMap, 0));
@@ -65,9 +63,8 @@ vec4 filmAt(vec2 xz) {
     low.y * (low.x * textureLod(uWetMap, a, 0.0) + high.x * textureLod(uWetMap, vec2(b.x, a.y), 0.0)) +
     high.y * (low.x * textureLod(uWetMap, vec2(a.x, b.y), 0.0) + high.x * textureLod(uWetMap, b, 0.0));
   float ragged = textureLod(uStone, xz / 2.3, 3.0).a + 0.5 * textureLod(uStone, xz.yx / 0.9, 3.0).a - 0.75;
-  float pool = max(film.w - 1.0, 0.0);
   film.w = min(film.w, 1.0);
-  film.w = smoothstep(0.1, 1.0, film.w + ragged * 0.5 * film.w * (1.0 - film.w) * 4.0) + pool;
+  film.w = smoothstep(0.1, 1.0, film.w + ragged * 0.5 * film.w * (1.0 - film.w) * 4.0);
   return film;
 }
 
@@ -94,8 +91,12 @@ vec3 pull(vec2 xz) {
 vec3 litStone(vec2 xz, vec4 film, float bias, float keyLod) {
   vec3 albedo = stoneAlbedo(xz, bias);
   albedo = albedo * mix(vec3(1.0), 0.95 * exp(-0.07 * film.rgb), min(film.w, 1.0));
-  if (film.w > 1.0) albedo *= exp(-POOL_DEPTH * film.rgb * (film.w - 1.0));
-  return albedo * (KEY * keyAt(xz, keyLod) + FILL * ambientAt(xz) + glowOn(vec3(xz.x, 0.0, xz.y), vec3(0.0, 1.0, 0.0)) + pull(xz));
+  vec3 light = KEY * keyAt(xz, keyLod) + FILL * ambientAt(xz) + glowOn(vec3(xz.x, 0.0, xz.y), vec3(0.0, 1.0, 0.0)) + pull(xz);
+  if (film.w > 1.0) {
+    vec3 dye = film.rgb / FILM_COLOUR, cloud = cloudOf(dye), all = dye + cloud, left = exp(-all * (film.w - 1.0));
+    return (albedo * left + cloud / all * (1.0 - left)) * light;
+  }
+  return albedo * light;
 }
 
 // The table as seen through jelly, where the grain of the film does not show.

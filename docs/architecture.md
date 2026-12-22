@@ -34,6 +34,8 @@ A ray through jelly needs the mean colour along its way. The colours lie in eigh
 - Liquid in which nothing gets anywhere for half a second sleeps until a piece moves.
 - What touches the puddle goes over into it bit by bit, and so does a coat on a jelly that is too thin to run.
 
+`src/render/pool.ts` turns that grid into maps that cover just the puddles: a smooth depth with slopes, the colour, and the light that the surface bends onto the stone. The table shader follows rays to this surface at half size (`shaders/puddle.glsl`), which is what jelly and tools show of it. `shaders/liquid.frag.glsl` draws puddles and loose liquid once more at full size over the finished jelly, alike, so that they blend where they meet. A table without puddles uses a shader that knows nothing of them.
+
 How thick each liquid is stands in `kinds.ts`. Physics uses the lattice of the solid jelly, in which the cells with liquid are softer (`Lattice.liquid`). The timeline keeps a snapshot of all liquid with its frames.
 
 ## Time
