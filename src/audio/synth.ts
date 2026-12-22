@@ -135,7 +135,12 @@ export function createSynth(
     lastHeard.set(name, { time, level });
 
     const recipe = { name, amount, size };
-    const source = new AudioBufferSourceNode(ctx, { buffer: toBuffer(larder.take(recipe) ?? makeSound(recipe, random)) });
+    const start = (samples: Samples) => sound(samples, time, level, pan);
+    if (!larder.request(recipe, start)) start(makeSound(recipe, random));
+  }
+
+  function sound(samples: Samples, time: number, level: number, pan: number) {
+    const source = new AudioBufferSourceNode(ctx, { buffer: toBuffer(samples) });
     const gain = new GainNode(ctx, { gain: level });
     const panner = new StereoPannerNode(ctx, { pan: clamp(pan, -1, 1) * 0.6 });
     source.connect(gain).connect(panner).connect(bus);

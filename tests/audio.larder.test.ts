@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { Larder, makeSound, RATE, type EventName, type Recipe } from "../src/audio/larder";
 import * as sounds from "../src/audio/sounds";
 import { createPhysics } from "../src/physics";
@@ -67,6 +67,33 @@ describe("the larder", () => {
     expect(larder.take(part)).not.toBeNull();
     line.run();
     expect(larder.take(part)).toBeNull();
+  });
+
+  test("hands over a sound that nobody foresaw when it has been made", () => {
+    const { larder, line } = workshop(seeded(5));
+    const impact: Recipe = { name: "impact", amount: 0.5, size: 0.3 };
+    const got: Float32Array[] = [];
+    expect(larder.request(impact, (samples) => got.push(samples))).toBe(true);
+    expect(larder.request(impact, (samples) => got.push(samples))).toBe(true);
+    expect(got).toHaveLength(0);
+    line.run();
+    expect(got).toHaveLength(2);
+    expect(got[0]).not.toEqual(got[1]);
+    larder.expect(impact);
+    line.run();
+    larder.request(impact, (samples) => got.push(samples));
+    expect(got).toHaveLength(3);
+  });
+
+  test("gives up on somebody who does not deliver", () => {
+    vi.useFakeTimers();
+    const larder = new Larder();
+    larder.open(() => {});
+    const impact: Recipe = { name: "impact", amount: 0.5, size: 0.3 };
+    expect(larder.request(impact, () => {})).toBe(true);
+    vi.advanceTimersByTime(1000);
+    expect(larder.request(impact, () => {})).toBe(false);
+    vi.useRealTimers();
   });
 
   test("stays small", () => {

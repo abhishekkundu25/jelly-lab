@@ -15,6 +15,8 @@ const OPENING = 0.09;
 const OPENING_TIME = 0.35;
 /** Seconds in which an opening piece would cover the rest of its way. */
 const OPENING_EASE = 0.08;
+/** A push is only given ahead of its frame if that cannot come after the end of `OPENING_TIME`. The app counts no more seconds per frame. */
+const LONGEST = 1 / 30;
 /** Jelly closer to the edge than this may be reached in the next frame. */
 const LEAD = 0.2;
 /** Pointer travel in pixels that sets the direction of a stroke. */
@@ -73,6 +75,8 @@ export function createKnife({ lab, view, audio, stage }: Bench): Tool {
   let pressed = false;
   let stroke: Stroke | null = null;
   let opening: { readonly id: number; readonly from: THREE.Vector3; readonly away: THREE.Vector3; left: number }[] = [];
+  /** Whether the pieces have had their push for the next step already. */
+  let pushed = false;
   let speed = 0;
   let shown = false;
   let learned = false;
@@ -162,6 +166,11 @@ export function createKnife({ lab, view, audio, stage }: Bench): Tool {
   /** Slides the pieces of finished cuts apart, whatever their weight and shape. */
   function part(dt: number): void {
     opening = opening.filter((o) => (o.left -= dt) > 0 && lab.pieces.has(o.id));
+    if (!pushed) push();
+    pushed = false;
+  }
+
+  function push(): void {
     for (const { id, from, away } of opening) {
       const reach = away.length();
       if (reach < 0.3) continue;
@@ -254,7 +263,12 @@ export function createKnife({ lab, view, audio, stage }: Bench): Tool {
       speed = 0;
     },
     expect() {
-      if (stroke) expect(stroke);
+      if (stroke) return expect(stroke);
+      // Nothing else moves the pieces of a finished cut, so the worker can do the next step if it knows this push now.
+      if (opening.length === 0 || opening.some((o) => o.left <= LONGEST || !lab.pieces.has(o.id))) return;
+      push();
+      pushed = true;
+      lab.partner.promise(null);
     },
     update(dt, at) {
       part(dt);

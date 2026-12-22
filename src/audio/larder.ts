@@ -43,6 +43,9 @@ const ALWAYS: readonly Recipe[] = ([
 /** Other sounds that are kept at most. */
 const MOST_OTHERS = 8;
 
+/** Milliseconds after which a sound that was asked for will not come any more. */
+const LOST = 500;
+
 const keyOf = ({ name, amount, size }: Recipe) => `${name} ${amount} ${size}`;
 const always = new Set(ALWAYS.map(keyOf));
 
@@ -54,6 +57,8 @@ export class Larder {
   /** Null stands for a sound that is ordered but not here yet. */
   private readonly shelf = new Map<string, Samples | null>();
   private order: OrderSound | null = null;
+  /** Those who wait for a sound that nobody had foreseen. */
+  private readonly waiting: { readonly key: string; readonly since: number; readonly use: (samples: Samples) => void }[] = [];
 
   /** From now on sounds are made by somebody else, who hands them in with `put`. */
   open(order: OrderSound): void {
@@ -71,10 +76,30 @@ export class Larder {
   }
 
   put(recipe: Recipe, samples: Samples): void {
+    const at = this.waiting.findIndex(({ key }) => key === keyOf(recipe));
+    if (at >= 0) return this.waiting.splice(at, 1)[0]!.use(samples);
     if (this.shelf.has(keyOf(recipe))) this.shelf.set(keyOf(recipe), samples);
   }
 
-  /** Returns null when there is no such sound, and then it must be made on the spot. */
+  /**
+   * Hands a sound to `use`: at once if it is here, else as soon as it has been made. An impact takes the page longer to
+   * make than all else in its frame, so it is better heard a moment later. Returns false if nobody else makes sounds.
+   */
+  request(recipe: Recipe, use: (samples: Samples) => void): boolean {
+    const samples = this.take(recipe);
+    if (samples) {
+      use(samples);
+      return true;
+    }
+    const now = performance.now();
+    if (this.waiting.length > 0 && now - this.waiting[0]!.since > LOST) this.order = null;
+    if (!this.order) return false;
+    this.waiting.push({ key: keyOf(recipe), since: now, use });
+    this.order(recipe, true);
+    return true;
+  }
+
+  /** Returns null when there is no such sound. */
   take(recipe: Recipe): Samples | null {
     const key = keyOf(recipe);
     const samples = this.shelf.get(key) ?? null;
