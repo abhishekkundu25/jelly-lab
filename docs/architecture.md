@@ -22,7 +22,7 @@ A ray through jelly needs the mean colour along its way. The colours lie in eigh
 `src/liquid` holds all liquid. It counts volume, and passes it on between three forms:
 
 - **In a pocket** (`pocket.ts`). The pocket is up to three ellipsoids melted together (`src/geometry/core.ts`), and stays a formula even after a cut. Each piece keeps the points of the pocket that lie in it, a volume and a lean, which is a damped pendulum. The level is where enough of its points lie below. The shader finds the wall and the level for each pixel, and looks in through an open cut (`src/render/shaders/core.glsl`).
-- **On its way down** (`index.ts`, `loose.ts`). A cut divides points and liquid by where they are. An opening lets out only what stands above its lowest edge, as fast as the depth there presses it out, and nothing while the two sides touch. What leaves is a set of particles that `native/loose` moves: see below. `src/render/flow.ts` draws them.
+- **On its way down** (`index.ts`, `loose.ts`). A cut divides points and liquid by where they are. An opening lets out only what stands above its lowest edge, as fast as the depth there presses it out, and nothing while the two sides touch. What leaves is a set of particles that `native/loose` moves: see below. `native/skin` finds their surface.
 - **On the table** (`puddle.ts`). A grid of depths follows the thin film equation, with a depth below which the liquid stands. It goes around jelly.
 
 `native/loose` is a small WebAssembly module of its own (`node native/loose/build.mjs`). It moves up to 4096 particles by smoothed particle hydrodynamics:
@@ -35,6 +35,13 @@ A ray through jelly needs the mean colour along its way. The colours lie in eigh
 - What touches the puddle goes over into it bit by bit, and so does a coat on a jelly that is too thin to run.
 
 `src/render/pool.ts` turns that grid into maps that cover just the puddles: a smooth depth with slopes, the colour, and the light that the surface bends onto the stone. The table shader follows rays to this surface at half size (`shaders/puddle.glsl`), which is what jelly and tools show of it. `shaders/liquid.frag.glsl` draws puddles and loose liquid once more at full size over the finished jelly, alike, so that they blend where they meet. A table without puddles uses a shader that knows nothing of them.
+
+`native/skin` is another small module (`node native/skin/build.mjs`), which makes a mesh of the particles for each picture. `src/render/skin.ts` calls it.
+
+- Each particle spreads its volume over a grid of blocks with a smooth kernel, and the surface is where the sum is one half. A first round only tells each particle whether it is in a drop, a thread, a sheet or deep inside. In the second it is as much heavier as keeps the volume of such a shape.
+- A wall gives a surface of its own, and each of the two is cut off where the other begins. The solver takes jelly for flatter than it is, so the vertices of the jelly first move the walls to where they show.
+- A particle that no other comes near is a ball, cut off at a wall.
+- The lists of the module go to the GPU as they are.
 
 How thick each liquid is stands in `kinds.ts`. Physics uses the lattice of the solid jelly, in which the cells with liquid are softer (`Lattice.liquid`). The timeline keeps a snapshot of all liquid with its frames.
 

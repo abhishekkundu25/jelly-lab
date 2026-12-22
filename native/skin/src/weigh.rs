@@ -118,14 +118,19 @@ pub fn open_part(u: F) -> F {
 /// The weight of a particle. `sum` is how much of the space around it has liquid, and `flat` tells how that lies: it is
 /// about 0 for a lone drop, 1 in a thread, 2 in a sheet and 3 deep inside. In a drop, a thread or a sheet the field at
 /// the true surface is below one half by an amount that hardly depends on anything but these two. The polynomial was
-/// fitted to balls, cylinders and slabs of all sizes, see tests/skin.test.ts.
-pub fn weight(sum: f32, flat: f32) -> f32 {
+/// fitted to balls, cylinders and slabs of all sizes, see tests/skin.test.ts. `open` is the part of the space around it
+/// that no wall takes, which is not counted in `sum`.
+pub fn weight(sum: f32, flat: f32, open: f32) -> f32 {
     let (a, b) = (sum.clamp(FAINT, 1.0), flat.clamp(0.0, 3.1));
     let top = 0.2998 + b * (0.5671 + b * (-0.5731 + b * 0.1629))
         + a * (0.615 + b * (0.2789 - b * 0.322) + a * (1.4913 - b * 0.3279 + a * 0.7044));
-    // Thin sheets are a little thicker than they should be, or uneven particles would tear holes into them. A drop that
-    // shrinks does so until nothing is left.
-    let rest = if sum < FAINT { cbrt(sum / FAINT) } else { 1.0 };
-    let top = 0.5 + (top.max(THINNEST) - 0.5) * rest * rest;
+    // Thin sheets are a little thicker than they should be, or uneven particles would tear holes into them.
+    let mut top = top.max(THINNEST);
+    if sum < FAINT {
+        // A drop that shrinks does so until nothing is left. At a wall the field grows, so it has to begin lower.
+        let rest = cbrt(sum / FAINT);
+        let area = rest * rest;
+        top = (0.5 + (top - 0.5) * area) * (1.0 - (1.0 - open * open) * (1.0 - area));
+    }
     top / sum.clamp(1e-6, 1.0)
 }

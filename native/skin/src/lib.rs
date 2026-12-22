@@ -101,7 +101,7 @@ pub unsafe extern "C" fn make(particles: usize, vertices: usize, blocks: usize) 
         l.normal = room.take(vertices + 4);
         l.code = room.take(vertices);
         l.index = room.take(6 * vertices);
-        skin.work = net::Work { ways: [room.take(vertices), room.take(vertices)], kept: room.take(vertices), quads: room.take(vertices) };
+        skin.work = net::Work { ways: [room.take(vertices), room.take(vertices)], kept: room.take(vertices), quads: room.take(3 * vertices) };
         skin.most_vertices = vertices;
         skin.near = weigh::Near::new(&mut room, particles);
         skin.groups = field::Groups::new(&mut room, particles);
@@ -144,7 +144,7 @@ pub unsafe extern "C" fn wrap(cell: f32, off: f32) {
         skin.near.sort(&skin.lists, skin.count, cell);
         field::spread(skin, off / cell);
         net::net(skin);
-        balls::draw(skin);
+        balls::draw(skin, off);
         net::paint(skin);
     }
 }

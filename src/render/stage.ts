@@ -366,6 +366,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   function setQuality(quality: Quality): void {
     detail = DETAIL[quality];
+    flow.coarse = quality === "low";
+    shownLiquid = -1;
     lights.setDetail(detail);
     layersInUse = layers.slice(0, detail.layers);
     layersInUse.forEach(({ shade }, i) => {

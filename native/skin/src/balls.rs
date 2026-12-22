@@ -1,5 +1,7 @@
-//! Drops that touch nothing are balls. As such they are rounder than a grid could make them, and cost less.
+//! Drops that touch no others are balls, or a part of one on the table and on jelly. As such they are rounder than a grid
+//! could make them, and cost less.
 
+use crate::field::walled;
 use crate::lane::{F, cbrt, sqrt};
 use crate::{Room, Skin};
 
@@ -8,6 +10,9 @@ const VERTICES: [usize; 3] = [12, 42, 162];
 const FACES: [usize; 3] = [20, 80, 320];
 /// How many drops can have the second and the third of them.
 const MOST: [usize; 2] = [1000, 120];
+
+/// How far above the table they end.
+const TABLE: f32 = 0.003;
 
 #[derive(Clone, Copy)]
 struct Shape {
@@ -82,7 +87,24 @@ unsafe fn split(vertex: *mut [f32; 4], mut count: usize, faces: &[[u32; 3]], out
     }
 }
 
-pub unsafe fn draw(skin: &mut Skin) {
+/// The radius of a ball of which this volume is in front of a plane that is `high` below its middle.
+fn radius(volume: f32, high: f32) -> f32 {
+    const PI: f32 = core::f32::consts::PI;
+    let whole = cbrt(volume * (0.75 / PI));
+    if high >= whole {
+        return whole;
+    }
+    // Behind the plane it keeps the size that it had there last.
+    let high = high.max(0.0);
+    let mut r = 1.26 * whole;
+    for _ in 0..3 {
+        r -= (PI * (r * r * (2.0 / 3.0 * r + high) - high * high * high / 3.0) - volume) / (2.0 * PI * r * (r + high));
+    }
+    r
+}
+
+/// `off` is how far from walls the liquid ends.
+pub unsafe fn draw(skin: &mut Skin, off: f32) {
     unsafe {
         let Skin { groups, lists, balls, most_vertices, .. } = skin;
         let k = MOST.iter().filter(|&&most| groups.lones <= most).count();
@@ -93,22 +115,41 @@ pub unsafe fn draw(skin: &mut Skin) {
             if from + VERTICES[k] > *most_vertices {
                 return;
             }
-            let radius = cbrt(*lists.volume.add(i) * 0.238_732_4) * larger;
-            let at = *lists.place.add(i);
-            let (middle, size) = (F::new(at[0], at[1], at[2], 0.0), F::all(radius));
-            for v in 0..VERTICES[k] {
-                (middle + size * F::load(vertex.add(v) as *const f32)).store(lists.position.add(from + v) as *mut f32);
+            let [x, y, z] = *lists.place.add(i);
+            // On the table, or at a wall, it is flat there.
+            let wall = *lists.wall.add(i);
+            let mut planes = [[0.0, 1.0, 0.0, TABLE], [0.0, 1.0, 0.0, TABLE]];
+            if walled(wall) {
+                planes[1] = [wall[0], wall[1], wall[2], wall[3] + off];
             }
+            let high = planes.map(|[a, b, c, far]| a * x + b * y + c * z - far);
+            let size = radius(*lists.volume.add(i), high[0].min(high[1])) * larger;
+            let (middle, size) = (F::new(x, y, z, 0.0), F::all(size));
             core::ptr::copy_nonoverlapping(normal, lists.normal.add(from), VERTICES[k]);
+            for v in 0..VERTICES[k] {
+                let mut at = middle + size * F::load(vertex.add(v) as *const f32);
+                for ([a, b, c, far], high) in planes.into_iter().zip(high) {
+                    if high >= size.at::<0>() {
+                        continue;
+                    }
+                    let out = F::new(a, b, c, 0.0);
+                    let over = (out * at).sum() - far;
+                    if over < 0.0 {
+                        at = at - out * F::all(over);
+                        *lists.normal.add(from + v) = [a, b, c, 0.0].map(|v| (v * -32767.0) as i16);
+                    }
+                }
+                at.store(lists.position.add(from + v) as *mut f32);
+            }
             let to = lists.index.add(lists.indices) as *mut [u32; 3];
             for f in 0..FACES[k] {
                 *to.add(f) = (*face.add(f)).map(|v| v + from as u32);
             }
             lists.vertices += VERTICES[k];
             lists.indices += 3 * FACES[k];
-            for a in 0..3 {
-                lists.low[a] = lists.low[a].min(at[a] - radius);
-                lists.high[a] = lists.high[a].max(at[a] + radius);
+            for (a, middle) in [x, y, z].into_iter().enumerate() {
+                lists.low[a] = lists.low[a].min(middle - size.at::<0>());
+                lists.high[a] = lists.high[a].max(middle + size.at::<0>());
             }
         }
     }

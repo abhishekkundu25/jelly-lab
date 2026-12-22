@@ -1,6 +1,6 @@
 //! Where the liquid is: how far the sum of all kernels is above one half, and how far away walls are.
 
-use crate::grid::{Block, EDGE, Grid, NODES, Spot};
+use crate::grid::{Block, EDGE, Grid, NODES, Spot, spline};
 use crate::lane::F;
 use crate::weigh::{open_part, weight};
 use crate::{Room, Skin};
@@ -14,12 +14,14 @@ const REACH: f32 = 3.46;
 const LOOK: f32 = 3.87;
 /// Nodes next to a cell with liquid nearly always have at least so much, of `away` and of the field.
 const CLOSE: [f32; 2] = [-1.2, -0.38];
+/// Two nodes with a wall in between are both nearer to it than this. If not, one of them just does not know the wall.
+const BESIDE: f32 = 1.05;
 /// Walls are nearly flat, so their planes are kept at every second node only, and blended in between.
 const COARSE: usize = EDGE / 2;
 /// Particles farther than this from their wall need not tell others about it, in cells.
-const WALL_REACH: f32 = 5.0;
+const WALL_REACH: f32 = 2.8;
 /// So much of a wall is enough to count.
-const WALL_FAINT: f32 = 0.03;
+const WALL_FAINT: f32 = 0.005;
 
 /// Walls around a node, from all particles there by a kernel: how many, the sum of their normals, of how far they are
 /// along those, and how many have the particle behind them.
@@ -88,7 +90,7 @@ pub unsafe fn spread(skin: &mut Skin, off: f32) {
                 continue;
             }
             let at = place(i);
-            if at[1] >= REACH && !walled(*lists.wall.add(i)) && near.alone(lists, i) {
+            if near.alone(lists, i) {
                 *groups.lone.add(groups.lones) = i as u32;
                 groups.lones += 1;
                 continue;
@@ -105,6 +107,7 @@ pub unsafe fn spread(skin: &mut Skin, off: f32) {
             let (at, wall) = (place(*i), *lists.wall.add(*i));
             let spot = Spot::new(at, blocks);
             let (sum, bend) = field.grid.sense(&spot);
+            let sum = sum.max(1e-9);
             let mut to_wall = LOOK;
             if walled(wall) {
                 let off = wall[0] * at[0] + wall[1] * at[1] + wall[2] * at[2] - wall[3] * size;
@@ -115,7 +118,8 @@ pub unsafe fn spread(skin: &mut Skin, off: f32) {
                 spread_wall(field, at, wall, off, size);
             }
             let open = open_part(F::new(to_wall, at[1], LOOK, LOOK).max(F::all(0.0)).min(F::all(LOOK)) * F::all(1.0 / LOOK));
-            let weight = weight(sum / (open.at::<0>() * open.at::<1>()), 3.0 + LOOK * LOOK / 9.0 * bend / sum);
+            let open = open.at::<0>() * open.at::<1>();
+            let weight = weight(sum / open, 3.0 + LOOK * LOOK / 9.0 * bend / sum, open);
             field.grid.add(&spot, weight * *lists.volume.add(*i) * full);
         }
         field.grid.blur();
@@ -130,23 +134,23 @@ pub fn walled([x, y, z, _]: [f32; 4]) -> bool {
     x != 0.0 || y != 0.0 || z != 0.0
 }
 
-/// Tells the nodes around a particle about the wall next to it.
+/// Tells the nodes on both sides of the wall next to a particle about it.
 unsafe fn spread_wall(field: &mut Field, at: [f32; 3], [nx, ny, nz, far]: [f32; 4], off: f32, size: f32) {
     unsafe {
-        if off > WALL_REACH {
+        let near = (1.0 - off / WALL_REACH).min(1.0);
+        if near <= 0.0 {
             return;
         }
-        let planes = [F::new(1.0, nx, ny, nz), F::new(far * size, if off < 0.0 { 1.0 } else { 0.0 }, 0.0, 0.0)];
-        // A quadratic kernel, over three nodes along each axis.
+        let down = off.max(0.0);
+        let planes = [F::new(1.0, nx, ny, nz), F::new(far * size, if off < 0.0 { 1.0 } else { 0.0 }, 0.0, 0.0)].map(|v| v * F::all(near * near));
+        // A cubic spline, over four nodes along each axis.
         const LOW: i32 = 1 << 14;
-        let from = at.map(|v| (0.5 * v + LOW as f32 - 0.5).to_int_unchecked::<i32>() - LOW);
-        let parts = [0, 1, 2].map(|k| {
-            let t = 0.5 * at[k] - from[k] as f32 - 1.0;
-            [0.5 * (0.5 - t) * (0.5 - t), 0.75 - t * t, 0.5 * (0.5 + t) * (0.5 + t)]
-        });
+        let at = [at[0] - down * nx, at[1] - down * ny, at[2] - down * nz].map(|v| 0.5 * v);
+        let from = at.map(|v| (v + LOW as f32).to_int_unchecked::<i32>() - LOW - 1);
+        let parts = [0, 1, 2].map(|a| spline(F::all(from[a] as f32 - at[a]) + F::new(0.0, 1.0, 2.0, 3.0)).0.list());
         // The nodes are in one block or in two along each axis.
         let mut blocks = [usize::MAX; 8];
-        let second = from.map(|v| (v & 3) as usize > 1);
+        let second = from.map(|v| v & 3 != 0);
         for (k, to) in blocks.iter_mut().enumerate() {
             let next = [k & 1, k >> 1 & 1, k >> 2];
             if (0..3).all(|a| next[a] == 0 || second[a]) {
@@ -156,13 +160,18 @@ unsafe fn spread_wall(field: &mut Field, at: [f32; 3], [nx, ny, nz, far]: [f32; 
                 };
             }
         }
-        // For each of the three nodes the bit of its block, and its place in there.
-        let places = [0, 1, 2].map(|a| [0, 1, 2].map(|k| { let v = (from[a] & 3) as usize + k; ((v >> 2) << a, (v & 3) * [1, COARSE, COARSE * COARSE][a]) }));
-        for k in 0..3 {
-            for j in 0..3 {
-                let much = [planes[0], planes[1]].map(|v| v * F::all(parts[2][k] * parts[1][j]));
+        // For each of the four nodes the bit of its block, and its place in there.
+        let places = [0, 1, 2].map(|a| {
+            [0, 1, 2, 3].map(|k| {
+                let v = (from[a] & 3) as usize + k;
+                ((v >> 2) << a, (v & 3) * [1, COARSE, COARSE * COARSE][a])
+            })
+        });
+        for k in 0..4 {
+            for j in 0..4 {
+                let much = planes.map(|v| v * F::all(parts[2][k] * parts[1][j]));
                 let (block, row) = (places[2][k].0 + places[1][j].0, places[2][k].1 + places[1][j].1);
-                for i in 0..3 {
+                for i in 0..4 {
                     let to = &mut (*field.walls.add(blocks[block + places[0][i].0])).planes[row + places[0][i].1];
                     let part = F::all(parts[0][i]);
                     to[0] += much[0] * part;
@@ -258,7 +267,7 @@ unsafe fn finish_walled(field: &mut Field, block: usize, off: f32) {
                 let left = (far - end).min(table - F::all(0.1)).min(F::all(FAR));
                 value.store(values.add(4 * v));
                 left.store(away.add(4 * v));
-                for (bits, mask) in bits.iter_mut().zip([value.above(zero), left.above(F::all(CLOSE[0])), left.above(zero), value.above(F::all(CLOSE[1]))]) {
+                for (bits, mask) in bits.iter_mut().zip([value.above(zero), left.above(F::all(CLOSE[0])), left.above(zero), value.above(F::all(CLOSE[1])) & F::all(BESIDE).above(left.max(zero - left))]) {
                     *bits |= mask.bits() << (4 * v);
                 }
             }

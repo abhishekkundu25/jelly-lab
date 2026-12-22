@@ -23,7 +23,7 @@ static NO_WALL: [f32; NODES] = [FAR; NODES];
 static mut VALUES: Around = [0.0; PLANE * 11 + 4];
 static mut AWAY: Around = [0.0; PLANE * 11 + 4];
 
-/// Lists of the same length as that of the vertices, and of quads.
+/// Lists for each vertex, and of the quads, of which a cell makes three at most.
 pub struct Work {
     /// Which way each vertex faces, as four floats, before and after `even`.
     pub ways: [*mut F; 2],
@@ -126,8 +126,12 @@ unsafe fn face(lists: &Lists, vertex: usize, way: F) {
 /// Makes triangles of the quads, without what lies beyond the other sheet.
 unsafe fn cut(lists: &mut Lists, work: &Work, quads: &[[u32; 4]], most: usize) {
     unsafe {
-        let mut to = lists.index.add(lists.indices);
+        let mut to = lists.index;
+        let end = to.add(6 * most - 9);
         for quad in quads {
+            if to > end {
+                break;
+            }
             let kept = quad.map(|v| *work.kept.add(v as usize));
             let inside = kept.map(|k| k > 0.0);
             let count = inside.iter().filter(|&&k| k).count();
