@@ -1,4 +1,5 @@
 import type { BodyShape, BodyState, CutResult, ToolCollider, Vec3 } from "../../../../src/core/types.ts";
+import { deformSurface } from "../../../../src/geometry/index.ts";
 import { Body, inheritedOf } from "./body.ts";
 import { coarsen } from "./coarsen.ts";
 import { renormalised } from "./couplings.ts";
@@ -9,6 +10,8 @@ const WIDE_RATE = 360, FINE_RATE = 480;
 const FACTOR = 2;
 /** Seconds that jelly stays fine after a hand, a tool or a cut has let go of it. */
 const LINGER = 0.5;
+/** Seconds in which the skin glides from where the fine cells had it to where the wide ones have it. */
+const GLIDE = 0.3;
 /** How near a tool comes before it finds fine jelly, in units of length. */
 const NEAR = 0.35;
 /** Jelly with fewer wide cells than this stays fine. */
@@ -19,6 +22,8 @@ export class Adaptive extends World {
   /** Seconds since each body last needed fine cells. */
   private readonly idle = new Map<number, number>();
   readonly leastCells: number;
+  /** What the skin of a body that has just become wide still lacks, and for how long. */
+  private readonly gaps = new Map<number, { readonly gap: Float32Array; left: number }>();
 
   constructor(leastCells = LEAST_CELLS) {
     super(WIDE_RATE, renormalised);
@@ -44,6 +49,7 @@ export class Adaptive extends World {
     const body = this.bodies.get(id);
     if (!body) return undefined;
     this.idle.set(id, 0);
+    this.gaps.delete(id);
     return this.isWide(body) ? this.exchange(id, coarsen(inheritedOf.get(body.shape)!.shape, 1)) ?? body : body;
   }
 
@@ -59,7 +65,21 @@ export class Adaptive extends World {
     return pieces;
   }
 
+  private widen(body: Body, wide: BodyShape): void {
+    const before = skinOf(body), next = this.exchange(body.id, wide);
+    if (next) this.gaps.set(body.id, { gap: skinOf(next).map((x, i) => before[i] - x), left: GLIDE });
+  }
+
+  /** Adds to a skin what hides the change of cells. For drawing only. */
+  glide(id: number, skin: Float32Array): void {
+    const gap = this.gaps.get(id);
+    if (!gap) return;
+    const t = gap.left / GLIDE, share = t * t * (3 - 2 * t);
+    for (let i = 0; i < skin.length; i++) skin[i] += share * gap.gap[i];
+  }
+
   override step(dt: number): void {
+    for (const [id, gap] of this.gaps) if ((gap.left -= dt) <= 0 || !this.bodies.has(id)) this.gaps.delete(id);
     let fine = false;
     for (const body of [...this.bodies.values()] as Body[]) {
       const busy = body.held || body.welded || this.tools.some((tool) => near(tool, body));
@@ -68,7 +88,7 @@ export class Adaptive extends World {
       this.idle.set(body.id, idle);
       if (idle > LINGER && !this.isWide(body) && !body.asleep) {
         const wide = coarsen(inheritedOf.get(body.shape)!.shape, FACTOR);
-        if (this.worth(wide)) this.exchange(body.id, wide);
+        if (this.worth(wide)) this.widen(body, wide);
       }
       const now = this.bodies.get(body.id) as Body;
       fine ||= !this.isWide(now) && !now.asleep;
@@ -77,6 +97,12 @@ export class Adaptive extends World {
     if (rate !== this.rate) this.setRate(rate);
     super.step(dt);
   }
+}
+
+function skinOf(body: BodyState): Float32Array {
+  const length = body.shape.surface.rest.length, surface = { position: new Float32Array(length), normal: new Float32Array(length) };
+  deformSurface(body.shape, body.position, surface);
+  return surface.position;
 }
 
 function near(tool: ToolCollider, { low, high }: Body): boolean {
