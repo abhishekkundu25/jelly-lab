@@ -7,6 +7,7 @@
 //   <revision>+ src of that commit, with the folders that this track owns taken from now. Others change the renderer meanwhile.
 // --quiet s  waits up to s seconds until other programs are still, because they raise the clock
 // --busy n   runs n processes beside the page that do nothing but count, to see what the clock does
+// --alone    takes the worker away, as in a browser that has none
 // --profile  also samples the stack and lists the functions that hold the main thread longest
 // Cycles take x: how much longer a fixed count of cycles takes right after a frame than in a loop without pauses.
 // --flat     also plays the frames of a scene without pauses, which shows what the pauses cost (the processor lowers its clock)
@@ -32,13 +33,13 @@ const rounds = Number(option("--rounds", 3));
 const mould = option("--mould", "Pudding");
 const profile = flag("--profile"), raw = flag("--raw"), flat = flag("--flat");
 const patience = Number(option("--quiet", 0)), counting = Number(option("--busy", 0));
-const USUAL = ["idle", "moving", "stack", "pieces", "hand", "poke", "knife", "hammer", "spatula", "time"];
-const ACTIONS = ["slice", "tear", "smash", "drop", "mould"];
-const shot = flag("--shot");
+const USUAL = ["idle", "moving", "stack", "pieces", "hand", "poke", "knife", "hammer", "spatula", "time", "float"];
+const ACTIONS = ["slice", "tear", "smash", "drop", "mould", "hole", "grinder"];
+const shot = flag("--shot"), alone = flag("--alone");
 const scenes = args.length ? args : [...USUAL, ...ACTIONS];
 
-const OWN = ["app/finger.ts", "app/float.ts", "app/gadget.ts", "app/grinder.ts", "app/hand.ts", "app/hole.ts", "app/knife.ts", "app/lab.ts",
-  "app/mallet.ts", "app/spatula.ts", "app/stone.ts", "app/timeline.ts", "app/tool.ts", "main.ts", "physics", "geometry", "wasm", "worker"];
+const OWN = ["app/beat.ts", "app/finger.ts", "app/float.ts", "app/gadget.ts", "app/grinder.ts", "app/hand.ts", "app/hole.ts", "app/knife.ts", "app/lab.ts",
+  "app/mallet.ts", "app/spatula.ts", "app/stone.ts", "app/timeline.ts", "app/tool.ts", "main.ts", "physics", "geometry", "wasm", "worker", "audio"];
 
 function sourceOf(variant) {
   if (variant === "now") return join(root, "src");
@@ -98,6 +99,7 @@ async function play(variant, scene, turn) {
   const page = await browser.newPage({ viewport: SCREEN, deviceScaleFactor: 2 });
   page.on("pageerror", (e) => console.log(`${variant} ${scene}: ${e.stack}`));
   page.on("console", (m) => m.type() === "error" && console.log(`${variant} ${scene}: ${m.text()}`));
+  if (alone) await page.addInitScript(() => delete window.Worker);
   await page.addInitScript(drive);
   await page.goto(`http://127.0.0.1:${PORT}/${variant}/index.html`);
   const session = await page.context().newCDPSession(page);
