@@ -262,6 +262,20 @@ test("a blow throws a part of the liquid out, and all of it comes down", () => {
   expect(liquids.volume).toBeCloseTo(all, 6);
 });
 
+test.each([["with", DEFAULT_GRAVITY], ["without", 0]])("%s gravity both sides of a cut pour in the same step, or one would take in what the other lets go", (_, gravity) => {
+  const lab = filled("cube"), { liquids } = lab, all = liquids.volume;
+  lab.physics.gravity = gravity;
+  const ids = cut(lab, only(lab).state.id, [0, 0.6, 0], [1, 0, 0]);
+  for (const id of ids) {
+    const { position } = lab.pieces.get(id)!.state, side = 0.4 * Math.sign(lab.centre(id).x);
+    for (let i = 0; i < position.length; i += 3) position[i]! += side;
+  }
+  for (let i = 0; i < 10 && liquids.loose.count === 0; i++) lab.step(FRAME, false);
+  expect(liquids.loose.total).toBeCloseTo(all, 6);
+  const [a, b] = ids.map((id) => liquids.volumeIn(id) / all);
+  expect(Math.abs(a! - b!)).toBeLessThan(0.08);
+});
+
 test("without gravity the liquid of two halves floats between them", () => {
   const lab = filled("cube"), { liquids } = lab, all = liquids.volume;
   lab.physics.gravity = 0;

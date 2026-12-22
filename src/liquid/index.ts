@@ -38,7 +38,10 @@ const TRIAL = 512;
 const MUCH = 100 * PARTICLE;
 /** More than `HEAVY` while there is little room for more particles. */
 const HEAVIEST = 1.4;
-/** Of the pockets that a cut opens at once, no more come loose in one step than make so many particles, but always one. Together they would stall the picture. */
+/**
+ * Of the pockets that a cut opens at once, no more come loose in one step than make so many particles, but always one and
+ * what is on the other side of its cut, which would take in the liquid of the first. All together would stall the picture.
+ */
 const AT_ONCE = 800;
 /** Seconds in which particles replace a level in the picture, and the other way round. */
 const HAND_OVER = 0.1, HAND_BACK = 0.4;
@@ -137,6 +140,8 @@ export class Liquids {
   private cuts = 0;
   /** How many particles have come out of pockets in this step. */
   private spilt = 0;
+  /** The pocket that has to follow, as it lies across from one of these. */
+  private twin: Held | null = null;
   private seed = 1;
 
   /** `names` are the ids of all liquids, the thickest first. */
@@ -291,6 +296,7 @@ export class Liquids {
     if (dt <= 0) return;
     const all = [...bodies];
     this.spilt = 0;
+    this.twin = null;
     for (const { state } of all) {
       const one = this.held.get(state.id);
       if (one) this.follow(one, state, dt, gravity);
@@ -512,7 +518,7 @@ export class Liquids {
     one.due = rate > 0 ? one.due + rate * dt : 0;
     if (!from || one.due < SPILL) return;
     const spills = gravity === 0 || this.standsAbove(one, deep) >= MUCH;
-    if (spills && this.spilt > 0 && this.spilt + pocket.volume / (HEAVY * this.loose.particle) > AT_ONCE) return;
+    if (spills && this.spilt > 0 && one !== this.twin && this.spilt + pocket.volume / (HEAVY * this.loose.particle) > AT_ONCE) return;
     if (!spills || !this.spill(one, twin)) {
       const volume = Math.min(one.due, pocket.volume);
       // It waits. On the table, where `release` would put it, it would seem to have gone through the jelly.
@@ -557,6 +563,7 @@ export class Liquids {
       this.release(kind, volume / count, p, speed);
     }
     this.spilt += count;
+    this.twin = twin;
     pocket.volume = 0;
     Object.assign(one, { takes: false, still: false, due: 0, mix: 0, calm: 0, inside: new Inside(pocket, this.loose.level.scale) });
     return true;
