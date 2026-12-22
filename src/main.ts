@@ -222,11 +222,14 @@ function frame(now: number): void {
   if (pointers.size === 0) follow(real);
   view.update(real);
   const tool = tools[toolId];
+  lab.begin();
   tool.update(dt, hover);
   const machines = Object.values(gadgets);
   for (const gadget of machines) gadget.update(lab.rewinding ? 0 : dt, real);
   lab.physics.tools = [...tool.colliders, ...machines.flatMap((gadget) => gadget.colliders)];
   lab.step(dt, toolId === "hand");
+  tool.expect?.();
+  for (const gadget of machines) gadget.expect?.();
   stage.setTool(tool.visual);
   if (toolId === "time") stone.show(stage);
   for (const gadget of machines) gadget.show(stage);

@@ -1,9 +1,11 @@
 import * as THREE from "three";
 import type { Audio } from "../audio";
-import type { BodyShape, BodyState, CutPlane, DeformedSurface, MouldId, Vec3 } from "../core/types";
+import type { BodyShape, BodyState, CutPlane, DeformedSurface, MouldId, TearEvent, Vec3 } from "../core/types";
 import { createMould, cutBody, deformSurface } from "../geometry";
-import { createPhysics } from "../physics";
+import { createPhysics, SUBSTEP } from "../physics";
 import type { Flavour, Stage } from "../render";
+import { openLine, Partner } from "../worker/partner";
+import { Beat } from "./beat";
 import { Timeline } from "./timeline";
 import type { View } from "./view";
 
@@ -36,9 +38,13 @@ function allocateSurface(state: BodyState): DeformedSurface {
 }
 
 function mean(packed: Float32Array): THREE.Vector3 {
-  const sum = new THREE.Vector3();
-  for (let i = 0; i < packed.length; i += 3) sum.add(new THREE.Vector3(packed[i], packed[i + 1], packed[i + 2]));
-  return sum.divideScalar(packed.length / 3);
+  let x = 0, y = 0, z = 0;
+  for (let i = 0; i < packed.length; i += 3) {
+    x += packed[i]!;
+    y += packed[i + 1]!;
+    z += packed[i + 2]!;
+  }
+  return new THREE.Vector3(x, y, z).divideScalar(packed.length / 3);
 }
 
 /** Moves the visible surface of jelly without touching its physics. Returns whether it changed anything. */
@@ -47,6 +53,8 @@ export type Warp = (surface: DeformedSurface) => boolean;
 /** Owns the jelly: keeps physics, visible surfaces and sound events in step. */
 export class Lab {
   readonly physics = createPhysics();
+  /** Works ahead on another thread, where there is one. */
+  readonly partner = new Partner(this.physics, openLine());
   readonly pieces = new Map<number, Piece>();
   /** No cut makes more pieces than this. */
   maxPieces = MAX_PIECES;
@@ -58,10 +66,23 @@ export class Lab {
   /** The moment on show while time runs backwards, else null. */
   private moment: number | null = null;
   private readonly fronts: TearFront[] = [];
+  /** Tears of the last step, whose cuts the partner is working on. */
+  private torn: { readonly tear: TearEvent; readonly plane: CutPlane }[] = [];
+  private readonly beat = new Beat();
+  /** Seconds of the last step. */
+  private lately = 0;
   private jellies = 0;
 
   constructor(private readonly stage: Stage, private readonly audio: Audio, private readonly view: View) {
     this.warmUp();
+    this.partner.prepareMoulds(["pudding", "cube", "ring", "heart", "star", "dome", "bear"]);
+    this.partner.supply(audio.larder);
+    this.partner.onImpacts = (impacts, steps) => {
+      for (const { bodyId, against, speed } of impacts) {
+        const piece = this.pieces.get(bodyId);
+        if (piece && against !== "tool") this.audio.expectImpact(steps * this.lately, speed, piece.size);
+      }
+    };
   }
 
   /** The first cut, contact and raycast are slow until the engine has compiled them. */
@@ -88,6 +109,7 @@ export class Lab {
     this.pieces.clear();
     this.physics.clear();
     this.fronts.length = 0;
+    this.torn = [];
     this.stage.clearDebris();
     this.jellies = 0;
     this.spawn(mould, flavour, [0, 0.55, 0]);
@@ -157,7 +179,7 @@ export class Lab {
   cut(id: number, plane: CutPlane, welded: boolean): Piece[] {
     const source = this.pieces.get(id);
     if (!source || this.pieces.size >= this.maxPieces) return [];
-    const result = cutBody(source.state, plane);
+    const result = this.partner.cut(source.state, plane);
     if (!result) return [];
     const states = this.physics.splitBody(id, result, welded);
     this.stage.removeBody(id);
@@ -169,6 +191,12 @@ export class Lab {
         size: (source.size * state.shape.volume) / source.state.shape.volume,
       }),
     );
+  }
+
+  /** Says that `cut` may come before the next step, so that it can be worked out already. */
+  expectCut(id: number, plane: CutPlane): void {
+    const piece = this.pieces.get(id);
+    if (piece && this.pieces.size < this.maxPieces) this.partner.expectCut(piece.state, plane);
   }
 
   /** Adds one velocity to a whole piece. */
@@ -205,10 +233,25 @@ export class Lab {
     return this.physics.raycast(vec3(ray.origin), vec3(ray.direction));
   }
 
+  /**
+   * Runs at the start of a frame, before anything else touches the jelly. Tears of the last step are cut here. That is
+   * the same as right after that step, because both sides of a tear stay together until the next one.
+   */
+  begin(): void {
+    const { torn } = this;
+    this.torn = [];
+    for (const { tear, plane } of torn) {
+      if (this.cut(tear.bodyId, plane, true).length > 0) this.fronts.push({ point: new THREE.Vector3(...tear.point), radius: 0.1 });
+    }
+    if (torn.length > 0) this.spreadTears(this.lately);
+  }
+
   /** Only a pinching hand may tear. A blade or a spatula strains jelly just as far, but carries it. */
   step(dt: number, canTear: boolean): void {
     if (this.moment !== null) return;
-    this.physics.step(dt);
+    const count = this.beat.next(dt);
+    this.physics.step(count * SUBSTEP);
+    this.lately = dt;
     this.runTears(dt, canTear);
     for (const impact of this.physics.drainImpacts()) {
       const piece = this.pieces.get(impact.bodyId);
@@ -219,10 +262,15 @@ export class Lab {
     }
     this.timeline.record(this.pieces, this.physics.weldCount > 0, dt);
     for (const piece of this.pieces.values()) if (this.warp || piece.state.velocity.some((v) => v !== 0)) this.refresh(piece);
+    this.partner.prepare(count);
   }
 
   private refresh({ state, surface }: Piece): void {
-    deformSurface(state.shape, state.position, surface);
+    const skin = this.partner.skinOf(state);
+    if (skin) {
+      surface.position.set(skin.position);
+      surface.normal.set(skin.normal);
+    } else deformSurface(state.shape, state.position, surface);
     this.warp?.(surface);
     this.stage.updateBody(state.id);
   }
@@ -245,6 +293,7 @@ export class Lab {
       this.moment = this.timeline.end;
       this.physics.clear();
       this.fronts.length = 0;
+      this.torn = [];
     }
     const before = this.moment;
     this.moment = Math.min(this.timeline.end, Math.max(0, before - seconds * 30));
@@ -282,15 +331,17 @@ export class Lab {
     for (const tear of this.physics.drainTears()) {
       if (!canTear) continue;
       const piece = this.pieces.get(tear.bodyId);
-      if (!piece) continue;
-      const seed = Math.floor(Math.random() * 1e6);
-      const parts = this.cut(tear.bodyId, { origin: tear.point, normal: tear.direction, roughness: 0.07, seed }, true);
-      if (parts.length === 0) continue;
-      const point = new THREE.Vector3(...tear.point);
-      this.fronts.push({ point, radius: 0.1 });
-      this.audio.tear(piece.size, this.view.pan(point));
+      if (!piece || this.pieces.size >= this.maxPieces) continue;
+      const plane = { origin: tear.point, normal: tear.direction, roughness: 0.07, seed: Math.floor(Math.random() * 1e6) };
+      this.expectCut(tear.bodyId, plane);
+      this.torn.push({ tear, plane });
+      this.audio.tear(piece.size, this.view.pan(new THREE.Vector3(...tear.point)));
       this.stage.splash(tear.point, [0, 1, 0], 0.35 * Math.sqrt(piece.size), piece.flavour);
     }
+    if (this.torn.length === 0) this.spreadTears(dt);
+  }
+
+  private spreadTears(dt: number): void {
     for (const front of this.fronts) {
       front.radius += TEAR_SPEED * dt;
       const { x, y, z } = front.point;

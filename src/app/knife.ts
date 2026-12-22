@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { ToolCollider } from "../core/types";
+import type { CutPlane, ToolCollider } from "../core/types";
 import type { Flavour, ToolVisual } from "../render";
 import { vec3 } from "./lab";
 import type { Bench, Pointer, Tool } from "./tool";
@@ -15,6 +15,8 @@ const OPENING = 0.09;
 const OPENING_TIME = 0.35;
 /** Seconds in which an opening piece would cover the rest of its way. */
 const OPENING_EASE = 0.08;
+/** Jelly closer to the edge than this may be reached in the next frame. */
+const LEAD = 0.2;
 /** Pointer travel in pixels that sets the direction of a stroke. */
 const TRAIL = 14;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -36,6 +38,30 @@ interface Stroke {
   flavour: Flavour | null;
   size: number;
   tapped: boolean;
+  /** Where the plane meets each piece, since the last step. */
+  readonly spans: Map<number, Span>;
+}
+
+/** Extent along `sweep` of the surface near the plane. */
+interface Span {
+  readonly near: number;
+  readonly far: number;
+}
+
+/** Returns null when the piece lies on one side of the plane. */
+function spanOf(s: Stroke, p: Float32Array): Span | null {
+  const { x: sx, y: sy, z: sz } = s.start, { x: nx, y: ny, z: nz } = s.normal, { x: wx, y: wy, z: wz } = s.sweep;
+  let near = Infinity, far = -Infinity, sides = 0;
+  for (let i = 0; i < p.length; i += 3) {
+    const x = p[i]! - sx, y = p[i + 1]! - sy, z = p[i + 2]! - sz;
+    const off = x * nx + y * ny + z * nz;
+    sides |= off > 0 ? 1 : 2;
+    if (off > 0.05 || off < -0.05) continue;
+    const t = x * wx + y * wy + z * wz;
+    if (t < near) near = t;
+    if (t > far) far = t;
+  }
+  return sides === 3 ? { near, far } : null;
 }
 
 export function createKnife({ lab, view, audio, stage }: Bench): Tool {
@@ -83,35 +109,39 @@ export function createKnife({ lab, view, audio, stage }: Bench): Tool {
       flavour: null,
       size: 0,
       tapped: false,
+      spans: new Map(),
     };
+    expect(stroke);
+  }
+
+  const planeOf = (s: Stroke): CutPlane => ({ origin: vec3(s.start), normal: vec3(s.normal), roughness: 0, seed: 1 });
+
+  /** Has the cuts of the next frame worked out. Jelly that rests will still be the same when the edge gets there. */
+  function expect(s: Stroke): void {
+    s.spans.clear();
+    for (const [id, { state, surface }] of lab.pieces) {
+      if (s.done.has(id)) continue;
+      const span = spanOf(s, surface.position);
+      if (!span || (s.reach > span.far && s.goal > span.far + 0.3)) continue;
+      s.spans.set(id, span);
+      if (span.near - s.reach < LEAD || state.velocity.every((v) => v === 0)) lab.expectCut(id, planeOf(s));
+    }
   }
 
   /** Cuts each piece the moment the edge reaches it. The parts stay joined ahead of the edge. */
   function meet(s: Stroke): void {
     for (const [id, piece] of [...lab.pieces]) {
       if (s.done.has(id) || lab.pieces.size >= lab.maxPieces) continue;
-      const p = piece.surface.position;
-      let near = Infinity;
-      let far = -Infinity;
-      let sides = 0;
-      for (let i = 0; i < p.length; i += 3) {
-        const x = p[i]! - s.start.x;
-        const y = p[i + 1]! - s.start.y;
-        const z = p[i + 2]! - s.start.z;
-        const off = x * s.normal.x + y * s.normal.y + z * s.normal.z;
-        sides |= off > 0 ? 1 : 2;
-        if (Math.abs(off) > 0.05) continue;
-        const t = x * s.sweep.x + y * s.sweep.y + z * s.sweep.z;
-        near = Math.min(near, t);
-        far = Math.max(far, t);
-      }
-      if (sides !== 3 || s.reach < near || (s.reach > far && s.goal > far + 0.3)) continue;
-      const parts = lab.cut(id, { origin: vec3(s.start), normal: vec3(s.normal), roughness: 0, seed: 1 }, true);
+      const span = s.spans.get(id);
+      if (!span || s.reach < span.near || (s.reach > span.far && s.goal > span.far + 0.3)) continue;
+      const { far } = span;
+      const parts = lab.cut(id, planeOf(s), true);
       s.done.add(id);
       for (const part of parts) s.done.add(part.state.id);
       if (parts.length === 0) continue;
       s.far = Math.max(s.far, far);
       s.size = Math.max(s.size, piece.size);
+      audio.expect("part", s.size);
       s.flavour = piece.flavour;
       learned = true;
     }
@@ -220,6 +250,9 @@ export function createKnife({ lab, view, audio, stage }: Bench): Tool {
       pressed = false;
       stroke = null;
       speed = 0;
+    },
+    expect() {
+      if (stroke) expect(stroke);
     },
     update(dt, at) {
       part(dt);

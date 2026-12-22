@@ -27,6 +27,8 @@ export interface Tool {
   lift(): void;
   /** Called every frame before physics. `at` is null when no pointer is over the scene. */
   update(dt: number, at: Pointer | null): void;
+  /** Called every frame after physics. The moment to say which cuts the next `update` may make. */
+  expect?(): void;
   readonly visual: ToolVisual;
   readonly colliders: readonly ToolCollider[];
   /** Loudness of continuous sound, 0 to 1. */

@@ -1,13 +1,12 @@
 import { clamp, type Random } from "./dsp";
-import {
-  gravitySound, growlLoop, gulpSound, impactSound, knifeTapSound, motorLoop, partSound, plopSound, pokeSound,
-  releaseSound, resumeSound, rumbleLoop, shimmerLoop, sliceLoop, smashSound, squishLoop, tearSound, tickSound,
-  wobbleLoop, type Samples,
-} from "./sounds";
+import { Larder, makeSound, RATE, type EventName, type Recipe } from "./larder";
+import { growlLoop, motorLoop, rumbleLoop, shimmerLoop, sliceLoop, squishLoop, wobbleLoop, type Samples } from "./sounds";
 
 /** Every call takes the context time at which it should be heard, so that a test can script a scene. */
 export interface Synth {
   impact(time: number, speed: number, size: number, pan: number): void;
+  /** An impact is known to come at a time that is not here yet. */
+  expectImpact(time: number, speed: number, size: number): void;
   poke(time: number, strength: number, pan: number): void;
   release(time: number, stretch: number, pan: number): void;
   tear(time: number, size: number, pan: number): void;
@@ -25,9 +24,6 @@ export interface Synth {
   plop(time: number, pan: number): void;
   gravity(time: number, floating: boolean): void;
 }
-
-/** Nothing here reaches past 6 kHz, so a low rate halves the work. The browser resamples on playback. */
-const RATE = 24000;
 
 export interface Loops {
   squish: Samples;
@@ -54,11 +50,30 @@ const MAX_VOICES = 12;
 const MIN_IMPACT_SPEED = 0.2;
 
 /** Seconds before the same event may sound again. */
-const MIN_GAP = {
+const MIN_GAP: Record<EventName, number> = {
   impact: 0.06, poke: 0.07, release: 0.08, tear: 0.12, part: 0.12, smash: 0.15, knifeTap: 0.12,
   resume: 0.3, gulp: 0.09, plop: 0.045, gravity: 0.3, tick: 0.05,
 };
-type EventName = keyof typeof MIN_GAP;
+
+interface Heard {
+  readonly time: number;
+  readonly level: number;
+}
+
+/** Whether an event is heard after the last one of its kind. */
+function isHeard(name: EventName, time: number, level: number, last: Heard | undefined): boolean {
+  // A clearly louder hit may cut in early, otherwise a soft first touch would hide the real one.
+  const gap = last && level > last.level * 1.7 ? 0.02 : MIN_GAP[name];
+  return !last || time - last.time >= gap;
+}
+
+/** Returns null when it is too soft to be heard. */
+function impactOf(speed: number, size: number): { level: number; recipe: Recipe } | null {
+  if (!(speed > MIN_IMPACT_SPEED)) return null;
+  const hardness = clamp(speed / 8, 0, 1);
+  const weight = 0.35 + 0.65 * Math.pow(clamp(size, 0, 1), 0.35);
+  return { level: 0.62 * Math.pow(hardness, 0.65) * weight, recipe: { name: "impact", amount: hardness, size } };
+}
 
 /** Dry signal with a short, dark tail: a small room with soft furnishings, heard from very close. */
 function roomImpulse(ctx: BaseAudioContext, random: Random): AudioBuffer {
@@ -93,6 +108,7 @@ export function createSynth(
   destination: AudioNode,
   loops: Loops,
   random: Random = Math.random,
+  larder = new Larder(),
 ): Synth {
   const bus = ctx.createGain();
   const air = new BiquadFilterNode(ctx, { type: "lowpass", frequency: 5200, Q: 0.5 });
@@ -105,7 +121,8 @@ export function createSynth(
   air.connect(limiter).connect(ceiling).connect(destination);
 
   const voices: { source: AudioBufferSourceNode; gain: GainNode }[] = [];
-  const lastHeard = new Map<EventName, { time: number; level: number }>();
+  const lastHeard = new Map<EventName, Heard>();
+  let lastExpected: Heard | undefined;
 
   function toBuffer(samples: Samples): AudioBuffer {
     const buffer = ctx.createBuffer(1, samples.length, RATE);
@@ -113,14 +130,12 @@ export function createSynth(
     return buffer;
   }
 
-  function play(name: EventName, time: number, level: number, pan: number, render: () => Samples) {
-    const last = lastHeard.get(name);
-    // A clearly louder hit may cut in early, otherwise a soft first touch would hide the real one.
-    const gap = last && level > last.level * 1.7 ? 0.02 : MIN_GAP[name];
-    if (last && time - last.time < gap) return;
+  function play(name: EventName, time: number, level: number, pan: number, amount = 0, size = 0) {
+    if (!isHeard(name, time, level, lastHeard.get(name))) return;
     lastHeard.set(name, { time, level });
 
-    const source = new AudioBufferSourceNode(ctx, { buffer: toBuffer(render()) });
+    const recipe = { name, amount, size };
+    const source = new AudioBufferSourceNode(ctx, { buffer: toBuffer(larder.take(recipe) ?? makeSound(recipe, random)) });
     const gain = new GainNode(ctx, { gain: level });
     const panner = new StereoPannerNode(ctx, { pan: clamp(pan, -1, 1) * 0.6 });
     source.connect(gain).connect(panner).connect(bus);
@@ -173,31 +188,39 @@ export function createSynth(
 
   return {
     impact(time, speed, size, pan) {
-      if (!(speed > MIN_IMPACT_SPEED)) return;
-      const hardness = clamp(speed / 8, 0, 1);
-      const weight = 0.35 + 0.65 * Math.pow(clamp(size, 0, 1), 0.35);
-      play("impact", time, 0.62 * Math.pow(hardness, 0.65) * weight, pan, () => impactSound(RATE, random, hardness, size));
+      const impact = impactOf(speed, size);
+      if (impact) play("impact", time, impact.level, pan, impact.recipe.amount, size);
+    },
+    expectImpact(time, speed, size) {
+      const impact = impactOf(speed, size);
+      if (!impact) return;
+      const { level, recipe } = impact;
+      const heard = lastHeard.get("impact");
+      const last = lastExpected && (!heard || lastExpected.time > heard.time) ? lastExpected : heard;
+      if (!isHeard("impact", time, level, last)) return;
+      lastExpected = { time, level };
+      larder.expect(recipe);
     },
     poke(time, strength, pan) {
       const s = clamp(strength, 0, 1);
-      play("poke", time, 0.12 + 0.22 * s, pan, () => pokeSound(RATE, random, s));
+      play("poke", time, 0.12 + 0.22 * s, pan, s);
     },
     release(time, stretch, pan) {
       const s = clamp(stretch, 0, 1);
-      play("release", time, 0.16 + 0.26 * s, pan, () => releaseSound(RATE, random, s));
+      play("release", time, 0.16 + 0.26 * s, pan, s);
     },
     tear(time, size, pan) {
-      play("tear", time, 0.28 + 0.2 * clamp(size, 0, 1), pan, () => tearSound(RATE, random, size));
+      play("tear", time, 0.28 + 0.2 * clamp(size, 0, 1), pan, size);
     },
     part(time, size, pan) {
-      play("part", time, 0.16 + 0.14 * clamp(size, 0, 1), pan, () => partSound(RATE, random, size));
+      play("part", time, 0.16 + 0.14 * clamp(size, 0, 1), pan, size);
     },
     smash(time, strength, pan) {
       const s = clamp(strength, 0, 1);
-      play("smash", time, 0.42 + 0.36 * s, pan, () => smashSound(RATE, random, s));
+      play("smash", time, 0.42 + 0.36 * s, pan, s);
     },
     knifeTap(time, pan) {
-      play("knifeTap", time, 0.14, pan, () => knifeTapSound(RATE, random));
+      play("knifeTap", time, 0.14, pan);
     },
     setSquish(time, amount) {
       const a = clamp(amount, 0, 1);
@@ -223,12 +246,12 @@ export function createSynth(
       const passed = Math.min(0.1, time - clock.time);
       const hand = clock.hand + passed * Math.min(15, 4.2 * pace) * (p > 0.15 ? 1 : 0);
       if (Math.floor(hand) > Math.floor(clock.hand)) {
-        play("tick", time, 0.1 * p * (Math.floor(hand) % 2 ? 1 : 0.7), 0, () => tickSound(RATE, random));
+        play("tick", time, 0.1 * p * (Math.floor(hand) % 2 ? 1 : 0.7), 0);
       }
       clock = { time, hand };
     },
     resume(time) {
-      play("resume", time, 0.56, 0, () => resumeSound(RATE, random));
+      play("resume", time, 0.56, 0);
     },
     setHole(time, presence, feeding) {
       const p = clamp(presence, 0, 1);
@@ -237,7 +260,7 @@ export function createSynth(
       growl(time, 0.15 * Math.pow(f, 1.2), 0.4 + 0.6 * f, 0.85 + 0.25 * f);
     },
     gulp(time, size, pan) {
-      play("gulp", time, 0.28 + 0.14 * Math.sqrt(clamp(size, 0, 1)), pan, () => gulpSound(RATE, random, size));
+      play("gulp", time, 0.28 + 0.14 * Math.sqrt(clamp(size, 0, 1)), pan, size);
     },
     setGrinder(time, presence, load) {
       const p = clamp(presence, 0, 1);
@@ -246,10 +269,10 @@ export function createSynth(
       mash(time, 0.17 * Math.pow(l, 1.2), 0.5 + 0.5 * l, 0.72 + 0.12 * l);
     },
     plop(time, pan) {
-      play("plop", time, 0.15 + 0.05 * random(), pan, () => plopSound(RATE, random));
+      play("plop", time, 0.15 + 0.05 * random(), pan);
     },
     gravity(time, floating) {
-      play("gravity", time, 0.22, 0, () => gravitySound(RATE, random, floating));
+      play("gravity", time, 0.22, 0, +floating);
     },
   };
 }

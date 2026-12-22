@@ -24,6 +24,12 @@ export function createMould(id: MouldId, cellSize: number = DEFAULT_CELL_SIZE): 
   return shape;
 }
 
+/** Takes over a mould that another thread has made. */
+export function rememberMould(id: MouldId, shape: BodyShape): void {
+  const key = `${id}/${DEFAULT_CELL_SIZE}`;
+  if (!cache.has(key)) cache.set(key, shape);
+}
+
 /** A small rounded cube of the given width, with a lattice so coarse that dozens of them are cheap. */
 export function createNugget(width: number): BodyShape {
   const key = `nugget/${width}`;

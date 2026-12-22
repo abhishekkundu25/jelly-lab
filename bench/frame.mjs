@@ -114,12 +114,12 @@ async function play(variant, scene, turn) {
   await page.waitForFunction(() => window.finished, null, { timeout: 120000, polling: 100 });
   const after = await metrics();
   const found = profile && turn === 0 ? (await session.send("Profiler.stop")).profile : null;
-  const [frames, markedAt] = await page.evaluate(() => [window.frames_, window.markedAt]);
+  const [frames, markedAt, tally] = await page.evaluate(() => [window.frames_, window.markedAt, Object.entries(window.lab.partner?.tally ?? {}).map(([k, v]) => [k, v - window.tally[k]])]);
   const packed = flat ? await page.evaluate(() => window.flat()) : null;
   if (args.includes("--shot")) await page.screenshot({ path: join(folder, `${variant}-${scene}.png`) });
   await browser.close();
   const per = (name) => (1000 * (after[name] - before[name])) / frames.length;
-  return { markedAt, cores, frames, packed, found, thread: per("TaskDuration"), all: per("ProcessTime"), style: per("RecalcStyleDuration") + per("LayoutDuration") };
+  return { markedAt, cores, frames, tally: tally.filter(([, v]) => v > 0).map(([k, v]) => `${k} ${v}`).join(", "), packed, found, thread: per("TaskDuration"), all: per("ProcessTime"), style: per("RecalcStyleDuration") + per("LayoutDuration") };
 }
 
 const runs = {};
@@ -139,7 +139,7 @@ const stagesOf = (frames) => {
 };
 console.log(`${mould} in Chrome ${version}, ${SCREEN.width}x${SCREEN.height} at 2 pixels, quality High, ${rounds} fresh browsers each. Milliseconds.`);
 
-const summary = {}, stages = {}, longest = {};
+const summary = {}, stages = {}, longest = {}, tallies = {};
 for (const [scene, byVariant] of Object.entries(runs)) {
   for (const [variant, plays] of Object.entries(byVariant)) {
     const key = `${scene} ${variant}`;
@@ -158,6 +158,7 @@ for (const [scene, byVariant] of Object.entries(runs)) {
       "others, cores": plays.map((p) => p.cores.toFixed(1)).join(" "),
       lag: ms(mean(middle.frames.map((f) => f.lag))),
     };
+    tallies[key] = plays.map((p) => p.tally).join(" | ");
     stages[key] = Object.fromEntries(Object.entries(inside).filter(([, v]) => v >= 0.005).map(([k, v]) => [k, ms(v)]));
     const typical = [...worst].sort((a, b) => a.total - b.total)[worst.length >> 1];
     longest[key] = { label: typical.label, total: ms(typical.total), ...Object.fromEntries(Object.entries(typical.stages).sort((a, b) => b[1] - a[1]).filter(([, v]) => v > 0.2).map(([k, v]) => [k, ms(v)])) };
@@ -174,6 +175,8 @@ for (const [scene, byVariant] of Object.entries(runs)) {
 console.table(summary);
 console.log("Mean per frame, each stage without the stages inside it. `rest` is what no clock covers.");
 for (const [key, row] of Object.entries(stages)) console.log(`  ${key.padEnd(20)} ${Object.entries(row).map(([k, v]) => `${k} ${v}`).join(", ")}`);
+console.log("What came from the worker, each run.");
+for (const [key, row] of Object.entries(tallies)) if (row.replaceAll(" | ", "")) console.log(`  ${key.padEnd(20)} ${row}`);
 console.log("The longest frame.");
 for (const [key, row] of Object.entries(longest)) console.log(`  ${key.padEnd(20)} ${Object.entries(row).map(([k, v]) => `${k} ${v}`).join(", ")}`);
 process.exit(0);

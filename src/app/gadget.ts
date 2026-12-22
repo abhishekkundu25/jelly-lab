@@ -17,6 +17,8 @@ export interface Gadget {
    * 0 and the gadget must leave the jelly alone.
    */
   update(dt: number, real: number): void;
+  /** Called every frame after physics. The moment to say which cuts the next `update` may make. */
+  expect?(): void;
   readonly colliders: readonly ToolCollider[];
   /** Hands the renderer what to draw. Called every frame. */
   show(stage: Stage): void;

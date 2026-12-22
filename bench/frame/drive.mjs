@@ -47,13 +47,17 @@ export function drive() {
   let fastest = Infinity;
 
   let play = null;
+  /** Milliseconds that letters from the worker took since the last frame. */
+  let mail = 0;
   const request = window.requestAnimationFrame.bind(window);
   const one = (run, now) => {
     stages = {};
     const start = performance.now();
     enter("rest");
     try { run(now); } finally { leave(); }
-    return { start, total: performance.now() - start, stages, label: window.label, lag: start - now };
+    const frame = { start, total: performance.now() - start, stages, label: window.label, lag: start - now, mail };
+    mail = 0;
+    return frame;
   };
   window.requestAnimationFrame = (run) => request((now) => {
     play = run;
@@ -107,7 +111,7 @@ export function drive() {
       },
       hand: tool("Grab"), poke: tool("Poke"), knife: tool("Slice", false), hammer: tool("Smash", false), spatula: tool("Lift"),
       time: { before: () => { click("Rewind"); kick(); setTimeout(() => { pointer("pointermove", X, Y); pointer("pointerdown", X, Y); }, 1500); }, pause: 100, during: () => circle(90, X, Y, 20) },
-      hole: { before: () => click("Black hole"), during: () => wait(400) },
+      hole: { before() {}, during() { queue.push(() => click("Black hole")); wait(500); } },
       grinder: { before: () => { click("Grinder"); }, pause: 90, during() { queue.push(() => { const id = [...window.lab.pieces.keys()][0]; window.lab.remove(id); window.lab.drop(mould.toLowerCase(), [...window.lab.pieces.values()][0]?.flavour ?? window.flavour_); }); wait(400); } },
       float: { before: () => click("Zero gravity"), during: () => wait(240) },
       slice: {
@@ -136,6 +140,8 @@ export function drive() {
     const X = innerWidth / 2, Y = innerHeight / 2;
     const { before, during, settle = 100, pause = 30 } = SCENES(X, Y, mould)[scene];
     if (mould !== "Pudding") click(mould);
+    // Without a touch the page stays silent.
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift" }));
     for (let i = 0; i < settle; i++) await frame();
     before();
     for (let i = 0; i < pause; i++) await frame();
@@ -146,8 +152,16 @@ export function drive() {
     watch(view, { update: "camera", follow: "camera" });
     for (const tool of Object.values(tools)) watch(tool, { update: "tool" });
     for (const gadget of Object.values(gadgets)) watch(gadget, { update: "gadgets", show: "gadgets" });
-    watch(audio, { setSquish: "sound", setSlice: "sound", wobble: "sound", impact: "sound", tear: "sound", smash: "sound", setHole: "sound", setGrinder: "sound" });
+    watch(audio, { setSquish: "sound", setSlice: "sound", wobble: "sound", impact: "sound", tear: "sound", smash: "sound", part: "sound", knifeTap: "sound", poke: "sound", release: "sound", gulp: "sound", plop: "sound", expectImpact: "sound", setHole: "sound", setGrinder: "sound" });
     watch(ui, { setPast: "ui", setHint: "ui", setPieces: "ui" });
+    if (lab.partner) {
+      const { receive } = lab.partner;
+      lab.partner.receive = function (report) {
+        const start = performance.now();
+        receive.call(this, report);
+        mail += performance.now() - start;
+      };
+    }
     for (let i = 0; i < 1500; i++) fastest = Math.min(fastest, spin());
     for (let i = 0; i < 30; i++) await frame();
     window.begin = during;
@@ -158,6 +172,8 @@ export function drive() {
     const start = (window.markedAt = performance.now());
     (function markOfTheBench() { while (performance.now() < start + 3); })();
     window.begin();
+    const { partner } = window.lab;
+    window.tally = { ...partner?.tally };
     recording = true;
   };
   /** The same frame 120 times without a pause in between, except that the queue of the GPU is emptied now and then. */

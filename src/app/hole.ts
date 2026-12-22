@@ -262,6 +262,7 @@ export function createHole({ lab, view, stage, audio }: Bench): Gadget {
         if (falling.has(id)) continue;
         if (on && piece.state.shape.volume <= MORSEL && lab.centre(id).distanceTo(centre) < CAPTURE * strength) {
           lab.detach(id);
+          audio.expect("gulp", Math.min(1, 3 * piece.state.shape.volume));
           falling.set(id, 0);
         } else draw(piece, dt);
       }

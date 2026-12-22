@@ -47,6 +47,8 @@ export interface Movable extends Physics {
   readonly revision: number;
   /** Whether nothing touches the jelly now, so that its future is known. */
   readonly untouched: boolean;
+  /** Whether all of it is asleep. */
+  readonly resting: boolean;
   /** Asked before each step of `count` substeps of untouched jelly for the state after it. Null when it is not known. */
   foresee: ((count: number) => Foreseen | null) | null;
   /** The state now. `used` is the memory of a moment that nobody needs any more. */
@@ -98,6 +100,11 @@ class World implements Movable {
 
   get untouched(): boolean {
     return this.welds.count === 0 && !this.grabs.any && this.tools.length === 0 && this.lastTools.length === 0;
+  }
+
+  get resting(): boolean {
+    for (const body of this.bodies.values()) if (!body.asleep) return false;
+    return true;
   }
 
   save(used?: ArrayBuffer): Moment {

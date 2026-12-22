@@ -1,6 +1,13 @@
+import { Larder } from "./larder";
 import { createSynth, renderLoops, type Synth } from "./synth";
 
 export interface Audio {
+  /** Sounds that are ready before they are heard, once somebody makes them. Without, each is made on the spot. */
+  readonly larder: Larder;
+  /** jelly will land in so many seconds, with the numbers that `impact` will get */
+  expectImpact(seconds: number, speed: number, size: number): void;
+  /** this sound may come soon for a piece of this size */
+  expect(sound: "tear" | "part" | "gulp", size: number): void;
   /** call on the first user gesture; safe to call again */
   unlock(): void;
   setMuted(muted: boolean): void;
@@ -42,7 +49,8 @@ export function createAudio(): Audio {
   const ctx = new AudioContext({ latencyHint: "interactive" });
   const volume = new GainNode(ctx, { gain: 1 });
   volume.connect(ctx.destination);
-  const synth = createSynth(ctx, volume, renderLoops());
+  const larder = new Larder();
+  const synth = createSynth(ctx, volume, renderLoops(), Math.random, larder);
   let unlocked = false;
   let muted = false;
 
@@ -51,6 +59,9 @@ export function createAudio(): Audio {
   };
 
   return {
+    larder,
+    expectImpact: (seconds, speed, size) => send((s, t) => s.expectImpact(t + seconds, speed, size)),
+    expect: (name, size) => send(() => larder.expect({ name, amount: size, size: 0 })),
     unlock() {
       unlocked = true;
       if (ctx.state !== "running") void ctx.resume();

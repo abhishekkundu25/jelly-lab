@@ -1,6 +1,7 @@
 import * as THREE from "three";
+import type { CutPlane } from "../core/types";
 import type { ToolVisual } from "../render";
-import { type Piece, vec3 } from "./lab";
+import { vec3 } from "./lab";
 import type { Bench, Tool } from "./tool";
 
 const SWING_TIME = 0.11;
@@ -9,6 +10,9 @@ const RECOVER_TIME = 0.35;
 const ROUNDS = 4;
 /** Milliseconds of cutting per frame. The jelly squashes meanwhile and bursts when all cuts are done. */
 const CUT_BUDGET = 3;
+/** Cuts that are ordered at a time, and frames without any after which the hammer stops waiting for them. */
+const ORDERS = 3;
+const PATIENCE = 3;
 const SMALLEST = 0.05;
 const BURST = 4;
 
@@ -18,7 +22,8 @@ export function createMallet({ lab, view, audio, stage }: Bench): Tool {
   let landed = true;
   let learned = false;
   let visual: ToolVisual = { type: "none" };
-  let toCut: { id: number; rounds: number }[] = [];
+  let toCut: { readonly id: number; readonly rounds: number; plane: CutPlane | null }[] = [];
+  let waited = 0;
   let shards: number[] = [];
 
   function land(): void {
@@ -32,8 +37,9 @@ export function createMallet({ lab, view, audio, stage }: Bench): Tool {
         }
       }
     }
-    toCut = struck.map((id) => ({ id, rounds: ROUNDS }));
-    shards = [];
+    const isLarge = (id: number) => lab.pieces.get(id)!.size >= SMALLEST;
+    toCut = struck.filter(isLarge).map((id) => ({ id, rounds: ROUNDS, plane: null }));
+    shards = struck.filter((id) => !isLarge(id));
     audio.smash(struck.length > 0 ? 1 : 0.4, view.pan(target));
     view.jolt(0.035);
     lab.physics.impulse(vec3(target), 1.3, [0, -9, 0]);
@@ -43,28 +49,36 @@ export function createMallet({ lab, view, audio, stage }: Bench): Tool {
 
   function shatter(): void {
     const start = performance.now();
-    while (toCut.length > 0 && performance.now() - start < CUT_BUDGET) {
-      const { id, rounds } = toCut.shift()!;
-      const parts = halve(id);
+    toCut = toCut.filter(({ id }) => lab.pieces.has(id));
+    // What has just been made has no plane yet. It moves before its turn comes, and a plane is only good for one place.
+    const ready = toCut.filter(({ id, plane }) => plane && lab.partner.knowsCut(lab.pieces.get(id)!.state, plane));
+    if (ready.length === 0 && (!lab.partner.helps || ++waited > PATIENCE)) ready.push(...toCut);
+    for (const one of ready) {
+      if (performance.now() - start > CUT_BUDGET) break;
+      waited = 0;
+      toCut.splice(toCut.indexOf(one), 1);
+      const { id, rounds, plane } = one;
+      const parts = plane ? lab.cut(id, plane, false) : [];
       if (parts.length === 0) shards.push(id);
       for (const part of parts) {
-        if (rounds > 1) toCut.push({ id: part.state.id, rounds: rounds - 1 });
+        if (rounds > 1 && part.size >= SMALLEST) toCut.push({ id: part.state.id, rounds: rounds - 1, plane: null });
         else shards.push(part.state.id);
       }
     }
     if (toCut.length === 0) burst();
   }
 
-  function halve(id: number): Piece[] {
+  /** A random plane near the middle of a piece as it is now. */
+  function planeFor(id: number): CutPlane | null {
     const piece = lab.pieces.get(id);
-    if (!piece || piece.size < SMALLEST) return [];
+    if (!piece) return null;
     const angle = Math.random() * Math.PI * 2;
     const normal = new THREE.Vector3(Math.cos(angle), (Math.random() - 0.5) * 1.3, Math.sin(angle)).normalize();
     const p = piece.surface.position;
     const pick = Math.floor((Math.random() * p.length) / 3) * 3;
     const origin = new THREE.Vector3(p[pick], p[pick + 1], p[pick + 2]).lerp(lab.centre(id), 0.72);
     const seed = Math.floor(Math.random() * 1e6);
-    return lab.cut(id, { origin: vec3(origin), normal: vec3(normal), roughness: 0.09, seed }, false);
+    return { origin: vec3(origin), normal: vec3(normal), roughness: 0.09, seed };
   }
 
   function burst(): void {
@@ -102,8 +116,14 @@ export function createMallet({ lab, view, audio, stage }: Bench): Tool {
     },
     drag() {},
     lift() {},
+    expect() {
+      for (const one of toCut.slice(0, ORDERS)) {
+        one.plane = planeFor(one.id);
+        if (one.plane) lab.expectCut(one.id, one.plane);
+      }
+    },
     update(dt, at) {
-      if (toCut.length > 0) shatter();
+      if (toCut.length + shards.length > 0) shatter();
       if (clock >= 0) {
         clock += dt;
         if (!landed && clock >= SWING_TIME) {

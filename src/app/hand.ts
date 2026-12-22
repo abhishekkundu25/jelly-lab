@@ -24,6 +24,7 @@ export function createHand({ lab, view, audio }: Bench): Tool {
       const hit = lab.hit(view.ray(at.x, at.y));
       if (!hit) return false;
       const from = new THREE.Vector3(...hit.point);
+      audio.expect("tear", lab.pieces.get(hit.bodyId)!.size);
       shown.copy(from);
       grab = { id: lab.physics.grab(hit.bodyId, hit.point, PINCH_RADIUS), from, to: from.clone() };
       audio.poke(0.35, view.pan(from));

@@ -21,6 +21,11 @@ export interface Derived {
 
 const known = new WeakMap<BodyShape, Derived>();
 
+/** Takes over what another thread has worked out for its copy of the shape. */
+export function remember(shape: BodyShape, derived: Derived): void {
+  known.set(shape, derived);
+}
+
 /** Works out everything that follows from the rest shape alone, in native/src/body.rs. */
 export function derive(shape: BodyShape): Derived {
   const before = known.get(shape);
