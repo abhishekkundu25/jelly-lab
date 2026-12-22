@@ -436,19 +436,20 @@ pub unsafe fn paint(skin: &mut Skin) {
     unsafe {
         let Skin { lists, count, coded, coded_vertices, near, .. } = skin;
         let kinds = core::slice::from_raw_parts(lists.kind, *count);
-        let kind = kinds.first().map_or(-1, |&k| k as i32);
         let codes = core::slice::from_raw_parts_mut(lists.code, lists.vertices);
-        lists.recoded = 1;
+        lists.recoded = 0;
+        let Some(kind) = kinds.first().map(|&k| k as i32) else { return };
         if kinds.iter().all(|&k| k as i32 == kind) {
             if *coded == kind && lists.vertices <= *coded_vertices {
-                lists.recoded = 0;
                 return;
             }
+            lists.recoded = 1;
             codes.fill(lists.codes[kind as usize]);
             *coded = kind;
             *coded_vertices = lists.vertices;
             return;
         }
+        lists.recoded = 1;
         *coded = -1;
         for (v, code) in codes.iter_mut().enumerate() {
             let nearest = near.nearest(lists, *lists.position.add(v));

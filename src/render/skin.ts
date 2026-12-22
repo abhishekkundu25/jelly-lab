@@ -5,7 +5,7 @@ import { MODULE } from "../wasm/skin";
 /** Edge of the cells in which the surface is looked for, in gaps. The kernel of a particle grows with it. */
 const FINE = 0.6, COARSE = 0.75;
 /** The surface ends this far off jelly, or the jelly behind it would be drawn wrongly. */
-const OFF = 0.008;
+const OFF = 0.006;
 const MOST_VERTICES = 60000, MOST_BLOCKS = 5000;
 /** Vertices of jelly that the kernel takes at once. CHUNK in native/skin/src/jelly.rs. */
 const CHUNK = 4096;
