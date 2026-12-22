@@ -161,7 +161,9 @@ canvas.addEventListener("pointermove", (event) => {
     return;
   }
   if (working === event.pointerId) {
-    for (const step of event.getCoalescedEvents().length ? event.getCoalescedEvents() : [event]) {
+    // Safari has them only since 2024, and no browser has them on a page without https.
+    const steps = event.getCoalescedEvents?.() ?? [];
+    for (const step of steps.length ? steps : [event]) {
       known.x = step.clientX;
       known.y = step.clientY;
       handle?.drag(known);
