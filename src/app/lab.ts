@@ -3,7 +3,7 @@ import type { Audio } from "../audio";
 import type { BodyShape, BodyState, CutPlane, DeformedSurface, MouldId, TearEvent, Vec3 } from "../core/types";
 import { createFilled, createMould, cutBody, deformSurface } from "../geometry";
 import { createPhysics, SUBSTEP } from "../physics";
-import { Liquids } from "../liquid";
+import { Liquids, poseOf, sidesOf, type Side } from "../liquid";
 import { LIQUIDS, type Flavour, type Stage } from "../render";
 import { openLine, Partner } from "../worker/partner";
 import { Beat } from "./beat";
@@ -24,7 +24,11 @@ export interface Piece {
   readonly mould: MouldId;
   /** Volume relative to that whole jelly. */
   readonly size: number;
+  /** The cuts that made it of that mould, or null for what a machine has made. */
+  readonly sides: readonly Side[] | null;
 }
+
+type Traits = Omit<Piece, "state" | "surface">;
 
 /** Welds within a growing sphere let go, so a tear runs through the jelly instead of appearing at once. */
 interface TearFront {
@@ -157,7 +161,7 @@ export class Lab {
     const { liquid } = this;
     const state = this.physics.addBody(liquid ? createFilled(mould) : createMould(mould), offset);
     if (liquid) this.liquids.fill(state, mould, liquid.id);
-    this.show(state, { jelly: this.jellies++, flavour, filling: liquid, clear: liquid !== null, mould, size: 1 });
+    this.show(state, { jelly: this.jellies++, flavour, filling: liquid, clear: liquid !== null, mould, size: 1, sides: [] });
   }
 
   private discard(jelly: number): void {
@@ -181,12 +185,12 @@ export class Lab {
   add(shape: BodyShape, from: Pick<Piece, "jelly" | "flavour" | "clear" | "mould" | "size">, offset: Vec3, velocity: Vec3): Piece | null {
     if (this.pieces.size >= this.maxPieces) return null;
     const { jelly, flavour, clear, mould, size } = from;
-    return this.show(this.physics.addBody(shape, offset, velocity), { jelly, flavour, filling: null, clear, mould, size });
+    return this.show(this.physics.addBody(shape, offset, velocity), { jelly, flavour, filling: null, clear, mould, size, sides: null });
   }
 
-  private show(state: BodyState, traits: Pick<Piece, "jelly" | "flavour" | "filling" | "clear" | "mould" | "size">): Piece {
-    const { jelly, flavour, filling, clear, mould, size } = traits;
-    const piece: Piece = { state, surface: allocateSurface(state), jelly, flavour, filling, clear, mould, size };
+  private show(state: BodyState, traits: Traits): Piece {
+    const { jelly, flavour, filling, clear, mould, size, sides } = traits;
+    const piece: Piece = { state, surface: allocateSurface(state), jelly, flavour, filling, clear, mould, size, sides };
     deformSurface(state.shape, state.position, piece.surface);
     this.stage.addBody(state.id, state.shape, piece.surface, piece);
     this.pieces.set(state.id, piece);
@@ -214,14 +218,14 @@ export class Lab {
     if (!source || this.pieces.size >= this.maxPieces) return [];
     const result = this.partner.cut(source.state, plane);
     if (!result) return [];
-    const { shape, position } = source.state, filled = this.liquids.has(id);
-    const before = filled ? { ...source.state, position: position.slice() } : source.state;
+    const { shape } = source.state, whole = poseOf(source.state);
     const states = this.physics.splitBody(id, result, welded);
     this.partner.hasSplit(welded);
-    if (filled) this.liquids.split(before, plane, states);
+    const sides = sidesOf(whole, plane, states.map(poseOf));
+    this.liquids.split(id, whole, states, sides);
     this.stage.removeBody(id);
     this.pieces.delete(id);
-    return states.map((state) =>
+    return states.map((state, i) =>
       this.show(state, {
         jelly: source.jelly,
         flavour: source.flavour,
@@ -229,6 +233,7 @@ export class Lab {
         clear: source.clear,
         mould: source.mould,
         size: (source.size * state.shape.volume) / shape.volume,
+        sides: source.sides && [...source.sides, sides[i]!],
       }),
     );
   }

@@ -24,6 +24,7 @@ uniform vec2 uClip;
 uniform float uFocusZ;
 uniform vec3 uToKey;
 uniform bool uToolPresent;
+uniform bool uLiquidLater; // whether liquid.frag draws loose liquid over this
 #ifdef PANE
 // The targets of the jelly are only as large as it is on screen. Rays are followed in coordinates of this pane.
 uniform mat4 uToPane; // from the world to clip coordinates of the pane
@@ -341,7 +342,8 @@ vec3 scatterThrough(vec3 origin, vec3 dir, float len, vec3 a, vec3 b, int flavou
     }
     Dye m = Dye(jelly.absorb * strength, jelly.scatter);
     if (pocket.met) {
-      float solid = 1.0 - overlap(previous, next, pocket.enter, pocket.leave) / span, wet = overlap(previous, next, pocket.from, pocket.to) / span;
+      float all = overlap(previous, next, pocket.enter, pocket.leave) / span, middle = overlap(previous, next, pocket.first, pocket.second) / span;
+      float solid = 1.0 - all, wet = pocket.over > 0.0 ? middle : all - middle;
       m = Dye(m.absorb * solid + uAbsorb[liquid] * wet, m.scatter * solid + uScatter[liquid] * wet);
     }
     vec3 total = m.absorb + m.scatter, softened = m.absorb + 0.16 * m.scatter, albedo = m.scatter / (total + 1e-4);
@@ -400,7 +402,7 @@ vec4 seedOn(int pattern, vec3 from, vec3 to, float pixel, out float cover) {
 // What the wall of the pocket and the surface of the liquid mirror. Over the liquid there is air, which mirrors as
 // strongly as a bubble does.
 vec3 withPocket(vec3 inner, vec3 origin, vec3 dir, vec3 a, vec3 b, float len, Pocket pocket, int core, vec3 extinction, vec3 scattered) {
-  float crossing = pocket.over > 0.0 ? pocket.from : pocket.to;
+  float crossing = pocket.first;
   vec3 at = origin + dir * pocket.enter, wall = coreNormal(core, mix(a, b, pocket.enter / len));
   float facing = max(-dot(dir, wall), 0.0), airy = smoothstep(-0.006, 0.006, pocket.over);
   float mirrors = mix(fresnel(facing, 1.12), fresnel(facing, 1.0 / IOR), airy) * smoothstep(0.0, 0.08, pocket.leave - pocket.enter) * step(1e-3, pocket.enter);
@@ -410,9 +412,18 @@ vec3 withPocket(vec3 inner, vec3 origin, vec3 dir, vec3 a, vec3 b, float len, Po
   vec3 seen = min(surroundings(at, reflect(dir, wall), 1.5), vec3(3.0));
   inner = mix(inner, seen * veil + glow, 0.8 * mirrors);
   if (crossing > pocket.enter && crossing < pocket.leave - 1e-3) {
-    vec3 level = normalize(LEVEL(core).xyz * TO_REST(core));
+    vec3 level = airNormal(core, mix(a, b, crossing / len));
     float down = -dot(dir, level), shine = fresnel(abs(down), down > 0.0 ? 1.33 : 1.0 / 1.33);
     vec3 above = min(surroundings(origin + dir * crossing, reflect(dir, level), 1.0), vec3(3.0));
+    if (pocket.over < 0.0 && pocket.second < pocket.leave) {
+      // The light in a bubble has come through the liquid around it, and that glows as well.
+      int liquid = LIQUID(core);
+      vec3 thick = exp(-(uAbsorb[liquid] + 0.6 * uScatter[liquid]) * (crossing - pocket.enter + 0.2));
+      above = above * thick + 0.8 * uScatter[liquid] / (uAbsorb[liquid] + uScatter[liquid]) * (1.0 - thick);
+      // Its far side mirrors a little too, against the light.
+      vec3 behind = -airNormal(core, mix(a, b, pocket.second / len));
+      inner += veil * thick * fresnel(max(-dot(dir, behind), 0.0), 1.33) * min(surroundings(origin + dir * pocket.second, reflect(dir, behind), 1.0), vec3(4.0));
+    }
     inner = mix(inner, above * veil + glow, 0.85 * shine);
   }
   // The liquid climbs a little where it meets the wall.
@@ -480,6 +491,10 @@ void main() {
   vec4 frontRest = texelFetch(uFrontRest, texel, 0);
 
   int code = codeOf(frontRest.w), kind = KIND(code), flavour = MEDIUM(code);
+  if (uLiquidLater && kind == DROP && flavour >= FIRST_LIQUID) {
+    outColor = vec4(textureLod(uScene, onScreen(vUv), 0.0).rgb, 1.0);
+    return;
+  }
   int core = CORE(code); // -1 where the jelly has no pocket
   bool varied = uPattern[flavour] >= 0;
   Medium medium = Medium(uAbsorb[flavour], uScatter[flavour], uTexture[flavour].z);
@@ -578,7 +593,7 @@ void main() {
     float cosExit = max(dot(inward, exitNormal), 0.0);
     float inner = fresnel(cosExit, 1.0 / IOR);
     vec3 leaving = refract(inward, -exitNormal, IOR);
-    if (pocket.met && pocket.leave > hit.distance - 0.01 && pocket.to < hit.distance - 0.01 && coreAt(core, endRest) < -0.01) {
+    if (pocket.met && pocket.leave > hit.distance - 0.01 && !wetAtLast(pocket) && coreAt(core, endRest) < -0.01) {
       // It comes out of the open side of a pocket, where there is no surface.
       inner = 0.0;
       leaving = inward;

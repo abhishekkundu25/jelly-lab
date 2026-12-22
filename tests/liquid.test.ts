@@ -5,8 +5,11 @@ import { View } from "../src/app/view.ts";
 import type { MouldId, Vec3 } from "../src/core/types.ts";
 import { CORES, coreField } from "../src/geometry/core.ts";
 import { createFilled, createMould } from "../src/geometry/index.ts";
+import { aboveSurface } from "../src/liquid/air.ts";
 import { thicknessOf } from "../src/liquid/kinds.ts";
+import { pointsIn, SPECK, toWorld } from "../src/liquid/pocket.ts";
 import { Puddle } from "../src/liquid/puddle.ts";
+import { DEFAULT_GRAVITY } from "../src/physics/material.ts";
 import { FLAVOURS, LIQUIDS } from "../src/render/index.ts";
 
 const FRAME = 1 / 60;
@@ -41,11 +44,21 @@ function behead(lab: Lab, height: number): number {
   lab.remove(high!);
   return low!;
 }
-/** Moves a piece at once. */
-function shift(lab: Lab, id: number, by: Vec3): void {
-  const { position } = lab.pieces.get(id)!.state;
-  for (let i = 0; i < position.length; i++) position[i]! += by[i % 3]!;
+/** Cuts a jelly in the middle and pulls the halves away from each other. */
+function halve(lab: Lab): number[] {
+  const ids = cut(lab, only(lab).state.id, [0, 0.6, 0], [1, 0, 0]);
+  for (let i = 0; i < 12; i++) {
+    for (const id of ids) lab.push(id, new THREE.Vector3(0.45 * Math.sign(lab.centre(id).x), 0, 0));
+    lab.step(FRAME, false);
+  }
+  return ids;
 }
+/** Goes on until nothing moves, and tells whether that took less than so many seconds. */
+function rests(lab: Lab, seconds: number): boolean {
+  for (let i = 0; i < seconds / FRAME && lab.liquids.moves; i++) lab.step(FRAME, false);
+  return !lab.liquids.moves;
+}
+const total = ({ liquids }: Lab, ids: readonly number[]) => ids.reduce((sum, id) => sum + liquids.volumeIn(id), 0);
 
 describe.each(MOULDS)("a filled %s", (mould) => {
   test("looks like a solid one from outside", () => {
@@ -62,6 +75,29 @@ describe.each(MOULDS)("a filled %s", (mould) => {
     expect(all).toBeGreaterThan(0.05);
     expect(liquids.loose.count).toBe(0);
     expect(liquids.puddle.volume).toBe(0);
+  });
+
+  test("has a round bubble without gravity, and a level again with it", () => {
+    const lab = filled(mould), { id } = only(lab).state, points = pointsIn(mould), p = new THREE.Vector3();
+    /** What the picture shows as liquid. */
+    const shown = () => {
+      const { surface, pose } = lab.liquids.viewOf(id)!;
+      let wet = 0;
+      for (let i = 0; i < points.length; i += 3) if (aboveSurface(surface, toWorld(pose, points[i]!, points[i + 1]!, points[i + 2]!, p).sub(pose.place)) <= 0) wet++;
+      return wet * SPECK;
+    };
+    const bent = () => lab.liquids.viewOf(id)!.surface.curve.slice(0, 3);
+    const all = lab.liquids.volume, near = 0.03 * all;
+    expect(Math.abs(shown() - all)).toBeLessThan(near);
+    lab.physics.gravity = 0;
+    run(lab, 3);
+    expect(Math.min(...bent())).toBeGreaterThan(0.1);
+    expect(Math.abs(shown() - all)).toBeLessThan(near);
+    lab.physics.gravity = DEFAULT_GRAVITY;
+    expect(rests(lab, 10)).toBe(true);
+    expect(Math.max(...bent().map(Math.abs))).toBeLessThan(1e-3);
+    expect(Math.abs(shown() - all)).toBeLessThan(near);
+    expect(lab.liquids.volume).toBe(all);
   });
 });
 
@@ -87,29 +123,69 @@ test("two halves that stay together lose nothing and come to rest", () => {
   expect(liquids.moves).toBe(false);
 });
 
-test("two halves apart run out to the lowest edge, thickly, onto the table", () => {
+test("two halves that stand apart run out onto the table, and nothing is lost on the way", () => {
   const lab = filled("cube"), { liquids } = lab, all = liquids.volume;
   const ids = cut(lab, only(lab).state.id, [0, 0.6, 0], [1, 0, 0]);
-  for (const id of ids) shift(lab, id, [0.5 * Math.sign(lab.centre(id).x), 0, 0]);
-  const inside = () => ids.reduce((sum, id) => sum + liquids.volumeIn(id), 0);
-  run(lab, 0.1);
-  expect(liquids.loose.count).toBeGreaterThan(1);
-  run(lab, 0.15);
-  expect(inside()).toBeGreaterThan(0.6 * all);
-  let last = inside();
-  for (let i = 0; i < 24; i++) {
-    run(lab, 0.5);
-    expect(liquids.volume).toBeCloseTo(all, 4);
-    expect(inside()).toBeLessThan(last + 1e-3);
-    last = inside();
+  for (const id of ids) {
+    const { position } = lab.pieces.get(id)!.state, side = 0.5 * Math.sign(lab.centre(id).x);
+    for (let i = 0; i < position.length; i += 3) position[i]! += side;
   }
-  expect(last).toBeLessThan(0.4 * all);
-  expect(liquids.puddle.volume).toBeGreaterThan(0.6 * all);
+  run(lab, 0.1);
+  expect(liquids.loose.count).toBeGreaterThan(500);
+  for (let i = 0; i < 12; i++) {
+    run(lab, 0.5);
+    expect(liquids.volume).toBeCloseTo(all, 6);
+  }
+  expect(total(lab, ids)).toBeLessThan(0.1 * all);
+  expect(liquids.puddle.volume).toBeGreaterThan(0.9 * all);
+  // Only the puddle still creeps.
+  expect(liquids.loose.count).toBe(0);
+});
+
+test("two halves that fall on their backs are bowls, and keep what is left in them", () => {
+  const lab = filled("cube"), { liquids } = lab, all = liquids.volume, ids = halve(lab);
+  expect(total(lab, ids)).toBeGreaterThan(0.6 * all);
+  run(lab, 5);
+  const kept = total(lab, ids);
+  expect(kept).toBeGreaterThan(0.3 * all);
+  expect(kept).toBeLessThan(0.9 * all);
+  run(lab, 5);
+  expect(total(lab, ids)).toBeCloseTo(kept, 3);
+  expect(liquids.volume).toBeCloseTo(all, 6);
+  expect(liquids.loose.count).toBeLessThan(20);
+});
+
+test("liquid runs down the outside of a solid jelly", () => {
+  const lab = filled("cube"), { liquids } = lab;
+  lab.fill(null);
+  lab.reset("cube", flavour!);
+  run(lab, 1.5);
+  const top = Math.max(...only(lab).state.position.filter((_, i) => i % 3 === 1));
+  for (let i = 0; i < 40; i++) liquids.loose.add(0, 1e-4, 0.1 * Math.sin(i), top + 0.1 + 0.02 * i, 0.1 * Math.cos(i), 0, 0, 0);
+  run(lab, 0.5);
+  const { count, place } = liquids.loose;
+  expect(count).toBeGreaterThan(10);
+  // Without a wall it would be on the table by now.
+  expect(Math.max(...place.slice(0, 3 * count).filter((_, i) => i % 3 === 1))).toBeGreaterThan(0.9 * top);
+});
+
+test("a cup that is knocked sloshes, and has the same level again", () => {
+  const lab = filled("cube"), { liquids } = lab, cup = behead(lab, 0.75), all = liquids.volume;
+  for (let i = 0; i < 3; i++) {
+    lab.push(cup, new THREE.Vector3(1.5, 0, 0));
+    lab.step(FRAME, false);
+  }
+  run(lab, 0.2);
+  expect(liquids.loose.count).toBeGreaterThan(500);
+  expect(rests(lab, 10)).toBe(true);
+  expect(liquids.loose.count).toBe(0);
+  expect(liquids.volume).toBeCloseTo(all, 6);
+  expect(liquids.volumeIn(cup)).toBeGreaterThan(0.9 * all);
 });
 
 test("a rewind puts the liquid back", () => {
   const lab = filled("cube"), { liquids } = lab, all = liquids.volume, { id } = only(lab).state;
-  for (const half of cut(lab, id, [0, 0.6, 0], [1, 0, 0])) shift(lab, half, [0.5 * Math.sign(lab.centre(half).x), 0, 0]);
+  halve(lab);
   run(lab, 2);
   expect(liquids.puddle.volume).toBeGreaterThan(0.1 * all);
   while (lab.rewind(FRAME) > 0);
@@ -121,22 +197,47 @@ test("a rewind puts the liquid back", () => {
   expect(liquids.volumeIn(id)).toBeCloseTo(all, 6);
 });
 
+test("a snapshot from the middle of the pouring holds all of it", () => {
+  const lab = filled("cube"), { liquids } = lab, all = liquids.volume, ids = halve(lab), states = () => [...lab.pieces.values()].map(({ state }) => state);
+  const shot = liquids.save(), within = total(lab, ids), { count } = liquids.loose;
+  expect(shot.bytes).toBeLessThan(60_000);
+  run(lab, 3);
+  expect(liquids.loose.count).not.toBe(count);
+  liquids.load(shot, states());
+  expect(liquids.loose.count).toBe(count);
+  expect(liquids.volume).toBeCloseTo(all, 3);
+  liquids.load(shot, states());
+  expect(liquids.volume).toBeCloseTo(all, 3);
+  expect(within).toBeGreaterThan(0);
+});
+
 test("a blow throws a part of the liquid out, and all of it comes down", () => {
   const lab = filled("cube"), { liquids } = lab, all = liquids.volume, { id } = only(lab).state;
   lab.burst(id, 0.4, 1.4);
   expect(liquids.volumeIn(id)).toBeCloseTo(0.6 * all, 6);
-  run(lab, 4);
+  expect(rests(lab, 60)).toBe(true);
   expect(liquids.loose.count).toBe(0);
-  expect(liquids.volume).toBeCloseTo(all, 4);
+  expect(liquids.volume).toBeCloseTo(all, 6);
 });
 
-test("without gravity nothing runs out", () => {
+test("without gravity the liquid of two halves floats between them", () => {
   const lab = filled("cube"), { liquids } = lab, all = liquids.volume;
   lab.physics.gravity = 0;
-  const ids = cut(lab, only(lab).state.id, [0, 0.6, 0], [1, 0, 0]);
-  for (const id of ids) shift(lab, id, [0.5 * Math.sign(lab.centre(id).x), 0, 0]);
-  run(lab, 1);
-  expect(ids.reduce((sum, id) => sum + liquids.volumeIn(id), 0)).toBeCloseTo(all, 6);
+  halve(lab);
+  run(lab, 2);
+  expect(liquids.puddle.volume).toBe(0);
+  expect(liquids.loose.total).toBeCloseTo(all, 6);
+  lab.physics.gravity = DEFAULT_GRAVITY;
+  expect(rests(lab, 60)).toBe(true);
+  expect(liquids.volume).toBeCloseTo(all, 6);
+});
+
+test("liquid goes with the jelly it is in", () => {
+  const lab = filled("cube"), { liquids } = lab, all = liquids.volume, [a, b] = halve(lab);
+  lab.remove(a!);
+  lab.remove(b!);
+  run(lab, 0.1);
+  expect(liquids.volume).toBeLessThan(0.6 * all);
 });
 
 test("filled jellies stack without falling into each other", () => {
@@ -161,6 +262,18 @@ describe("a puddle", () => {
     expect(puddle.volume).toBeCloseTo(0.2, 4);
   });
 
+  test("spreads as far along the grid as across it", () => {
+    const puddle = new Puddle(kinds);
+    for (let i = 0; i < 120; i++) puddle.add(0, 0, 0, 0.25 / 120, 0.12), puddle.update(FRAME);
+    for (let i = 0; i < 300; i++) puddle.update(FRAME);
+    const reach = Array.from({ length: 16 }, (_, k) => {
+      let r = 0;
+      while (puddle.depthAt(r * Math.cos((Math.PI * k) / 8), r * Math.sin((Math.PI * k) / 8)) > 0.01) r += 0.01;
+      return r;
+    });
+    expect(Math.min(...reach)).toBeGreaterThan(0.85 * Math.max(...reach));
+  });
+
   test("goes around a jelly, not into it", () => {
     const puddle = new Puddle(kinds), wall: number[] = [];
     for (let z = -3; z < 3; z += 0.03) for (let x = 0.5; x < 0.8; x += 0.03) wall.push(x, 0, z);
@@ -175,11 +288,15 @@ describe("a puddle", () => {
   test("comes back from a snapshot", () => {
     const puddle = new Puddle(kinds);
     puddle.add(0, 0, 0, 0.1, 0.2);
-    const shot = puddle.save();
+    puddle.add(2, 0.3, 0, 0.05, 0.2);
+    const shot = puddle.save(), { depths } = shot;
+    expect(shot.kinds).toEqual([0, 2]);
     for (let i = 0; i < 60; i++) puddle.update(FRAME);
     puddle.add(1, 1, 1, 0.1, 0.2);
     puddle.load(shot);
-    expect(puddle.volume).toBeCloseTo(0.1, 5);
+    puddle.version++;
+    expect(puddle.save()).toMatchObject({ kinds: [0, 2], depths });
+    expect(puddle.volume).toBeCloseTo(0.15, 5);
     expect(puddle.depthAt(1, 1)).toBe(0);
   });
 });
