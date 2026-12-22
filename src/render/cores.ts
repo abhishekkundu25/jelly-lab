@@ -9,6 +9,8 @@ import type { Grain } from "./media";
 export const MOST_CORES = 15;
 /** Different pockets among them: one for each jelly on the table. */
 export const MOST_MOULDS = 3;
+/** Corners of the grids of all open pockets together. A block of uniforms is sure to hold this many bytes. */
+const MOST_CORNERS = 16384;
 
 interface Slot {
   readonly slot: number;
@@ -17,29 +19,53 @@ interface Slot {
   readonly medium: number;
 }
 
+/** 64 bytes of a block of uniforms, for which three.js takes them as a matrix. It only sends them again after a change. */
+class Chunk {
+  readonly isMatrix4 = true;
+  constructor(private readonly words: Uint32Array, public version = 0) {}
+  clone(): Chunk {
+    return new Chunk(this.words, this.version);
+  }
+  copy({ version }: Chunk): void {
+    this.version = version;
+  }
+  equals({ version }: Chunk): boolean {
+    return this.version === version;
+  }
+  toArray(out: Uint32Array, at: number): void {
+    out.set(this.words, at);
+  }
+}
+
 const zeros = () => new THREE.Matrix4().set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
 /** What the shaders need to know about the liquid in jelly, see pockets.glsl. The pocket itself is only a formula there. */
 export class Cores {
   /** As matrices, because three.js sends lists of numbers again with every draw. */
   readonly block = new THREE.UniformsGroup().setName("Pockets");
+  /** What is in the open ones, see core.glsl. A texture would be one more than a phone has. */
+  readonly shares = new THREE.UniformsGroup().setName("Shares");
+  private readonly corners = new Uint8Array(MOST_CORNERS);
+  private readonly chunks = Array.from({ length: MOST_CORNERS / 64 }, (_, i) => new Chunk(new Uint32Array(this.corners.buffer, 64 * i, 16)));
   /** Two for each form: the places of its blobs, and their radii. */
   private readonly forms = Array.from({ length: 2 * MOST_MOULDS }, zeros);
-  /** One for each slot: directions in the world turned into those at rest, with the form, the liquid and how full it is, and the level. */
-  private readonly states = Array.from({ length: MOST_CORES }, zeros);
+  /** Two for each slot, see pockets.glsl. */
+  private readonly states = Array.from({ length: 2 * MOST_CORES }, zeros);
   private readonly slots = new Map<number, Slot>();
   private readonly formNames: (string | null)[] = Array.from({ length: MOST_MOULDS }, () => null);
 
   constructor() {
     for (const matrix of [...this.forms, ...this.states]) this.block.add(new THREE.Uniform(matrix));
+    for (const chunk of this.chunks) this.shares.add(Object.assign(new THREE.Uniform(chunk), { type: "uint" }));
   }
 
   /** Returns the number of the pocket, from 1 on, or 0 when there is no place for it. */
   add(id: number, mould: MouldId, grain: Grain, liquid: Flavour): number {
     const taken = new Set([...this.slots.values()].map(({ slot }) => slot));
-    const slot = this.states.findIndex((_, i) => !taken.has(i));
+    let slot = 0;
+    while (taken.has(slot)) slot++;
     const form = this.formOf(mould, grain);
-    if (slot < 0 || form < 0) return 0;
+    if (slot >= MOST_CORES || form < 0) return 0;
     this.slots.set(id, { slot, form, grain, medium: mediumIndex(liquid) });
     return slot + 1;
   }
@@ -73,19 +99,38 @@ export class Cores {
 
   /** Call it when the liquid has moved. */
   update(viewOf: (id: number) => PocketView | undefined): void {
-    for (const [id, { slot, form, grain: { middle: [x, y, z], scale }, medium }] of this.slots) {
+    let used = 0;
+    const out = new THREE.Vector3(), turn = new THREE.Matrix3();
+    for (const [id, { slot, form, grain: { middle, scale }, medium }] of this.slots) {
       const view = viewOf(id);
       if (!view) continue;
-      const { pose: { back, middle }, up, level, full } = view, b = back.elements, to = this.states[slot]!.elements;
+      const { pose, surface: { slope, height, curve }, full, inside } = view, b = pose.back.elements;
+      const to = this.states[2 * slot]!.elements, air = this.states[2 * slot + 1]!.elements;
       for (let k = 0; k < 9; k++) to[k + Math.floor(k / 3)] = b[k]! * scale;
       to[3] = form;
       to[7] = medium;
       to[11] = full;
-      to[12] = up.x / scale;
-      to[13] = up.y / scale;
-      to[14] = up.z / scale;
-      // From heights over the middle of the piece to heights over the middle of the pattern.
-      to[15] = level + up.x * (middle.x - x) + up.y * (middle.y - y) + up.z * (middle.z - z);
+      // From places in the world, seen from the middle of the piece, to those in the space of the pattern: x = turn * p + out.
+      out.set(...middle).sub(pose.middle).applyMatrix3(pose.turn);
+      turn.copy(pose.turn).multiplyScalar(1 / scale);
+      const [xx, yy, zz, xy, yz, zx] = curve, bent = new THREE.Matrix3().set(xx, xy, zx, xy, yy, yz, zx, yz, zz);
+      const pull = out.clone().applyMatrix3(bent), back = turn.clone().transpose();
+      slope.clone().addScaledVector(pull, -2).applyMatrix3(back).toArray(to, 12);
+      to[15] = height - slope.dot(out) + pull.dot(out);
+      const q = bent.premultiply(back).multiply(turn).elements;
+      air[0] = q[0]!, air[1] = q[4]!, air[2] = q[8]!;
+      air[4] = q[1]!, air[5] = q[5]!, air[6] = q[2]!;
+      air[3] = inside && used + inside.share.length <= MOST_CORNERS ? used : -1;
+      if (!inside || air[3] < 0) continue;
+      const { share, cell, from, size } = inside;
+      for (let i = 0; i < share.length; i++) this.corners[used + i] = 255 * Math.min(1, share[i]!) + 0.5;
+      used += share.length;
+      air[7] = 1 / (scale * cell);
+      air[8] = (middle[0] - from.x) / cell, air[9] = (middle[1] - from.y) / cell, air[10] = (middle[2] - from.z) / cell;
+      air[11] = size[0];
+      air[12] = size[1];
+      air[13] = size[2];
     }
+    for (let i = 0; 64 * i < used; i++) this.chunks[i]!.version++;
   }
 }

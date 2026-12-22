@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { MOST, type Loose } from "../liquid/loose";
+import type { Drops } from "../liquid";
+import { MOST } from "../liquid/loose";
 import { jellyGeometry } from "./jellyGeometry";
 
 /** Edge of the cells in which the surface is looked for, and how many there can be along x, y and z. */
@@ -45,7 +46,7 @@ export class Skin {
   }
 
   /** Returns whether there is or was anything to see. */
-  show(loose: Loose): boolean {
+  show(loose: Drops): boolean {
     const before = this.mesh.visible;
     this.vertices = this.count = 0;
     this.bounds.makeEmpty();
@@ -70,7 +71,7 @@ export class Skin {
   }
 
   /** Finds the smoothed place of each particle and how its neighbours lie around it. */
-  private shape({ count, place, pairs, pair, close, kind }: Loose): void {
+  private shape({ count, place, pairs, pair, close, kind }: Drops): void {
     const { middle, spread, sum } = this;
     middle.fill(0, 0, 3 * count);
     sum.fill(0, 0, count);
@@ -104,7 +105,7 @@ export class Skin {
     }
   }
 
-  private wrap(loose: Loose, kind: number): void {
+  private wrap(loose: Drops, kind: number): void {
     const { field, vertexOf, used, middle, spread } = this, { count, volume, wall } = loose;
     let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (let i = 0; i < count; i++) {
