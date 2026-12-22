@@ -1,15 +1,16 @@
 // Render bench. Parameters: scene, flavour, t (freezes time), tool, az, el, dist, look, open, splash, dpr, bench,
 // hole (radius), feeding, hx, hy, hz, stone (power), turn, sx, sy, sz,
-// grinder (presence), load, clock (seconds of animation before a frozen picture).
+// grinder (presence), load, quality, clock (seconds of animation before a frozen picture).
 import { GRINDER } from "../src/core/grinder";
 import type { Vec3 } from "../src/core/types";
-import { createStage, FLAVOURS, type ToolVisual } from "../src/render";
+import { createStage, FLAVOURS, type Quality, type ToolVisual } from "../src/render";
 import { deform, pudding, ring, split, toBody, type Mesh, type StandIn } from "./render.shapes";
 
 const query = new URLSearchParams(location.search);
 const number = (name: string, fallback: number) => Number(query.get(name) ?? fallback);
 const canvas = document.querySelector("canvas")!;
 const stage = createStage(canvas);
+stage.setQuality((query.get("quality") ?? "high") as Quality);
 const flavourOf = (name: string | null) => FLAVOURS.find((f) => f.id === name) ?? FLAVOURS[0]!;
 const flavour = flavourOf(query.get("flavour"));
 const open = number("open", 0);
@@ -176,14 +177,15 @@ function loop(now: number): void {
 }
 
 const vertexCount = actors.reduce((sum, a) => sum + a.body.shape.surface.kind.length, 0);
-/** Median time per frame: on the CPU, on the GPU by timer query, and wall time with a forced sync. */
+/** Median and 95th percentile per frame: on the CPU, on the GPU by timer query, and wall time with a forced sync. */
 async function bench(count: number) {
   const gl = canvas.getContext("webgl2")!;
   const timer = gl.getExtension("EXT_disjoint_timer_query_webgl2");
   const pixel = new Uint8Array(4);
   const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
   const cpu: number[] = [], wall: number[] = [], gpu: number[] = [];
-  for (let i = 0; i < count; i++) {
+  const WARM_UP = 10;
+  for (let i = -WARM_UP; i < count; i++) {
     actors.forEach((_, id) => stage.updateBody(id));
     showGadgets();
     sync();
@@ -191,16 +193,21 @@ async function bench(count: number) {
     if (timer) gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
     const start = performance.now();
     stage.render(1 / 60);
-    cpu.push(performance.now() - start);
+    const issued = performance.now() - start;
     if (timer) gl.endQuery(timer.TIME_ELAPSED_EXT);
     sync();
-    wall.push(performance.now() - start);
-    if (!timer) continue;
-    while (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) await new Promise((done) => setTimeout(done));
-    gpu.push(gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6);
+    const finished = performance.now() - start;
+    while (timer && !gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) await new Promise((done) => setTimeout(done));
+    if (i < 0) continue;
+    cpu.push(issued);
+    wall.push(finished);
+    if (timer) gpu.push(gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6);
   }
-  const median = (list: number[]) => list.sort((a, b) => a - b)[list.length >> 1];
-  return { gpu: median(gpu), wall: median(wall), cpu: median(cpu), vertices: vertexCount, bodies: actors.length };
+  const summary = (list: number[]) => {
+    list.sort((a, b) => a - b);
+    return [0.5, 0.95].map((q) => +(list[Math.floor(q * list.length)] ?? 0).toFixed(2));
+  };
+  return { gpu: summary(gpu), wall: summary(wall), cpu: summary(cpu), size: [canvas.width, canvas.height], vertices: vertexCount, bodies: actors.length };
 }
 Object.assign(window, { bench, stage });
 

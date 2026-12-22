@@ -276,6 +276,12 @@ export class Tools {
     }
   }
 
+  /** Only to have every material drawn once. */
+  showAll(): void {
+    this.setBlade(1);
+    for (const group of [this.finger, this.knife, this.hammer, this.spatula]) group.visible = true;
+  }
+
   private setBlade(length: number): void {
     if (length === this.bladeLength) return;
     this.bladeLength = length;

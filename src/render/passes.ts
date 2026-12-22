@@ -61,13 +61,20 @@ export class ScreenPass {
 /** Draws points whose place is computed from gl_VertexID. */
 export class PointPass {
   private readonly scene = new THREE.Scene();
-  private readonly geometry: THREE.BufferGeometry;
+  private readonly geometry = attributeless(0);
 
-  constructor(readonly material: THREE.RawShaderMaterial, count: number) {
-    this.geometry = attributeless(count);
+  constructor(readonly material: THREE.RawShaderMaterial) {
     const points = new THREE.Points(this.geometry, material);
     points.frustumCulled = false;
     this.scene.add(points);
+  }
+
+  get uniforms(): Uniforms {
+    return this.material.uniforms;
+  }
+
+  setCount(count: number): void {
+    this.geometry.setDrawRange(0, count);
   }
 
   draw(renderer: THREE.WebGLRenderer): void {
