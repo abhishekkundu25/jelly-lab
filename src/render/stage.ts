@@ -258,7 +258,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const mirrorMaterial = shader({
     vertex: mirrorVertex, fragment: `${tableChunk}\n${mediumChunk}\n${pocketsChunk}\n${mirrorFragment}`, uniforms: shared, blocks: [cores.block], side: THREE.BackSide,
   });
-  const peelUniforms = { ...shared, uTargetSize: { value: new THREE.Vector2() }, uCorner: { value: new THREE.Vector2() }, uPreviousSize: { value: new THREE.Vector2() }, uPreviousCorner: { value: new THREE.Vector2() }, uPrevious: { value: null as THREE.Texture | null } };
+  const peelUniforms = { ...shared, uTargetSize: { value: new THREE.Vector2() }, uCorner: { value: new THREE.Vector2() }, uPreviousSize: { value: new THREE.Vector2() }, uPreviousCorner: { value: new THREE.Vector2() }, uPrevious: { value: null as THREE.Texture | null }, uPreviousRest: { value: null as THREE.Texture | null } };
   const surface = (defines: Record<string, number>, side: THREE.Side) =>
     shader({ vertex: surfaceVertex, fragment: surfaceFragment, uniforms: peelUniforms, defines, side });
   const firstFront = surface({ FRONT: 1 }, THREE.FrontSide);
@@ -572,8 +572,9 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   /** `previous` lies in the pane `before`. */
   function peel(layer: Layer, target: THREE.WebGLRenderTarget, previous: THREE.WebGLRenderTarget | null, before: Pane, material: THREE.Material, empty: number): void {
-    const { uPrevious, uTargetSize, uCorner, uPreviousSize, uPreviousCorner } = peelUniforms;
+    const { uPrevious, uPreviousRest, uTargetSize, uCorner, uPreviousSize, uPreviousCorner } = peelUniforms;
     uPrevious.value = previous ? previous.textures[0]! : null;
+    uPreviousRest.value = previous ? previous.textures[1]! : null;
     uTargetSize.value.copy(layer.pane.screen);
     uCorner.value.copy(layer.pane.corner);
     uPreviousSize.value.copy(before.screen);
