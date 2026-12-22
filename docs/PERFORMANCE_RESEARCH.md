@@ -16,60 +16,67 @@ One number cannot carry the claim, so there are four, and each is always reporte
 
 | Name | Definition |
 | --- | --- |
-| Throughput | Cell-substeps per second, sustained, divided by that of the reference on one CPU core |
-| Scene time | Time per frame of a scenario in `bench/scenarios.ts`, physics plus surface deformation |
+| Throughput | Awake cell-substeps that were really computed per second, sustained |
+| Cost at an error | Time per simulated second of a stated scene, next to the error made. For methods that take fewer steps or skip work. |
 | Main thread time | Time per frame that the page is blocked by jelly work, wherever the work is really done |
 | Frame time | CPU and GPU time of a whole frame in the app |
 
-A method that takes larger or fewer steps does fewer cell-substeps. Its throughput is counted as reference cell-substeps *replaced* per second, and is valid only together with its error.
+A total speedup is written as a product with absolute times for every factor: scalar reference, best exact code on one core, all cores, GPU, change of algorithm.
 
 Rules:
 
-- State hardware, browser, scene, number of cells, and whether the figure is measured or derived.
+- State hardware, browser, scene, number of cells, and whether the figure is measured or derived. State precomputation time and memory.
 - A speedup from hiding work (another thread, precomputation) is not a throughput speedup.
 - A speedup from many jellies says nothing about one jelly. Report both ends.
-- Compare with the reference on the same machine, one benchmark at a time (`bench/lock.ts`).
+- Compare on the same machine, one benchmark at a time (`bench/lock.ts`).
+- `bench/holdout.ts` holds scenes that nobody may tune on. A method is run on them once, when it is finished.
 
 ### What counts as the same jelly
 
-| Level | Test |
-| --- | --- |
-| Exact | Every node position has the same bits in every frame |
-| Tracking | The largest node error over the whole run stays below 0.004 units (0.2 mm). The solver itself regards motion below this as rest (`STILL_DISTANCE`). |
-| Equivalent | Chaotic scenes only: frequencies, decay, peak strain, rest shape and settling time agree with the reference as closely as the reference agrees with itself after an invisible nudge |
+| Level | Test | Scenes |
+| --- | --- | --- |
+| Exact | Position, velocity and creep strain have the same bits in double precision in every frame, and the events are the same. Valid for a named JavaScript engine. | All |
+| Tracking | The largest node error over the whole run stays below 0.004 units (0.2 mm) | land, wobble, stretch, poke, rest |
+| Equivalent | Statistics of an ensemble of nudged runs cannot be told from those of the reference. Statistics, ensemble size and pass rule are fixed before measuring. | stack, chop |
 
-The nudge is a change of 0.0001 units per second in the starting velocity. The columns `floor rms` and `floor max` of `bench/run.ts` show how far the reference then strays from itself. A method may claim Equivalent instead of Tracking only for scenes where this floor is itself large.
+The tolerance is a standard of imitation, not of accuracy. Halving the substep of the reference moves its own result 3 to 16 times that far in calm scenes ([prior art](research/prior-art.md), 4.5). The jelly was tuned by eye at 720 substeps per second, so the solver with its errors is what has to be reproduced.
 
 ## Baseline
 
-Apple M6, one core, Node 26, `node bench/run.ts`, lengths in units of 5 cm.
+Apple M6, one core, Node 26, `node bench/run.ts` for the times, lengths in units of 5 cm. The floor comes from `node bench/floor.ts`: every node of the reference gets a random nudge of up to 0.0001 units per second, and the largest node error against the untouched run is recorded for 20 seeds.
 
-| Scene | Cells | Physics, mean ms | Physics, p95 ms | Deform, mean ms | Floor, max |
-| --- | --- | --- | --- | --- | --- |
-| land | 668 | 0.32 | 0.87 | 0.18 | 1.3e-7 |
-| wobble | 668 | 0.86 | 0.90 | 0.45 | 1.2e-7 |
-| stretch | 864 | 0.87 | 0.95 | 0.36 | 2.4e-7 |
-| poke | 652 | 0.73 | 0.85 | 0.35 | 1.2e-7 |
-| stack | 2188 | 2.65 | 3.40 | 1.21 | 2.1e-2 |
-| chop | 1094 | 1.49 | 2.59 | 0.84 | 8.1e-6 |
-| rest | 668 | 0.18 | 0.84 | 0.10 | 1.2e-7 |
+| Scene | Cells | Physics, mean ms | Physics, p95 ms | Deform, mean ms | Floor, median | Floor, worst |
+| --- | --- | --- | --- | --- | --- | --- |
+| land | 668 | 0.32 | 0.87 | 0.18 | 1.5e-6 | 2.5e-6 |
+| wobble | 668 | 0.86 | 0.90 | 0.45 | 6.5e-7 | 1.1e-4 |
+| stretch | 864 | 0.87 | 0.95 | 0.36 | 7.6e-7 | 1.3e-6 |
+| poke | 652 | 0.73 | 0.85 | 0.35 | 5.3e-7 | 7.4e-7 |
+| stack | 2188 | 2.65 | 3.40 | 1.21 | 1.0e-1 | 2.8 |
+| chop | 1094 | 1.49 | 2.59 | 0.84 | 1.5 | 2.3 |
+| rest | 668 | 0.18 | 0.84 | 0.10 | 5.4e-7 | 7.7e-7 |
 
-Throughput of the reference: 668 cells * 12 substeps / 0.86 ms = 9.4 million cell-substeps per second (wobble, contacts included).
+Throughput of the reference: 668 cells * 12 substeps / 0.86 ms = 9.3 million cell-substeps per second (wobble, contacts included).
 
-Two facts follow.
+What follows:
 
 1. **One jelly is already cheap.** Its physics takes 5% of a 60 fps frame and drawing it takes about 12 ms of GPU time on High. By Amdahl's law no solver, however fast, makes a one-jelly frame 1000 times shorter. Throughput can grow that much. Frame time cannot, unless drawing does too.
-2. **The jelly forgets.** After a nudge the reference converges back to itself in every scene without a pile. The dynamics is a contraction there, so a small error made by a faster method is damped rather than amplified. That is what makes tracking over a whole run a fair demand.
+2. **A lone jelly forgets, a pile does not.** In the five scenes with one whole jelly the reference converges back to itself after a nudge. In `stack` and `chop` it ends up centimetres away in 20 of 20 runs. No method that rounds differently can track those two.
+3. **Repeated errors add up.** An error made in every frame was amplified by up to 189 in `stretch` and 263 in `poke` ([prior art](research/prior-art.md), 4.2). While jelly is held or pressed, a method must stay near 0.00001 units per frame.
+4. **The same arithmetic cannot run 1000 times faster on this machine.** A cell takes about 758 floating point operations, so 1000 times the reference is 7.1 TFLOP/s. The published peak of this GPU is 4.38 TFLOP/s, and with the mix of additions and multiplications in this kernel the ceiling is about 500 times. Reaching 1000 needs less arithmetic as well as more hardware.
+
+### Correction
+
+The first version of this protocol nudged a single node, found that the reference converged back to itself in every scene without a pile, and listed `chop` as calm. That test measured rounding of the recording. The literature track found the mistake, and `bench/floor.ts` confirmed it.
 
 ## Ideas from far away
 
-The five obvious routes are compiled SIMD code, a GPU port with graph colouring, modal reduction, level of detail and a neural surrogate. The field gravitates to them because the tools exist. They are tested in their own tracks, but were banned while looking for new mechanisms. Three candidates survived the check for concrete mechanism.
+The five obvious routes are compiled SIMD code, a GPU port with graph colouring, modal reduction, level of detail and a neural surrogate. The field gravitates to them because the tools exist. They are tested in their own tracks, but were banned while looking for new mechanisms. Three candidates survived the check for concrete mechanism. None of them is new as a mechanism: see [prior art](research/prior-art.md) for the closest known work and for what may be claimed.
 
 ### A. Exponentiate the program
 
 - **Mechanism.** In quantum mechanics one does not integrate a time-independent system step by step but applies its propagator. Treat the solver, not the elastic equation, as the system: take the linearisation `A` of its whole-frame map, including the order of its sweep, its numerical damping and its stuck feet. Then `A` already contains 12 substeps, and `A^n` contains 12n.
 - **Why it is missed.** Reduced models are derived from the physics, so they reproduce the ideal jelly instead of the solver that people have tuned by eye. Solver error is treated as noise and not as part of the thing to be reproduced.
-- **Why it can work.** The frame map is differentiable between contact events, and it is a contraction (fact 2). What is left is the nonlinear remainder, which can be measured at run time and corrected by a real frame when it grows.
+- **Why it can work.** The frame map is differentiable between contact events, and for a lone jelly it is a contraction (fact 2). What is left is the nonlinear remainder, which can be measured at run time and corrected by a real frame when it grows.
 - **How to kill it.** Count the modes needed to track `wobble` to 0.004 units. If a frame costs more than a real frame, or the remainder is large at ordinary amplitudes, it is dead.
 
 ### B. Run ahead and roll back
@@ -91,3 +98,4 @@ The five obvious routes are compiled SIMD code, a GPU port with graph colouring,
 | # | Track | Hypothesis | Result | Verdict |
 | --- | --- | --- | --- | --- |
 | 1 | speculation | An untouched future can be computed ahead and replayed exactly | Replay is exact in 7 of 7 scenes. Showing a frame costs a copy of under 0.001 ms instead of a step of 0.9 to 4.1 ms while jelly moves. Same total work. | Survives the kill test, not built |
+| 2 | prior art | Our own protocol is sound | It was not: the floor test hid chaos in `chop`, and "replaced" substeps have no upper limit | Protocol corrected |
