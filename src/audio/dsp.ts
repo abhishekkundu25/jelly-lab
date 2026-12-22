@@ -110,7 +110,8 @@ export function addNoise(
   const { rate, samples, random, loop } = tape;
   const start = Math.floor(at * rate);
   const length = loop ? samples.length : Math.min(samples.length - start, Math.ceil(seconds * rate));
-  const white = Float32Array.from({ length }, () => random() * 2 - 1);
+  const white = new Float32Array(Math.max(0, length));
+  for (let i = 0; i < length; i++) white[i] = random() * 2 - 1;
   const damp = 1 / resonance;
   let low = 0;
   let band = 0;

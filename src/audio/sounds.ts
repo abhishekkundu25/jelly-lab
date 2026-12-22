@@ -49,14 +49,15 @@ function addJiggle(tape: Tape, at: number, size: number, gain: number) {
   const decay = 0.09 + 0.1 * pieceSize(size);
   const freq = bodyPitch(size) * vary(random, 0.08);
   const sway = (t: number) => Math.sin(2 * Math.PI * rate * t * (1 - 0.12 * t));
+  const deep = burst(0.03, decay, gain), bright = burst(0.02, decay * 0.8, gain * 0.55);
   addNoise(tape, at, decay * 7, {
     freq: (t) => freq * 1.25 * (1 + 0.18 * sway(t)),
-    gain: (t) => burst(0.03, decay, gain)(t) * (0.6 + 0.4 * sway(t)),
+    gain: (t) => deep(t) * (0.6 + 0.4 * sway(t)),
     resonance: 3,
   });
   addNoise(tape, at, decay * 7, {
     freq: (t) => freq * 4 * (1 + 0.35 * sway(t)),
-    gain: (t) => burst(0.02, decay * 0.8, gain * 0.55)(t) * (0.5 + 0.5 * sway(t)),
+    gain: (t) => bright(t) * (0.5 + 0.5 * sway(t)),
     resonance: 1.4,
   });
 }
