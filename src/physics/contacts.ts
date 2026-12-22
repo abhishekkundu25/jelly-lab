@@ -80,6 +80,8 @@ export function link(links: Links, a: Body, b: Body): void {
 
 export class Contacts {
   readonly impacts: ImpactEvent[] = [];
+  /** Tools that stood in the same place during the last step too. Jelly lands and sleeps on them as on the table. */
+  standing: ReadonlySet<ToolCollider> = new Set();
 
   /** Pool contact ids that may reach the table during the current span. */
   private table = new Uint32Array(1024);
@@ -168,7 +170,7 @@ export class Contacts {
     this.clearSingles();
     for (const body of bodies) {
       if (!body.asleep) this.detectTable(body, span);
-      for (const tool of tools) this.detectTool(body, tool, span, ahead);
+      for (const tool of tools) if (!body.asleep || !this.standing.has(tool)) this.detectTool(body, tool, span, ahead);
     }
   }
 
@@ -343,7 +345,7 @@ export class Contacts {
         contactCell[id], contactWeight, id * 8,
         (nx * depth - mx * slip) / w, (ny * depth - my * slip) / w, (nz * depth - mz * slip) / w,
       );
-      this.record(this.toolBody[i], Against.Tool, -normal / dt, a[0], a[1], a[2]);
+      this.record(this.toolBody[i], this.standing.has(tool) ? Against.Table : Against.Tool, -normal / dt, a[0], a[1], a[2]);
     }
   }
 
