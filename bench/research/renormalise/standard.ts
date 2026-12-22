@@ -61,7 +61,9 @@ export function record(scene: Scene, engine: Engine, nudge = 0): Track {
   for (let frame = 0; frame < scene.frames; frame++) {
     play.act?.(frame);
     physics.step(FRAME);
-    deformSurface(body.shape, body.position, surface);
+    // Looked up each time, because a solver may go on with another lattice.
+    const now = only(physics);
+    deformSurface(now.shape, now.position, surface);
     place.push(thin(surface.position));
     normal.push(thin(surface.normal));
   }

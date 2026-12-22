@@ -134,7 +134,8 @@ function cutAll({ physics }: Engine, plane: CutPlane, welded = false): BodyState
 }
 
 function cutOne(physics: Physics, body: BodyState, plane: CutPlane, welded = false): BodyState[] {
-  const result = cutBody(body, plane);
+  // A solver that changes its cells wants to know before it is cut.
+  const result = cutBody((physics as { focus?: (id: number) => BodyState | undefined }).focus?.(body.id) ?? body, plane);
   return result ? physics.splitBody(body.id, result, welded) : [];
 }
 

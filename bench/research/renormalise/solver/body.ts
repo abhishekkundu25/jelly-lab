@@ -15,12 +15,15 @@ export const Against = { Table: 0, Jelly: 1, Tool: 2 } as const;
 
 /** What a coarse shape takes over from the reference instead of working it out from its own cells. */
 export interface Inherited {
+  readonly shape: BodyShape;
   readonly nodeMass: Float64Array;
   readonly cellVolume: Float64Array;
   /** Extra viscosity of the nearly empty fine cells in each cell. */
   readonly cellDrag: Float64Array;
   /** For each fine cell the cell it lies in, its volume, and `easeOf` it. */
   readonly fine: { readonly wide: Uint32Array; readonly volume: Float64Array; readonly ease: Float64Array };
+  /** For each fine node a cell around it, and the shares of its corners. */
+  readonly nodes: { readonly cell: Uint32Array; readonly weights: Float64Array };
   /** How many fine cells fit along an edge. */
   readonly factor: number;
   /** The fine body. Its contact points are vertices of the skin that both lattices share. */

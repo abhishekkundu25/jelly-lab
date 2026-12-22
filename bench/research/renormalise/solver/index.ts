@@ -5,6 +5,7 @@ import { Against, Body } from "./body.ts";
 import { cellTable } from "./cells.ts";
 import { boxesMeet, Contacts } from "./contacts.ts";
 import { lawOf, REFERENCE_RATE, type Law, type Rule } from "./couplings.ts";
+import { carryOver } from "./handover.ts";
 import { relax, solveCells } from "./elasticity.ts";
 import { Grabs } from "./grabs.ts";
 import { clamp, DEFAULT_GRAVITY, DEFAULT_MATERIAL, stiffnessOf, type Stiffness } from "../../../reference/physics/material.ts";
@@ -179,6 +180,50 @@ export class World implements Physics {
     this.grabs.carryOver(source, copiesOf);
     if (welded) this.welds.addCut(pieces, result);
     return pieces;
+  }
+
+  /**
+   * Goes on with the same jelly on other cells. Body, skin, contact points and motion stay, and only the lattice
+   * changes. The state object is a new one. Not for a body that is held or welded.
+   */
+  exchange(id: number, shape: BodyShape): BodyState | null {
+    this.layOut();
+    this.takePushes();
+    const old = this.bodies.get(id);
+    if (!old || old.held || old.welded || old.shape === shape) return null;
+    const { pool } = this;
+    const next = new Body(id, shape), moved = carryOver(pool, old, next);
+    if (!moved) return null;
+    next.sinceTouch.set(old.sinceTouch);
+    next.startGrip.set(pool.tableGrip.subarray(old.firstContact, old.firstContact + old.contacts.length));
+    next.stillPosition.set(old.stillPosition);
+    const { sinceImpact, tearCooldown, seal, slick, asleep, quietTime, calmTime, topSpeed, spread } = old;
+    Object.assign(next, { sinceImpact, tearCooldown, seal, slick, asleep, quietTime, calmTime, topSpeed, spread });
+    next.drift.set(old.drift);
+    // Laying out the pool forgets where the feet stick and what they bear. That would show as a twitch.
+    const feet = this.list.map((body) => {
+      const from = body.firstContact, to = from + body.contacts.length;
+      return [body === old ? next : body, pool.tableLoad.slice(from, to), pool.tableAnchor.slice(2 * from, 2 * to)] as const;
+    });
+    this.bodies.set(id, next);
+    this.fresh.add(next);
+    this.stale = true;
+    this.layOut();
+    pool.creep.set(moved.creep, 6 * next.firstCell);
+    for (const [body, load, anchor] of feet) {
+      pool.tableLoad.set(load, body.firstContact);
+      pool.tableAnchor.set(anchor, 2 * body.firstContact);
+    }
+    return next;
+  }
+
+  /** Changes the number of substeps per second. */
+  setRate(rate: number): void {
+    // The push on a contact is a length per substep, which grows with the square of the step.
+    const { tableLoad } = this.pool, scale = (this.rate / rate) ** 2;
+    for (let i = 0; i < tableLoad.length; i++) tableLoad[i] *= scale;
+    this.rate = rate;
+    this.lastLaw = "";
   }
 
   /** The best grip of the contact points around each node. */

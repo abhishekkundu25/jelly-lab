@@ -109,7 +109,7 @@ export function solveCells(
     const suu = Fux * Fux + Fuy * Fuy + Fuz * Fuz, svv = Fvx * Fvx + Fvy * Fvy + Fvz * Fvz;
     const sww = Fwx * Fwx + Fwy * Fwy + Fwz * Fwz;
     // Dividing by the squared stretch keeps the frozen linearisation stable at large strain.
-    const viscous = evenViscous + dragged * own[at + 3], stiff = evenBending + dragged * own[at + 3];
+    const viscous = evenViscous + dragged * own[at + 2], stiff = evenBending + dragged * own[at + 2];
     const soften = 1 / Math.max(1, (suu + svv + sww) / 3);
     const vis = 0.5 * viscous * soften;
     const lag = delayed * soften;
@@ -136,7 +136,7 @@ export function solveCells(
     const w = Math.max(wSum, 4.5 * wMax);
     const load = dt * dt * cellVolume[cell] * law.stiffening;
     const beta = load * w * g * g;
-    const softBeta = beta * own[at + 1], softStiff = softViscous + softDragged * own[at + 3];
+    const softBeta = beta * own[at + 1], softStiff = softViscous + softDragged * own[at + 2];
     const den = 1 + softBeta * (2 * shear + softStiff + delayed);
 
     const pressure = bulk * (det - 1) - shear;
@@ -164,8 +164,8 @@ export function solveCells(
     const unfold = UNFOLDING * folding * folding;
     const warping = WARPING + unfold;
     const bending = own[at] + unfold;
-    const bend = (-q * bending) / (1 + q * w * own[at + 2] * bending * (shear + softStiff));
-    const warp = (-q * warping) / (1 + q * w * own[at + 2] * warping * (shear + softStiff));
+    const bend = (-q * bending) / (1 + q * w * bending * (shear + softStiff));
+    const warp = (-q * warping) / (1 + q * w * warping * (shear + softStiff));
 
     {
       const uv = bend * (shear * Huvx + stiff * (Huvx - Iuvx));

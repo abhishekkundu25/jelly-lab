@@ -3,6 +3,7 @@ import type { BodyShape, MouldId } from "../../../src/core/types.ts";
 import { createMould } from "../../../src/geometry/index.ts";
 import { createPhysics as createReference } from "../../reference/physics/index.ts";
 import { random, type Engine, type Scene } from "./scenes.ts";
+import { Adaptive } from "./solver/adaptive.ts";
 import { coarsen } from "./solver/coarsen.ts";
 import { REFERENCE_CELL, REFERENCE_RATE, renormalised, type Rule } from "./solver/couplings.ts";
 import { createPhysics } from "./solver/index.ts";
@@ -52,6 +53,9 @@ export const NOTICEABLE: Readonly<Record<string, readonly [firmness: number, dam
 /** A jelly on cells `factor` times wider, with that many times longer steps. */
 export const coarse = (factor = 2, rate = REFERENCE_RATE / factor, rule: Rule = renormalised): Maker =>
   () => ({ physics: createPhysics(rate, rule), shape: (id) => coarsen(createMould(id, REFERENCE_CELL), factor) });
+
+/** Wide cells for jelly that is left alone, and fine ones where a hand or a blade is. */
+export const adaptive = (leastCells?: number): Maker => () => ({ physics: new Adaptive(leastCells), shape: (id) => createMould(id, REFERENCE_CELL) });
 
 /** What a coarse jelly is without this work: wide cells of their own, and the constants of the reference. */
 export const naive = (factor: number, rate: number): Maker =>

@@ -89,11 +89,11 @@ export function stepMatrix(law: Law, h: number, dt: number, wave: readonly numbe
   const softStiff = (2 * law.softeningViscosity) / law.softeningStep;
   // The entries of `cellTable` for a lattice of full cells.
   const wide = law.solidBending > 0, finer = REFERENCE_CELL / h;
-  const fair = wide ? (1 + (law.softeningStep / dt / finer) ** 2 / law.stiffening) / 2 : 1, hourglass = wide ? 0.6 : 1;
+  const fair = wide ? (1 + (law.softeningStep / dt / finer) ** 2 / law.stiffening) / 2 : 1;
   const bending = wide ? law.solidBending * (1 - finer ** 2) + law.bending * finer ** 2 : law.bending;
   const beta = load * w * g * g * fair, den = 1 + beta * (2 * shear + softStiff + delayed);
   const q = 4 * g * g * load;
-  const bend = [bending, bending, bending, law.warping].map((b) => (q * b) / (1 + q * w * hourglass * b * (shear + softStiff)));
+  const bend = [bending, bending, bending, law.warping].map((b) => (q * b) / (1 + q * w * b * (shear + softStiff)));
 
   // A cell answers the 21 modes of its corners, their former values and its creep strain with 21 corrections.
   const now = new Matrix(21, 21), before = new Matrix(21, 21), crept = new Matrix(21, 6);

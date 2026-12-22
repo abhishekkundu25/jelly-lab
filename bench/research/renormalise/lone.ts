@@ -1,13 +1,18 @@
 // Usage: node bench/research/renormalise/lone.ts [coarse|naive|harmless|...] [scene]
 // Holds variants of the solver against the Lookalike standard in all scenes with one jelly.
-import { coarse, failed, HARMLESS, hold, naive, worst, type Maker } from "./lab.ts";
+import { adaptive, coarse, failed, HARMLESS, hold, naive, worst, type Maker } from "./lab.ts";
 import { LONE, MATERIALS } from "./scenes.ts";
 
 const VARIANTS: Record<string, { make: Maker; nudge?: number }> = {
   coarse: { make: coarse(2) },
   "coarse 480": { make: coarse(2, 480) },
   "coarse 720": { make: coarse(2, 720) },
+  "coarse 240": { make: coarse(2, 240) },
+  "fine 480": { make: coarse(1, 480) },
+  "fine 360": { make: coarse(1, 360) },
+  "fine 240": { make: coarse(1, 240) },
   "three times": { make: coarse(3) },
+  adaptive: { make: adaptive() },
   naive: { make: naive(2, 360) },
   "naive 720": { make: naive(2, 720) },
   ...HARMLESS,

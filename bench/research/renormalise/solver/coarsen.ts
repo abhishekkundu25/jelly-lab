@@ -9,6 +9,7 @@ const known = new WeakMap<BodyShape, Map<number, BodyShape>>();
 
 /**
  * The same body on cells `factor` times wider, for any body: a whole mould or a piece. The factor must be whole.
+ * With a factor of 1 the lattice stays, and the body only learns what `cellTable` needs for a longer step.
  *
  * Fine cells that lie in one wide cube and hang together become one wide cell. If they do not hang together, like
  * the two sides of a cleft, the cube gets a cell for each part. Wide cells share a corner only if their jelly is
@@ -16,7 +17,6 @@ const known = new WeakMap<BodyShape, Map<number, BodyShape>>();
  * total mass, centre of mass and the inertia of every motion that the wide lattice can make are those of the fine one.
  */
 export function coarsen(fine: BodyShape, factor: number): BodyShape {
-  if (factor === 1) return fine;
   let made = known.get(fine);
   if (!made) known.set(fine, (made = new Map()));
   let shape = made.get(factor);
@@ -28,6 +28,19 @@ function build(fine: BodyShape, factor: number): BodyShape {
   const { cellSize: h, nodeRest, cells, fill } = fine.lattice;
   const wide = h * factor, count = fill.length;
   const body = new Body(0, fine);
+  if (factor === 1) {
+    const shape = { ...fine };
+    const nodes = { cell: new Uint32Array(nodeRest.length / 3), weights: new Float64Array((8 * nodeRest.length) / 3) };
+    cells.forEach((node, c) => {
+      nodes.cell[node] = c >> 3;
+      for (let k = 0; k < 8; k++) nodes.weights[8 * node + k] = +(k === (c & 7));
+    });
+    inheritedOf.set(shape, {
+      shape: fine, nodes, nodeMass: body.nodeMass, cellVolume: body.cellVolume, cellDrag: Float64Array.from(fill, dragOf), factor, body,
+      fine: { wide: Uint32Array.from(fill, (_, cell) => cell), volume: body.cellVolume, ease: easeOf(body) },
+    });
+    return shape;
+  }
   const at = Int32Array.from(nodeRest, (x) => Math.round(x / h));
   const cubeOf = (cell: number) => [0, 1, 2].map((k) => Math.floor(at[3 * cells[8 * cell] + k] / factor));
 
@@ -78,11 +91,17 @@ function build(fine: BodyShape, factor: number): BodyShape {
 
   const place = (cell: number, k: number, x: number) => x / wide - order[cell].cube[k];
   const nodeMass = new Float64Array(rest.length / 3);
+  const nodes = { cell: new Uint32Array(around.length), weights: new Float64Array(8 * around.length) };
   around.forEach((near, node) => {
     const [cell] = near;
     if (cell === undefined) return;
     const [u, v, w] = [0, 1, 2].map((k) => (at[3 * node + k] / factor) - order[cell].cube[k]);
-    for (let c = 0; c < 8; c++) nodeMass[corners[8 * cell + c]] += body.nodeMass[node] * (c & 1 ? u : 1 - u) * (c & 2 ? v : 1 - v) * (c & 4 ? w : 1 - w);
+    nodes.cell[node] = cell;
+    for (let c = 0; c < 8; c++) {
+      const share = (c & 1 ? u : 1 - u) * (c & 2 ? v : 1 - v) * (c & 4 ? w : 1 - w);
+      nodes.weights[8 * node + c] = share;
+      nodeMass[corners[8 * cell + c]] += body.nodeMass[node] * share;
+    }
   });
   const cellVolume = new Float64Array(order.length), cellDrag = new Float64Array(order.length);
   for (let cell = 0; cell < count; cell++) {
@@ -101,7 +120,7 @@ function build(fine: BodyShape, factor: number): BodyShape {
     surface: fine.surface, volume: fine.volume, embedding: { cell, uvw },
     lattice: { cellSize: wide, nodeRest: Float32Array.from(rest), cells: corners, fill: Float32Array.from(cellVolume, (v) => Math.min(1, v / cube)) },
   };
-  const inherited: Inherited = { nodeMass, cellVolume, cellDrag, factor, fine: { wide: wideOf, volume: body.cellVolume, ease: easeOf(body) }, body };
+  const inherited: Inherited = { shape: fine, nodes, nodeMass, cellVolume, cellDrag, factor, fine: { wide: wideOf, volume: body.cellVolume, ease: easeOf(body) }, body };
   inheritedOf.set(shape, inherited);
   return shape;
 }

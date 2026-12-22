@@ -1,14 +1,17 @@
 import type { Body } from "./body.ts";
 import type { Law } from "./couplings.ts";
 
-/** Numbers per cell: bend stiffness, softening of the gradient, softening of the hourglasses, drag. */
-export const CELL_WORDS = 4;
+/** Numbers per cell: bend stiffness, softening of the gradient, drag. */
+export const CELL_WORDS = 3;
 
 /** Viscosity of an empty cell, relative to the shear stiffness, in seconds. As in the pool of the reference. */
 const EMPTY_DRAG = 0.01;
 export const dragOf = (fill: number): number => EMPTY_DRAG * (1 - Math.min(1, fill)) ** 4;
 
-/** A sweep corrects a cell by less than twice what it needs if the denominator has at least half of the bound. */
+/**
+ * A sweep corrects a cell by less than twice what it needs if the denominator has at least half of the bound.
+ * The hourglasses keep the whole bound: with less, thin slivers at the edge of a jelly blow up in a pile.
+ */
 const STABLE = 0.6;
 
 /** Sum of the inverse masses of the corners of a cell, and the bound that the reference uses instead of it. */
@@ -38,7 +41,7 @@ export function cellTable(body: Body, law: Law): Float64Array {
   const table = new Float64Array(CELL_WORDS * body.cellCount);
   const { inherited } = body, { fill, cellSize } = body.shape.lattice;
   if (!inherited) {
-    for (let cell = 0; cell < body.cellCount; cell++) table.set([law.bending, 1, 1, dragOf(fill[cell])], CELL_WORDS * cell);
+    for (let cell = 0; cell < body.cellCount; cell++) table.set([law.bending, 1, dragOf(fill[cell])], CELL_WORDS * cell);
     return table;
   }
   const { fine, factor, cellDrag } = inherited;
@@ -59,11 +62,10 @@ export function cellTable(body: Body, law: Law): Float64Array {
     const scale = (law.step ** 2 * body.cellVolume[cell] * law.stiffening) / (16 * cellSize ** 2);
     const wanted = (1 / kept - 1) / stiffness;
     const gradient = Math.max((wanted + (scale * sum) / 2) / (scale * bound), STABLE);
-    const hourglass = Math.max(sum / 2 / bound, STABLE);
     // A bend of the wide cell strains the fine cells, whose middles spread by (1 - 1 / factor²) / 3, and bends them.
     const strained = law.solidBending * (1 - 1 / factor ** 2) * (1 + law.slow / law.shear) * kept;
     const bent = law.bending / (1 + (4 * ease[cell] * law.bending * (law.shear + viscous)) / volume[cell]) / factor ** 2;
-    table.set([strained + bent, gradient, hourglass, cellDrag[cell]], CELL_WORDS * cell);
+    table.set([strained + bent, gradient, cellDrag[cell]], CELL_WORDS * cell);
   }
   return table;
 }
