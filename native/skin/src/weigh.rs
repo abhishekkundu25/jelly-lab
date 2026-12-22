@@ -1,15 +1,17 @@
 //! Which particles are drops by themselves, and how heavy the others have to be.
 
-use crate::lane::F;
+use crate::lane::{F, cbrt};
 use crate::{Lists, Room};
 
 /// Cells for places, along each axis. The same ones come again and again, which only costs time.
 const X: usize = 32;
 const Y: usize = 16;
 const CELLS: usize = X * Y * X;
-/// How far away the next particle must be from a drop that is drawn as a ball, in cells of the field. The two could not
-/// touch within that.
-const APART: f32 = 4.5;
+/// The edge of one, in cells of the field.
+const SIZE: f32 = 2.2;
+/// Drops that are farther than this from all other particles are drawn as balls, in cells of the field. The two do not
+/// touch yet, but nearer ones soon will.
+const APART: f32 = 3.1;
 /// Below this sum there is less than a whole particle.
 const FAINT: f32 = 0.11;
 /// The field in the middle of the thinnest sheet. It is one half at the surface.
@@ -36,7 +38,7 @@ impl Near {
     /// `cell` is the edge of a cell of the field.
     pub unsafe fn sort(&mut self, lists: &Lists, count: usize, cell: f32) {
         unsafe {
-            self.size = 0.5 * APART * cell;
+            self.size = SIZE * cell;
             core::ptr::write_bytes(self.first, 0, CELLS);
             for i in 0..count {
                 if *lists.volume.add(i) > 0.0 {
@@ -80,9 +82,9 @@ impl Near {
     /// Whether a particle touches nothing.
     pub unsafe fn alone(&self, lists: &Lists, i: usize) -> bool {
         unsafe {
-            let (at, least) = (*lists.place.add(i), 4.0 * self.size * self.size);
+            let (at, least) = (*lists.place.add(i), APART / SIZE * self.size);
             // Most have others very close.
-            [2, 5].into_iter().all(|wide| self.all(lists, at, wide, |j, far| j == i || far >= least))
+            [2, 4].into_iter().all(|wide| self.all(lists, at, wide, |j, far| j == i || far >= least * least))
         }
     }
 
@@ -123,6 +125,7 @@ pub fn weight(sum: f32, flat: f32) -> f32 {
         + a * (0.615 + b * (0.2789 - b * 0.322) + a * (1.4913 - b * 0.3279 + a * 0.7044));
     // Thin sheets are a little thicker than they should be, or uneven particles would tear holes into them. A drop that
     // shrinks does so until nothing is left.
-    let top = 0.5 + (top.max(THINNEST) - 0.5) * (sum / FAINT).min(1.0);
+    let rest = if sum < FAINT { cbrt(sum / FAINT) } else { 1.0 };
+    let top = 0.5 + (top.max(THINNEST) - 0.5) * rest * rest;
     top / sum.clamp(1e-6, 1.0)
 }

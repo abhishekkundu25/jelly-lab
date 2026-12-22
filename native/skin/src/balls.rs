@@ -3,11 +3,11 @@
 use crate::lane::{F, cbrt, sqrt};
 use crate::{Room, Skin};
 
-/// A ball with few triangles for a spray, and one with more.
-const VERTICES: [usize; 2] = [42, 162];
-const FACES: [usize; 2] = [80, 320];
-/// More drops than this get the simple one.
-const FEW: usize = 120;
+/// Balls with few triangles for a spray, and with more.
+const VERTICES: [usize; 3] = [12, 42, 162];
+const FACES: [usize; 3] = [20, 80, 320];
+/// How many drops can have the second and the third of them.
+const MOST: [usize; 2] = [1000, 120];
 
 #[derive(Clone, Copy)]
 struct Shape {
@@ -18,21 +18,26 @@ struct Shape {
     larger: f32,
 }
 
-pub struct Balls([Shape; 2]);
+pub struct Balls([Shape; 3]);
 
 impl Balls {
     pub unsafe fn new(room: &mut Room) -> Balls {
         unsafe {
-            let mut shapes = [0, 1].map(|k| Shape { vertex: room.take(VERTICES[k]), normal: room.take(VERTICES[k]), face: room.take(FACES[k]), larger: 1.0 });
+            let mut shapes = [0, 1, 2].map(|k| Shape { vertex: room.take(VERTICES[k]), normal: room.take(VERTICES[k]), face: room.take(FACES[k]), larger: 1.0 });
             let g = 1.618_034;
             let corners = [[-1.0, g, 0.0], [1.0, g, 0.0], [-1.0, -g, 0.0], [1.0, -g, 0.0], [0.0, -1.0, g], [0.0, 1.0, g], [0.0, -1.0, -g], [0.0, 1.0, -g], [g, 0.0, -1.0], [g, 0.0, 1.0], [-g, 0.0, -1.0], [-g, 0.0, 1.0]];
             let faces = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
             for (i, c) in corners.into_iter().enumerate() {
                 *shapes[0].vertex.add(i) = unit(c);
             }
-            split(shapes[0].vertex, 12, &faces, shapes[0].face);
-            core::ptr::copy_nonoverlapping(shapes[0].vertex, shapes[1].vertex, VERTICES[0]);
-            split(shapes[1].vertex, VERTICES[0], core::slice::from_raw_parts(shapes[0].face, FACES[0]), shapes[1].face);
+            for (i, face) in faces.into_iter().enumerate() {
+                *shapes[0].face.add(i) = face;
+            }
+            for k in 1..3 {
+                let [from, to] = [shapes[k - 1], shapes[k]];
+                core::ptr::copy_nonoverlapping(from.vertex, to.vertex, VERTICES[k - 1]);
+                split(to.vertex, VERTICES[k - 1], core::slice::from_raw_parts(from.face, FACES[k - 1]), to.face);
+            }
             for (k, shape) in shapes.iter_mut().enumerate() {
                 let at = |i: u32| *shape.vertex.add(i as usize);
                 let mut volume = 0.0;
@@ -80,7 +85,7 @@ unsafe fn split(vertex: *mut [f32; 4], mut count: usize, faces: &[[u32; 3]], out
 pub unsafe fn draw(skin: &mut Skin) {
     unsafe {
         let Skin { groups, lists, balls, most_vertices, .. } = skin;
-        let k = (groups.lones < FEW) as usize;
+        let k = MOST.iter().filter(|&&most| groups.lones <= most).count();
         let Shape { vertex, normal, face, larger } = balls.0[k];
         for &i in core::slice::from_raw_parts(groups.lone, groups.lones) {
             let i = i as usize;
