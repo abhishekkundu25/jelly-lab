@@ -3,6 +3,7 @@ out vec4 outColor;
 uniform sampler2D uSource;
 uniform sampler2D uSoft;
 uniform sampler2D uBloom;
+uniform float uBloomGain; // makes up for levels that are left out
 uniform float uAspect;
 uniform float uPower; // of the time stone
 
@@ -31,7 +32,7 @@ void main() {
   vec3 sharp = texture(uSource, vUv).rgb;
   vec4 soft = texture(uSoft, vUv);
   vec3 c = mix(sharp, soft.rgb, smoothstep(0.0012, 0.0032, soft.a));
-  c = mix(c, texture(uBloom, vUv).rgb, 0.03);
+  c = mix(c, texture(uBloom, vUv).rgb * uBloomGain, 0.03);
   vec2 q = (vUv - 0.5) * vec2(min(uAspect, 1.5), 1.0);
   c *= 1.0 - 0.32 * smoothstep(0.1, 0.95, dot(q, q));
   if (uPower > 0.0) {
