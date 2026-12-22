@@ -14,6 +14,7 @@
 // --tweak depth+clear,depth  times the working tree plain and with each set of ideas in bench/render/tweak.ts instead.
 // --against folder,folder  times the renderers in those folders (like .../name/src) next to the one in src, or compares pictures with the
 //         first of them, instead of the reference.
+// --phone draws on the screen of a phone. Its pictures are not kept, so compare them with --against.
 // --at    draws with the renderer of that revision instead of the one in src. --from takes it from another folder.
 import { execFileSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -28,7 +29,11 @@ import { decode, encode } from "./render/png.mjs";
 /** The last commit before anybody worked on the renderer. */
 const REFERENCE = "5bd2da3";
 /** `full` is a large laptop screen. The committed pictures are small, because history keeps them for good. */
-const SCREENS = { full: { width: 1440, height: 900 }, small: { width: 720, height: 450 } };
+const SCREENS = {
+  full: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 },
+  small: { viewport: { width: 720, height: 450 }, deviceScaleFactor: 2 },
+  phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 },
+};
 const ALL = ["pudding", "still", "orbit", "wobble", "halt", "pieces", "hole", "grinder", "knife", "flavours", "edge"];
 const PORT = 20000 + (process.pid % 20000);
 /** Frames before the picture is taken, enough for the light, the film on the table and the focus to follow the jelly. */
@@ -58,6 +63,7 @@ const out = resolve(option("out", join(root, ".shots/render")));
 const save = has("save");
 const refresh = has("refresh");
 const small = has("small") || save;
+const phone = has("phone");
 const folder = join(root, ".builds/rendering");
 const images = small ? join(root, "bench/render/reference") : join(folder, `pictures-${REFERENCE}`);
 const known = (scene) => save || !small || existsSync(join(images, `${scene}-high.png`));
@@ -97,7 +103,7 @@ const server = createServer((request, response) => {
 
 let browser;
 async function open(name, scene, quality, tweak = null) {
-  const page = await browser.newPage({ viewport: SCREENS[small ? "small" : "full"], deviceScaleFactor: 2 });
+  const page = await browser.newPage(SCREENS[small ? "small" : phone ? "phone" : "full"]);
   page.on("console", (m) => m.type() === "error" && console.log(`${scene}: ${m.text()}`));
   page.on("pageerror", (e) => console.log(`${scene}: ${e.stack}`));
   await page.goto(`http://localhost:${PORT}/${name}/bench/render/page.html?scene=${scene}&quality=${quality}${tweak ? `&tweak=${tweak}` : ""}`);
