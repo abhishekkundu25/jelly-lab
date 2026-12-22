@@ -30,7 +30,7 @@ export class Contacts {
   standing: ReadonlySet<ToolCollider> = new Set();
 
   /** For each two bodies, how far they may have moved relative to each other since they were last searched. */
-  private travel = new Float64Array(0);
+  travel = new Float64Array(0);
 
   private touchCount = 0;
 

@@ -26,6 +26,11 @@ export class Grabs {
   private readonly grabs = new Map<number, Grab>();
   private nextId = 1;
 
+  /** Whether a hand is there, even if what it held is gone. */
+  get any(): boolean {
+    return this.grabs.size > 0;
+  }
+
   clear(): void {
     this.grabs.clear();
   }

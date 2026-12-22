@@ -6,14 +6,17 @@ import { boxesMeet, Contacts } from "./contacts.ts";
 import { relax } from "./elasticity.ts";
 import { Grabs } from "./grabs.ts";
 import { clamp, DEFAULT_GRAVITY, DEFAULT_MATERIAL, stiffnessOf, type Stiffness } from "./material.ts";
+import { loadMoment, saveMoment, type Foreseen, type Moment } from "./moment.ts";
 import { Pool } from "./pool.ts";
 import { raycast } from "./raycast.ts";
 import { findTear, tearAtNeck, TEAR_COOLDOWN, updateStretch } from "./tearing.ts";
 import { Welds } from "./welds.ts";
 
 export { DEFAULT_GRAVITY, DEFAULT_MATERIAL } from "./material.ts";
+export type { Foreseen, Moment } from "./moment.ts";
 
-const SUBSTEP = 1 / 720;
+/** Seconds per substep. The solver only ever takes whole ones. */
+export const SUBSTEP = 1 / 720;
 const MAX_STEP = 1 / 30;
 /** Contacts are searched again after this many substeps, or twice as many when nothing moves fast. */
 const SPAN = 6;
@@ -38,11 +41,25 @@ const THUMP = 0.06;
 
 const AGAINST_NAMES = ["table", "jelly", "tool"] as const;
 
-export function createPhysics(): Physics {
+/** Physics whose state can go to another thread and back. */
+export interface Movable extends Physics {
+  /** Changes whenever anything but time changes the jelly: a grab, a cut, a push, a new body, another material. */
+  readonly revision: number;
+  /** Whether nothing touches the jelly now, so that its future is known. */
+  readonly untouched: boolean;
+  /** Asked before each step of `count` substeps of untouched jelly for the state after it. Null when it is not known. */
+  foresee: ((count: number) => Foreseen | null) | null;
+  /** The state now. `used` is the memory of a moment that nobody needs any more. */
+  save(used?: ArrayBuffer): Moment;
+  /** Takes the place of a world that has saved itself, with the same bodies, gravity and material. */
+  follow(bodies: readonly { readonly id: number; readonly shape: BodyShape }[], moment: Moment): void;
+}
+
+export function createPhysics(): Movable {
   return new World();
 }
 
-class World implements Physics {
+class World implements Movable {
   readonly bodies = new Map<number, Body>();
   /** The same bodies in pool order. */
   private list: Body[] = [];
@@ -69,12 +86,45 @@ class World implements Physics {
   private tears: TearEvent[] = [];
   private nextId = 1;
   private leftover = 0;
+  revision = 0;
+  foresee: Movable["foresee"] = null;
   private lastSettings = "";
   /** Pairs that touch or are welded, from the latest contact search. */
   private links: [Body, Body][] = [];
 
   get weldCount(): number {
     return this.welds.count;
+  }
+
+  get untouched(): boolean {
+    return this.welds.count === 0 && !this.grabs.any && this.tools.length === 0 && this.lastTools.length === 0;
+  }
+
+  save(used?: ArrayBuffer): Moment {
+    this.layOut();
+    return saveMoment(this.pool, this.list, this.contacts.travel, used);
+  }
+
+  follow(bodies: readonly { readonly id: number; readonly shape: BodyShape }[], moment: Moment): void {
+    if (bodies.length !== this.list.length || bodies.some(({ id }, i) => this.list[i].id !== id)) {
+      this.clear();
+      for (const { id, shape } of bodies) {
+        const body = new Body(id, shape);
+        this.bodies.set(id, body);
+        this.fresh.add(body);
+      }
+      this.layOut();
+    }
+    loadMoment(moment, this.pool, this.list, this.contacts.travel);
+    this.list.forEach((body) => this.publish(body));
+    if (this.settings !== this.lastSettings) this.pool.unpack();
+    this.lastSettings = this.settings;
+    this.impacts.length = 0;
+    this.leftover = 0;
+  }
+
+  private get settings(): string {
+    return `${this.gravity} ${this.material.firmness} ${this.material.damping}`;
   }
 
   addBody(shape: BodyShape, offset: Vec3, velocity: Vec3 = [0, 0, 0]): BodyState {
@@ -87,6 +137,7 @@ class World implements Physics {
     this.bodies.set(body.id, body);
     this.fresh.add(body);
     this.stale = true;
+    this.revision++;
     return body;
   }
 
@@ -99,6 +150,7 @@ class World implements Physics {
     this.welds.removeBody(body);
     this.grabs.removeBody(body);
     this.stale = true;
+    this.revision++;
   }
 
   clear(): void {
@@ -109,6 +161,7 @@ class World implements Physics {
     this.impacts.length = 0;
     this.fresh.clear();
     this.stale = true;
+    this.revision++;
   }
 
   restore(bodies: readonly BodyState[]): void {
@@ -159,6 +212,7 @@ class World implements Physics {
       this.fresh.add(piece);
     }
     this.stale = true;
+    this.revision++;
     const copiesOf = (node: number) => copies[node];
     this.welds.carryOver(source, copiesOf);
     this.grabs.carryOver(source, copiesOf);
@@ -195,6 +249,7 @@ class World implements Physics {
     if (!body || !point.every(Number.isFinite)) return 0;
     this.layOut();
     this.wakeAround(body);
+    this.revision++;
     return this.grabs.grab(this.pool, body, point, clamp(radius, 0, 10, 0));
   }
 
@@ -232,8 +287,12 @@ class World implements Physics {
     this.layOut();
     this.takePushes();
 
-    const settings = `${this.gravity} ${this.material.firmness} ${this.material.damping}`;
+    const { settings } = this;
     const changed = settings !== this.lastSettings;
+    const { untouched } = this;
+    if (changed || !untouched) this.revision++;
+    const next = this.foresee && untouched ? this.foresee(count) : null;
+    if (next) return this.adopt(next);
     if (changed) for (const body of this.list) body.wake();
     this.lastSettings = settings;
     this.findStanding();
@@ -267,6 +326,20 @@ class World implements Physics {
     this.finish(count * SUBSTEP, heard);
   }
 
+  /** Does what a step would do, with a result that is already there. */
+  private adopt(next: Foreseen): void {
+    const slept = this.list.filter((body) => body.asleep);
+    loadMoment(next, this.pool, this.list, this.contacts.travel);
+    for (const body of this.list) if (!body.asleep || !slept.includes(body)) this.publish(body);
+    this.impacts.push(...next.impacts);
+  }
+
+  private publish(body: Body): void {
+    const first = 3 * body.firstNode;
+    body.position.set(this.pool.x.subarray(first, first + 3 * body.nodeCount));
+    this.publishVelocity(body);
+  }
+
   drainTears(): TearEvent[] {
     return this.tears.splice(0);
   }
@@ -286,7 +359,9 @@ class World implements Physics {
         v[first + i] = body.velocity[i];
         pushed = true;
       }
-      if (pushed) this.wakeAround(body);
+      if (!pushed) continue;
+      this.wakeAround(body);
+      this.revision++;
     }
   }
 
@@ -363,9 +438,7 @@ class World implements Physics {
           body.tearCooldown = TEAR_COOLDOWN;
         }
       }
-      const first = 3 * body.firstNode;
-      body.position.set(pool.x.subarray(first, first + 3 * body.nodeCount));
-      this.publishVelocity(body);
+      this.publish(body);
     }
     // A half-cut body has a notch, where real jelly gives way well before an intact one would.
     const weldLimit = 1 + 0.6 * (limit - 1);
@@ -473,6 +546,7 @@ class World implements Physics {
       if (!hit) continue;
       this.publishVelocity(body);
       this.wakeAround(body);
+      this.revision++;
     }
   }
 
@@ -481,7 +555,9 @@ class World implements Physics {
       if (a.asleep) a.wake();
       if (b.asleep) b.wake();
     });
-    if (broken > 0) this.welds.rebuild(this.pool, this.list);
+    if (broken === 0) return 0;
+    this.welds.rebuild(this.pool, this.list);
+    this.revision++;
     return broken;
   }
 

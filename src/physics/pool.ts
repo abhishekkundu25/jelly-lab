@@ -305,6 +305,11 @@ export class Pool {
     return new Uint32Array(this.kernel.memory.buffer)[at];
   }
 
+  /** Has the cells packed again before the next sweep, as for another material. */
+  unpack(): void {
+    this.packed = null;
+  }
+
   /** Packs the cells of the bodies that are awake for the sweep. Cells of different bodies can share a pair. */
   packAwake(bodies: readonly Body[], stiffness: Stiffness, changed: boolean, dt: number): void {
     const awake = bodies.filter((body) => !body.asleep);
