@@ -12,10 +12,10 @@ uniform mat4 uViewProjection;
 vec2 poolUv(vec2 xz) { return (xz - uPoolFrame.xy) * uPoolFrame.zw; }
 float heightAt(vec2 xz) { return heightOf(textureLod(uPool, poolUv(xz), 0.0).x); }
 
-// Whether the maps say something about a place. At their border the light of what is beyond is missing.
+// Whether the maps say something about a place.
 bool nearPuddle(vec2 xz) {
-  vec2 uv = poolUv(xz), edge = 6.0 / vec2(textureSize(uPool, 0));
-  return uv == clamp(uv, edge, 1.0 - edge);
+  vec2 uv = poolUv(xz);
+  return uPoolTop > 0.0 && uv == clamp(uv, 0.0, 1.0) && textureLod(uPoolTops, uv, 0.0).x > 0.0;
 }
 
 vec3 dyeOf(vec2 xz) { return textureLod(uPoolDye, poolUv(xz), 0.0).rgb; }
@@ -81,7 +81,7 @@ vec3 cloudy(vec3 dye, float way, vec3 light) {
 vec3 stoneBy(vec2 xz, vec2 dx, vec2 dy, vec4 film, vec3 shaded, float keyLod) {
   vec3 fine = textureGrad(uStone, xz / STONE_SIZE, dx / STONE_SIZE, dy / STONE_SIZE).rgb;
   vec3 broad = textureLod(uStone, xz.yx / (STONE_SIZE * 2.7) + 0.37, 4.0).rgb;
-  vec3 light = textureLod(uPoolLight, poolUv(xz), 0.0).rgb;
+  vec3 light = nearPuddle(xz) ? textureLod(uPoolLight, poolUv(xz), 0.0).rgb : vec3(1.0);
   // Right beside the rim a part of the room is hidden.
   float hidden = textureLod(uPool, poolUv(xz), 0.0).x / RIM, open = hidden < 1.0 ? 1.0 - 0.45 * hidden : 1.0;
   vec3 albedo = fine * (0.60 + 0.2 * broad) * mix(vec3(1.0), 0.95 * exp(-0.07 * film.rgb), min(film.w, 1.0));

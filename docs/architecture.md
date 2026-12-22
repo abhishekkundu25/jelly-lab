@@ -34,7 +34,13 @@ A ray through jelly needs the mean colour along its way. The colours lie in eigh
 - Liquid in which nothing gets anywhere for half a second sleeps until a piece moves.
 - What touches the puddle goes over into it bit by bit, and so does a coat on a jelly that is too thin to run.
 
-`src/render/pool.ts` turns that grid into maps that cover just the puddles: a smooth depth with slopes, the colour, and the light that the surface bends onto the stone. The table shader follows rays to this surface at half size (`shaders/puddle.glsl`), which is what jelly and tools show of it. `shaders/liquid.frag.glsl` draws puddles and loose liquid once more at full size over the finished jelly, alike, so that they blend where they meet. A table without puddles uses a shader that knows nothing of them.
+`native/puddle` is the module for the table (`node native/puddle/build.mjs`):
+
+- It moves the liquid. Several steps become one when the puddle is calm.
+- It makes the chart: a piece of the grid around the puddles, smooth, lifted where loose liquid touches it and carried on below jelly. The chart stays as it is until the change would move a reflection by about a pixel, so `Puddle.version` stays too, and nothing is drawn. When the liquid gets slower than anybody would see, it rests.
+- It lists the tiles of the chart near liquid. Only there is the light drawn.
+
+`src/render/pool.ts` turns the chart into maps: a smooth depth with slopes, the colour, and the light that the surface bends onto the stone. The table shader follows rays to this surface at half size (`shaders/puddle.glsl`), which is what jelly and tools show of it. `shaders/liquid.frag.glsl` draws puddles and loose liquid once more at full size over the finished jelly, alike, so that they blend where they meet. A table without puddles uses a shader that knows nothing of them.
 
 `native/skin` is another small module (`node native/skin/build.mjs`), which makes a mesh of the particles for each picture. `src/render/skin.ts` calls it.
 
