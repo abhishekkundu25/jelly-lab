@@ -37,29 +37,27 @@ export interface Audio {
 }
 
 export function createAudio(): Audio {
-  const loops = renderLoops();
-  let ctx: AudioContext | null = null;
-  let synth: Synth | null = null;
-  let volume: GainNode | null = null;
+  // The first context of a page blocks it for about a tenth of a second, so it must exist before the first
+  // touch. The browser keeps it suspended until then.
+  const ctx = new AudioContext({ latencyHint: "interactive" });
+  const volume = new GainNode(ctx, { gain: 1 });
+  volume.connect(ctx.destination);
+  const synth = createSynth(ctx, volume, renderLoops());
+  let unlocked = false;
   let muted = false;
 
   const send = (event: (synth: Synth, time: number) => void) => {
-    if (ctx && synth && !muted) event(synth, ctx.currentTime);
+    if (unlocked && !muted) event(synth, ctx.currentTime);
   };
 
   return {
     unlock() {
-      if (!ctx) {
-        ctx = new AudioContext({ latencyHint: "interactive" });
-        volume = new GainNode(ctx, { gain: muted ? 0 : 1 });
-        volume.connect(ctx.destination);
-        synth = createSynth(ctx, volume, loops);
-      }
+      unlocked = true;
       if (ctx.state !== "running") void ctx.resume();
     },
     setMuted(value) {
       muted = value;
-      if (ctx && volume) volume.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, 0.02);
+      volume.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, 0.02);
     },
     impact: (speed, size, pan) => send((s, t) => s.impact(t, speed, size, pan)),
     poke: (strength, pan) => send((s, t) => s.poke(t, strength, pan)),
