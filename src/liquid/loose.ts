@@ -3,6 +3,7 @@ import { CORES } from "../geometry/core";
 import { MOULD_FIELDS } from "../geometry/fields";
 import { MODULE } from "../wasm/loose";
 import type { Thickness } from "./kinds";
+import { roomIn } from "./pocket";
 import { PUDDLE_HALF, type Puddle } from "./puddle";
 import type { Solid } from "./walls";
 
@@ -224,7 +225,7 @@ export class Loose {
         return pose === last ? 0 : ((i === j ? 1 : 0) - was) / took;
       }));
       const drift = last.place.toArray().map((p, k) => (pose === last ? 0 : (middle[k]! - p) / took));
-      this.solids.set([...middle, reach, ...rows, ...pose.middle.toArray(), ...turning, ...drift, this.mould(pocket.mould), !takes ? 0 : pocket.openings.length > 0 ? 1 : 2, sides, pocket.sides.length], at);
+      this.solids.set([...middle, reach, ...rows, ...pose.middle.toArray(), ...turning, ...drift, this.mould(pocket.mould), !takes ? 0 : pocket.openings.length > 0 && pocket.volume < roomIn(pocket) ? 1 : 2, sides, pocket.sides.length], at);
       for (const { normal, reach: far } of pocket.sides) this.sides.set([normal.x, normal.y, normal.z, far], 4 * sides++);
       near.push(number);
     });

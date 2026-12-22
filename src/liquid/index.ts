@@ -5,7 +5,7 @@ import { aboveSurface, copyAir, findSurface, levelAir, moveAir, type Surface } f
 import { Inside } from "./inside";
 import { thicknessOf, type Thickness } from "./kinds";
 import { GAP, Loose, MOST, PARTICLE } from "./loose";
-import { cubeAt, cubesOf, GRAIN, pocketTest, pointsIn, pointsOn, poseOf, SPECK, toRest, toWorld, type Opening, type Pocket, type Pose, type Side } from "./pocket";
+import { cubeAt, cubesOf, GRAIN, pocketTest, pointsIn, pointsOn, poseOf, roomIn, SPECK, toRest, toWorld, type Opening, type Pocket, type Pose, type Side } from "./pocket";
 import { Puddle, type PuddleShot } from "./puddle";
 import { depthIn, speedAt, type Solid } from "./walls";
 
@@ -29,10 +29,15 @@ const CALM = 2e-4;
 const WEIGHT = 0.5;
 /** A blow makes no more particles than this. */
 const MOST_SPLASH = 600;
-/** An opening pours in earnest when this much would have run out. Less only sloshes at the rim. */
+/** An opening pours when this much would have run out. Less only sloshes at the rim. */
 const SPILL = 3 * PARTICLE;
-/** Liquid only trickles while there is no room for it as particles of at most this volume. */
-const COARSEST = 1.4 * PARTICLE;
+/** All of the liquid comes loose when more than this stands above the rim. Less runs over it bit by bit, which costs far less but makes strings. */
+const MUCH = 100 * PARTICLE;
+/**
+ * The volume in one place when a pocket becomes particles, and the most it may be while there is little room for more of
+ * them. `Loose.add` would divide 1.5 particles in one place into two on top of each other, which burst apart.
+ */
+const HEAVY = 1.2 * PARTICLE, HEAVIEST = 1.4 * PARTICLE;
 /** Seconds in which particles replace a level in the picture, and the other way round. */
 const HAND_OVER = 0.1, HAND_BACK = 0.4;
 /** Particles in a cup lie still when their middle and their volume have stayed this near to the mean of the last `LATELY` seconds for so long. */
@@ -255,7 +260,8 @@ export class Liquids {
   burst(id: number, share: number, force: number): void {
     const one = this.held.get(id);
     if (!one) return;
-    const { pocket, view: { pose } } = one, volume = share * pocket.volume;
+    // More than there is room for would seem to go through the jelly, but from a machine all of it has to come out.
+    const { pocket, view: { pose } } = one, volume = share === 1 ? pocket.volume : Math.min(share * pocket.volume, 0.9 * (MOST - this.loose.count) * PARTICLE);
     if (share === 1) one.takes = false, (one.within = 0), (one.emptied = true);
     if (volume <= 0) return;
     pocket.volume -= volume;
@@ -393,7 +399,10 @@ export class Liquids {
   }
 
   private look(pocket: Pocket, pose: Pose, sorted: Float32Array): PocketView {
-    return { pose, surface: findSurface(pocket, pose, sorted), full: Math.min(1, pocket.volume / SPECK / sorted.length), inside: null };
+    const surface = findSurface(pocket, pose, sorted), over = pocket.volume - SPECK * sorted.length;
+    // What does not fit stands above the opening, and runs off.
+    const wide = over > 0 ? pocket.openings.reduce((sum, { points }) => sum + (points.length / 3) * GRAIN ** 2, 0) : 0;
+    return { pose, surface: wide > 0 ? { ...surface, height: surface.height + over / wide } : surface, full: Math.min(1, pocket.volume / SPECK / sorted.length), inside: null };
   }
 
   /** Moves the pocket with its piece, and the air in it. */
@@ -440,7 +449,7 @@ export class Liquids {
   }
 
   /** How far the surface stands above each point of an opening, all of it together, and where that is most. */
-  private pressAt({ view: { surface, pose } }: Held, { points }: Opening): { press: number; at: THREE.Vector3 } {
+  private pressAt({ view: { surface, pose } }: Held, { points }: Opening): { press: number; deepest: number; at: THREE.Vector3 } {
     const p = new THREE.Vector3(), at = new THREE.Vector3();
     let press = 0, most = 0;
     for (let i = 0; i < points.length; i += 3) {
@@ -449,19 +458,19 @@ export class Liquids {
       press += deep;
       if (deep > most) most = deep, at.copy(p).add(pose.place);
     }
-    return { press, at };
+    return { press, deepest: most, at };
   }
 
   /** Lets liquid from one half into the other while they touch, and lets all of it loose once it can get out. */
   private leak(id: number, one: Held, dt: number, gravity: number): void {
     const { pocket } = one, { pour } = thicknessOf(pocket.liquid);
-    let rate = 0, from: THREE.Vector3 | null = null, twin: Held | null = null, most = 0;
+    let rate = 0, from: THREE.Vector3 | null = null, twin: Held | null = null, most = 0, deep = 0;
     for (const opening of pocket.openings) {
-      const { press, at } = this.pressAt(one, opening);
+      const { press, deepest, at } = this.pressAt(one, opening);
       if (press === 0) continue;
       const { gap, other } = this.across(id, opening, one.pose), flow = pour * press * GRAIN ** 2;
       if (gravity > 0 && other?.takes && gap < JOINED) {
-        const above = levelAt(one, at) - levelAt(other, at), room = (other.pocket.points.length / 3) * SPECK * 0.97 - other.pocket.volume;
+        const above = levelAt(one, at) - levelAt(other, at), room = roomIn(other.pocket) - other.pocket.volume;
         const over = Math.min(4 * flow * dt, room, above * 0.1 * pocket.volume);
         if (over > 1e-6) {
           pocket.volume -= over;
@@ -474,13 +483,16 @@ export class Liquids {
       rate += open;
       if (open <= most) continue;
       most = open;
+      deep = deepest;
       from = at.addScaledVector(outward(opening, one.pose), GAP);
       twin = other;
     }
     one.due = rate > 0 ? one.due + rate * dt : 0;
     if (!from || one.due < SPILL) return;
-    if (!this.spill(one, twin)) {
+    if ((gravity > 0 && this.standsAbove(one, deep) < MUCH) || !this.spill(one, twin)) {
       const volume = Math.min(one.due, pocket.volume);
+      // It waits. On the table, where `release` would put it, it would seem to have gone through the jelly.
+      if (this.loose.count + volume / PARTICLE + 1 > MOST) return;
       pocket.volume -= volume;
       one.due = 0;
       this.release(this.names.indexOf(pocket.liquid), volume, from, speedAt(from, one));
@@ -488,31 +500,46 @@ export class Liquids {
     this.onGush?.(from, Math.min(1, 5 * rate));
   }
 
+  /** How much liquid there is in the uppermost layer of a pocket. */
+  private standsAbove({ pocket: { points }, view: { surface, pose } }: Held, layer: number): number {
+    const p = new THREE.Vector3();
+    let count = 0;
+    for (let i = 0; i < points.length; i += 3) {
+      const above = aboveSurface(surface, toWorld(pose, points[i]!, points[i + 1]!, points[i + 2]!, p).sub(pose.place));
+      if (above <= 0 && above > -layer) count++;
+    }
+    return count * SPECK;
+  }
+
   /** Turns all liquid in a pocket into particles that lie where it is. Returns whether there was room for them. */
   private spill(one: Held, twin: Held | null): boolean {
     const { pocket, pose, last, view: { surface } } = one, { points, volume, mould, sides } = pocket;
-    const room = Math.min(volume / PARTICLE, MOST - this.loose.count);
-    if (room < 1 || volume / room > COARSEST) return false;
+    const room = MOST - this.loose.count, wanted = Math.min(volume / HEAVY, room);
+    if (room < 1 || volume / wanted > HEAVIEST) return false;
 
     const field = coreField(CORES[mould]), grain = (x: number, y: number, z: number) => cubeAt(x + 1.2, y, z + 1.2, GRAIN);
-    const own = new Set<number>(), box = new THREE.Box3().setFromArray(points), p = new THREE.Vector3();
-    for (let i = 0; i < points.length; i += 3) own.add(grain(points[i]!, points[i + 1]!, points[i + 2]!));
+    // The pocket goes on a little beyond the cubes that have a point.
+    const own = new Set<number>(), box = new THREE.Box3().setFromArray(points).expandByScalar(GRAIN), p = new THREE.Vector3();
+    for (let i = 0; i < points.length; i += 3)
+      for (let k = 0; k < 27; k++) own.add(grain(points[i]! + GRAIN * ((k % 3) - 1), points[i + 1]! + GRAIN * ((Math.floor(k / 3) % 3) - 1), points[i + 2]! + GRAIN * (Math.floor(k / 9) - 1)));
     let found: number[] = [];
-    for (let far = Math.cbrt(volume / Math.max(1, room)), tries = 0; tries < 6; tries++) {
-      found = [];
-      const edge = 0.3 * far;
+    for (let far = Math.cbrt(volume / wanted), tries = 0; tries < 8; tries++) {
+      const places: number[] = [], edge = 0.3 * far;
       for (let x = box.min.x; x <= box.max.x; x += far)
         for (let y = box.min.y; y <= box.max.y; y += far)
           for (let z = box.min.z; z <= box.max.z; z += far) {
             if (!own.has(grain(x, y, z)) || field(x, y, z) > -edge || sides.some(({ normal: n, reach }) => n.x * x + n.y * y + n.z * z > reach - edge)) continue;
-            if (aboveSurface(surface, toWorld(pose, x, y, z, p).sub(pose.place)) < -edge) found.push(x, y, z);
+            if (aboveSurface(surface, toWorld(pose, x, y, z, p).sub(pose.place)) < -edge) places.push(x, y, z);
           }
-      if (found.length / 3 <= Math.max(1, room)) break;
-      far *= 1.02 * Math.cbrt(found.length / 3 / room);
+      const count = places.length / 3;
+      if (count <= wanted && places.length > found.length) found = places;
+      if (count <= wanted && count > 0.93 * wanted) break;
+      far *= Math.cbrt(Math.max(0.5, count / (0.97 * wanted)));
     }
     // A last drop may lie between all of these.
     if (found.length === 0) found = [...pocket.openings[0]!.middle];
     const count = found.length / 3, kind = this.names.indexOf(pocket.liquid);
+    if (volume / count > HEAVIEST && 2 * volume > room * PARTICLE) return false;
     // Both halves of a jelly had the same liquid, which goes on as it was while they part.
     const drift = new THREE.Vector3();
     if (twin?.speed && one.speed) drift.copy(twin.speed).sub(one.speed).multiplyScalar(0.5);
@@ -619,7 +646,7 @@ export class Liquids {
 
   /** Whether what is in an open pocket would stay in it with a level. */
   private holds(id: number, one: Held): boolean {
-    const { pocket, pose, sorted, within } = one, view = this.look({ ...pocket, volume: within, air: levelAir() }, pose, sorted);
+    const { pocket, pose, sorted, within } = one, level = Math.min(within, roomIn(pocket)), view = this.look({ ...pocket, volume: level, air: levelAir() }, pose, sorted);
     return pocket.openings.every((opening) => this.across(id, opening, pose).gap < SHUT || this.pressAt({ ...one, view }, opening).press === 0);
   }
 

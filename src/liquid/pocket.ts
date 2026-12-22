@@ -141,6 +141,9 @@ export interface Pocket {
   readonly air: Air;
 }
 
+/** The most liquid that a pocket takes in. */
+export const roomIn = ({ points }: Pocket): number => (0.97 * SPECK * points.length) / 3;
+
 /** The cubes of the lattice that a body fills, which tells to which piece a point belongs. */
 export function cubesOf({ shape: { lattice } }: Pick<BodyState, "shape">): Set<number> {
   const { cells, nodeRest, cellSize } = lattice, cubes = new Set<number>();
