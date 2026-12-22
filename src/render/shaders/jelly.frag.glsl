@@ -414,6 +414,15 @@ vec3 withPocket(vec3 inner, vec3 origin, vec3 dir, vec3 a, vec3 b, float len, Po
     vec3 level = airNormal(core, mix(a, b, crossing / len));
     float down = -dot(dir, level), shine = fresnel(abs(down), down > 0.0 ? 1.33 : 1.0 / 1.33);
     vec3 above = min(surroundings(origin + dir * crossing, reflect(dir, level), 1.0), vec3(3.0));
+    if (pocket.over < 0.0 && pocket.second < pocket.leave) {
+      // The light in a bubble has come through the liquid around it, and that glows as well.
+      int liquid = LIQUID(core);
+      vec3 thick = exp(-(uAbsorb[liquid] + 0.6 * uScatter[liquid]) * (crossing - pocket.enter + 0.2));
+      above = above * thick + 0.8 * uScatter[liquid] / (uAbsorb[liquid] + uScatter[liquid]) * (1.0 - thick);
+      // Its far side mirrors a little too, against the light.
+      vec3 behind = -airNormal(core, mix(a, b, pocket.second / len));
+      inner += veil * thick * fresnel(max(-dot(dir, behind), 0.0), 1.33) * min(surroundings(origin + dir * pocket.second, reflect(dir, behind), 1.0), vec3(4.0));
+    }
     inner = mix(inner, above * veil + glow, 0.85 * shine);
   }
   // The liquid climbs a little where it meets the wall.

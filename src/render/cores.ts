@@ -11,30 +11,14 @@ export const MOST_CORES = 15;
 export const MOST_MOULDS = 3;
 /** Corners of the grids of all open pockets together. A block of uniforms is sure to hold this many bytes. */
 const MOST_CORNERS = 16384;
+/** They are sent in parts of this many bytes. */
+const PART = 4096;
 
 interface Slot {
   readonly slot: number;
   readonly form: number;
   readonly grain: Grain;
   readonly medium: number;
-}
-
-/** 64 bytes of a block of uniforms, for which three.js takes them as a matrix. It only sends them again after a change. */
-class Chunk {
-  readonly isMatrix4 = true;
-  constructor(private readonly words: Uint32Array, public version = 0) {}
-  clone(): Chunk {
-    return new Chunk(this.words, this.version);
-  }
-  copy({ version }: Chunk): void {
-    this.version = version;
-  }
-  equals({ version }: Chunk): boolean {
-    return this.version === version;
-  }
-  toArray(out: Uint32Array, at: number): void {
-    out.set(this.words, at);
-  }
 }
 
 const zeros = () => new THREE.Matrix4().set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -46,7 +30,7 @@ export class Cores {
   /** What is in the open ones, see core.glsl. A texture would be one more than a phone has. */
   readonly shares = new THREE.UniformsGroup().setName("Shares");
   private readonly corners = new Uint8Array(MOST_CORNERS);
-  private readonly chunks = Array.from({ length: MOST_CORNERS / 64 }, (_, i) => new Chunk(new Uint32Array(this.corners.buffer, 64 * i, 16)));
+  private readonly parts = Array.from({ length: MOST_CORNERS / PART }, (_, i) => Object.assign(new THREE.Uniform(new Uint32Array(this.corners.buffer, PART * i, PART / 4)), { type: "uint" }));
   /** Two for each form: the places of its blobs, and their radii. */
   private readonly forms = Array.from({ length: 2 * MOST_MOULDS }, zeros);
   /** Two for each slot, see pockets.glsl. */
@@ -56,7 +40,7 @@ export class Cores {
 
   constructor() {
     for (const matrix of [...this.forms, ...this.states]) this.block.add(new THREE.Uniform(matrix));
-    for (const chunk of this.chunks) this.shares.add(Object.assign(new THREE.Uniform(chunk), { type: "uint" }));
+    for (const part of this.parts) this.shares.add(part);
   }
 
   /** Returns the number of the pocket, from 1 on, or 0 when there is no place for it. */
@@ -131,6 +115,7 @@ export class Cores {
       air[12] = size[1];
       air[13] = size[2];
     }
-    for (let i = 0; 64 * i < used; i++) this.chunks[i]!.version++;
+    // three.js sends what is in this list with every draw. It has seen all of them when it compiled the shader.
+    this.shares.uniforms = this.parts.slice(0, Math.ceil(used / PART));
   }
 }

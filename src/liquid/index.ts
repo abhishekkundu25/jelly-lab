@@ -29,10 +29,14 @@ const SPILL = 3 * PARTICLE;
 const COARSEST = 4 * PARTICLE;
 /** Seconds in which particles replace a level in the picture, and the other way round. */
 const HAND_OVER = 0.1, HAND_BACK = 0.4;
-/** Particles in a cup lie still when their middle moves slower than this, and no larger part of them leaves in a second, for so long. */
-const SLOW = 0.03, DRIP = 0.05, WAIT = 0.4;
-/** Particles as near as this to an opening show outside it, or would show inside. */
-const LIP = 0.16;
+/** Particles in a cup lie still when their middle and their volume have stayed this near to the mean of the last `LATELY` seconds for so long. */
+const NEAR = 0.006, SAME = 0.02, LATELY = 0.25, WAIT = 0.4;
+/** Loose liquid sleeps when no particle has gone farther than this in `NAP` seconds, as a pool in a hollow does. */
+const CREEP = 0.01, NAP = 0.5;
+/** The mesh of what stands out of an opening reaches around particles outside it up to here, and those inside up to there. */
+const OUTSIDE = 0.16, INSIDE = 0.075;
+/** It begins this far in front of the cut, or the two would shine through each other. */
+const CLEAR = 0.02;
 
 /** What to show of the liquid in one piece. */
 export interface PocketView {
@@ -76,11 +80,13 @@ interface Held extends Solid {
   inside: Inside | null;
   /** How much the particles count in the picture, 0 to 1. */
   mix: number;
-  /** The volume of the particles in it and their middle, now and in the last step, and for how long both have hardly changed. */
+  /** The volume of the particles in it and their middle, now and as a running mean, and for how long both have hardly changed. */
   within: number;
   readonly middle: THREE.Vector3;
-  readonly was: { within: number; readonly middle: THREE.Vector3 };
+  readonly mean: { within: number; readonly middle: THREE.Vector3 };
   calm: number;
+  /** A blow has thrown all of it out. */
+  emptied: boolean;
 }
 
 /** Tells that liquid has begun to run out. `strength` is 0 to 1. */
@@ -103,6 +109,10 @@ export class Liquids {
   private readonly held = new Map<number, Held>();
   /** Pieces that are gone, with particles in them that go as well. */
   private leaving: Solid[] = [];
+  /** Whether loose liquid lies still, and where it was when that was last looked at, `awake` seconds ago. */
+  private asleep = false;
+  private awake = 0;
+  private lay = new Float32Array(0);
   private cuts = 0;
   private seed = 1;
   private readonly shownWall = new Float32Array(4 * MOST);
@@ -129,12 +139,13 @@ export class Liquids {
     this.hold(state, { mould, liquid, points, openings: [], sides: [], volume: (FULL * points.length * SPECK) / 3, air: levelAir() }, true);
   }
 
-  /** The liquid went with the piece. */
+  /** The liquid went with the piece, unless all of it was thrown out before. */
   remove(id: number): void {
     const one = this.held.get(id);
     if (!one) return;
-    if (!one.takes && one.within > 0) this.leaving.push({ ...one, takes: true });
+    if (!one.takes && !one.emptied && one.within > 0) this.leaving.push({ ...one, takes: true });
     this.held.delete(id);
+    this.asleep = false;
     this.version++;
   }
 
@@ -158,7 +169,7 @@ export class Liquids {
   }
 
   get moves(): boolean {
-    return this.puddle.moves || this.loose.count > 0 || [...this.held.values()].some(({ still }) => !still);
+    return this.puddle.moves || (this.loose.count > 0 && !this.asleep) || [...this.held.values()].some(({ still }) => !still);
   }
 
   /** The particles for the skin. Of those in a pocket it shows only what stands out of the opening. */
@@ -231,7 +242,7 @@ export class Liquids {
     const one = this.held.get(id);
     if (!one) return;
     const { pocket, view: { pose } } = one, volume = share * pocket.volume;
-    if (share === 1) one.takes = false, (one.within = 0);
+    if (share === 1) one.takes = false, (one.within = 0), (one.emptied = true);
     if (volume <= 0) return;
     pocket.volume -= volume;
     const count = Math.min(Math.ceil(volume / PARTICLE), MOST_SPLASH, MOST - this.loose.count), kind = this.names.indexOf(pocket.liquid);
@@ -260,7 +271,8 @@ export class Liquids {
       if (one) this.follow(one, state, dt, gravity);
     }
     for (const [id, one] of this.held) if (one.takes && one.pocket.volume > 0) this.leak(id, one, dt, gravity);
-    if (this.loose.count > 0) {
+    this.nap(dt, gravity);
+    if (this.loose.count > 0 && !this.asleep) {
       const solids = [...this.held.values(), ...this.leaving];
       this.loose.step(dt, WEIGHT * gravity, solids, this.puddle).forEach((volume, i) => {
         if (volume > 0) solids[i]!.pocket.volume += volume;
@@ -268,7 +280,7 @@ export class Liquids {
       this.version++;
     }
     this.leaving = [];
-    this.survey();
+    if (!this.asleep) this.survey();
     for (const [id, one] of this.held) this.settle(id, one, dt, gravity);
     if (!this.puddle.moves) return;
     this.puddle.unblock();
@@ -276,6 +288,17 @@ export class Liquids {
     const { version } = this.puddle;
     this.puddle.update(dt);
     if (this.puddle.version !== version) this.version++;
+  }
+
+  /** Lets loose liquid sleep when it has come to rest, and wakes it when anything around it moves. */
+  private nap(dt: number, gravity: number): void {
+    const { count, place } = this.loose;
+    if (gravity === 0 || 3 * count !== this.lay.length || [...this.held.values()].some(({ still }) => !still)) this.asleep = false;
+    if (this.asleep || (this.awake += dt) < NAP) return;
+    const now = place.slice(0, 3 * count), { lay } = this;
+    this.asleep = gravity > 0 && now.length === lay.length && now.every((x, i) => Math.abs(x - lay[i]!) < CREEP);
+    this.awake = 0;
+    this.lay = now;
   }
 
   save(): LiquidShot {
@@ -289,6 +312,7 @@ export class Liquids {
     const before = new Map(this.held);
     this.held.clear();
     this.leaving = [];
+    this.asleep = false;
     this.loose.load(loose);
     this.puddle.load(puddle);
     for (const state of bodies) {
@@ -313,7 +337,7 @@ export class Liquids {
     for (let i = 0; i < nodeRest.length; i += 3) reach = Math.max(reach, Math.hypot(nodeRest[i]! - x, nodeRest[i + 1]! - y, nodeRest[i + 2]! - z));
     const one: Held = {
       pocket, sorted, view, seen: view, pose, last: pose, took: 1, reach: 1.1 * reach + GAP, speed: null, still: false, shown: pocket.volume, takes,
-      due: 0, inside: null, mix: takes ? 0 : 1, within: 0, middle: new THREE.Vector3(), was: { within: 0, middle: new THREE.Vector3() }, calm: 0,
+      due: 0, inside: null, mix: takes ? 0 : 1, within: 0, middle: new THREE.Vector3(), mean: { within: 0, middle: new THREE.Vector3() }, calm: 0, emptied: false,
     };
     this.held.set(state.id, one);
     this.version++;
@@ -335,7 +359,8 @@ export class Liquids {
     const speed = pose.place.clone().sub(before.pose.place).divideScalar(dt), change = speed.clone().sub(one.speed ?? speed);
     one.speed = speed;
     if (!one.takes) {
-      one.still = false;
+      // Not before settle() had the time to find out whether it is a cup.
+      one.still = !moved && one.calm >= WAIT;
       return;
     }
     const wasStill = one.still && !moved && pocket.volume === one.shown;
@@ -473,19 +498,19 @@ export class Liquids {
           const d = (plane.normal.dot(p) - plane.far) / plane.long;
           if (d > off) off = d, nearest = plane;
         }
-        if (off > LIP) continue;
+        if (off > OUTSIDE) continue;
         const inside = off <= 0 && sides.every(({ normal, reach: far }) => normal.dot(p) < far + 1e-4);
         if (inside) {
           one.within += volume[i]!;
           middle.addScaledVector(here, volume[i]!);
-          if (off < -LIP) {
+          if (off < -INSIDE) {
             shownVolume[i] = 0;
             continue;
           }
         }
         if (nearest && (inside || off > 0)) {
           const { across: { x, y, z } } = nearest;
-          shownWall.set([x, y, z, x * here.x + y * here.y + z * here.z - off], 4 * i);
+          shownWall.set([x, y, z, x * here.x + y * here.y + z * here.z - off + CLEAR], 4 * i);
         }
       }
       if (one.within > 0) middle.divideScalar(one.within);
@@ -497,6 +522,7 @@ export class Liquids {
     const { pocket, pose } = one;
     if (one.takes) {
       if (one.shown !== pocket.volume) this.refresh(one), (one.still = false);
+      one.within = 0;
       if (!one.inside) return;
       one.mix -= dt / HAND_BACK;
       if (one.mix > 0) one.inside.fade(pose, one.view.surface, one.mix);
@@ -508,11 +534,11 @@ export class Liquids {
     }
     one.mix = Math.min(1, one.mix + dt / HAND_OVER);
     this.showInside(one);
-    const { within, middle, was } = one, moved = middle.distanceTo(was.middle), gone = Math.abs(within - was.within);
-    const rests = moved < SLOW * dt && gone <= DRIP * dt * Math.max(within, PARTICLE);
+    const { within, middle, mean } = one, rests = middle.distanceTo(mean.middle) < NEAR && Math.abs(within - mean.within) <= SAME * Math.max(within, PARTICLE);
     one.calm = gravity > 0 && rests ? one.calm + dt : 0;
-    was.within = within;
-    was.middle.copy(middle);
+    const part = 1 - Math.exp(-dt / LATELY);
+    mean.within += part * (within - mean.within);
+    mean.middle.lerp(middle, part);
     if (one.calm < WAIT || !this.holds(id, one)) return;
     // The next step finds them in a pocket that takes them in.
     one.takes = true;

@@ -14,7 +14,7 @@ const DENT = 0.3, DEEPEST = 0.6;
 const FAR = 1.5;
 /** How fast the liquid slows a bubble down, for a damping ratio of 1, and how strongly the wall pushes one back. */
 const RUB = 100, WALL = 150;
-const FASTEST = 6;
+const FASTEST = 3.5;
 /** The slowest wobble of a bubble, in radians per second, and how much a wall that it touches flattens it. */
 const WOBBLE = 22, PRESSED = 1.1;
 /** A bubble is never longer than this in any direction. */
