@@ -7,9 +7,14 @@ export const LEVELS: readonly Level[] = [
   // Steps are longer than a frame of 17 ms, as Safari tells the time in whole ones.
   { scale: 1.6, pace: 2.1, most: 1600 },
   { scale: 1.8, pace: 2.1, most: 1100 },
+  // Still larger ones make lumps and leave holes, and save little, as much of the time does not depend on their number.
+  { scale: 2, pace: 2.1, most: 800 },
 ];
-/** Milliseconds that loose liquid and its surface may take of a frame of 1/60 s. */
-const BUDGET = 11;
+/**
+ * Milliseconds that loose liquid and its surface may take of a frame of 1/60 s with the smallest particles. A device that
+ * needs more is a slow one, on which all the rest takes longer too, so there they get less.
+ */
+const BUDGET = 12, SLOW_BUDGET = 7;
 /** Going back to smaller particles needs some room, or it would go to and fro. */
 const ROOM = 0.8, SLACK = 1.1;
 /** Half of a pocket has to be this many particles deep, or a fast piece throws them through its jelly. */
@@ -18,12 +23,17 @@ const DEEP = 2;
 const ENOUGH = 250;
 /** How much of what was known before still counts after another frame. */
 const KEEP = 0.98;
-/** Steps of the hidden pour, of which the first are slower than later ones as the browser still compiles them. */
-const TRIALS = 24, WARM_UP = 8;
+/**
+ * Steps of the hidden pour. The first are slower than later ones as the browser still compiles them. The rest are taken in
+ * rounds, of which the fastest counts, since something else can keep the machine busy for a moment.
+ */
+const WARM_UP = 8, ROUND = 8, TRIALS = WARM_UP + 4 * ROUND;
 /** A particle costs this many times as much in a real pour, with walls around it and its surface. */
-const REAL = 4;
+const REAL = 4.2;
 /** For how many particles of a real pour the hidden one counts. */
 const TRUST = 10_000;
+/** As long as only the hidden pour tells, a device has to be slower than it must be by this much to lose the smallest particles. */
+const DOUBT = 1.5;
 
 /**
  * Chooses how large the particles of loose liquid are, so that a slow device can keep up. Their size stays while there
@@ -44,6 +54,9 @@ export class Thermostat {
   private canGrow = true;
   private trials = 0;
   private tried = 0;
+  /** Whether a real pour has told something. */
+  private isSure = false;
+  private fastest = Infinity;
 
   /** Milliseconds for a thousand particles in a frame, or 0 as long as nobody knows. */
   get price(): number {
@@ -57,16 +70,21 @@ export class Thermostat {
 
   /** Says how long a step of the hidden pour took. Some browsers tell only whole milliseconds, so it needs many. */
   tryOut(ms: number, count: number): void {
-    if (++this.trials > WARM_UP) this.tried += ms;
+    if (++this.trials <= WARM_UP) return;
+    this.tried += ms;
+    if ((this.trials - WARM_UP) % ROUND > 0) return;
+    this.fastest = Math.min(this.fastest, this.tried / ROUND);
+    this.tried = 0;
     if (this.tries) return;
     this.particles += TRUST;
-    this.spent += (TRUST * REAL * this.tried) / (count * (TRIALS - WARM_UP));
+    this.spent += (TRUST * REAL * this.fastest) / count;
   }
 
   /** Says how long a step with moving liquid took. A late frame has more to do, for which it is not to blame. */
   solved(ms: number, count: number, dt: number): void {
     Object.assign(this, { solving: ms, drawing: 0, count });
     if (count < ENOUGH) return;
+    this.isSure = true;
     this.spent = KEEP * this.spent + ms / Math.max(1, 60 * dt);
     this.particles = KEEP * this.particles + count;
   }
@@ -91,7 +109,7 @@ export class Thermostat {
     const { scale: now } = this.level;
     const fits = (level: Level) => {
       const count = Math.min(volume / (HEAVY * particleOf(level)), level.most);
-      return (count * this.price) / 1000 <= BUDGET * (level.scale < now ? ROOM : level.scale === now ? SLACK : 1);
+      return (count * this.price) / 1000 <= (level === FINEST ? BUDGET * (this.isSure ? 1 : DOUBT) : SLOW_BUDGET) * (level.scale < now ? ROOM : level.scale === now ? SLACK : 1);
     };
     this.level = some.find(fits) ?? last;
     this.canGrow = this.level !== last;

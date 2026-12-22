@@ -36,8 +36,8 @@ describe("the thermostat", () => {
   });
 
   test("makes particles larger the slower a device is, and smaller ones for less liquid", () => {
-    const scales = [0.3, 0.6, 1.3, 2.5].map((ms) => after(ms).choose(VOLUME, RADIUS).scale);
-    expect(scales).toEqual(LEVELS.map(({ scale }) => scale));
+    const scales = [0.3, 1, 1.2, 2.5].map((ms) => after(ms).choose(VOLUME, RADIUS).scale);
+    expect(scales).toEqual([1, 1.6, 1.8, 2]);
     expect(after(1.3).choose(0.2 * VOLUME, RADIUS)).toBe(FINEST);
   });
 
@@ -51,6 +51,19 @@ describe("the thermostat", () => {
     for (let i = 0, t = 0; thermostat.tries; i++, t += 16.67) thermostat.tryOut(Math.floor(t + 1.3) - Math.floor(t), 512);
     expect(thermostat.price).toBeGreaterThan(8);
     expect(thermostat.price).toBeLessThan(13);
+  });
+
+  test("gives up the smallest particles for a small reason only after a real pour", () => {
+    const thermostat = after(0.5);
+    expect(thermostat.choose(VOLUME, RADIUS)).toBe(FINEST);
+    for (let i = 0; i < 3; i++) pour(thermostat, 4.4);
+    expect(thermostat.choose(VOLUME, RADIUS).scale).toBe(1.3);
+  });
+
+  test("is not misled when the machine is busy with something else for a moment", () => {
+    const thermostat = new Thermostat();
+    for (let i = 0; thermostat.tries; i++) thermostat.tryOut(i > 12 && i < 25 ? 2 : 0.3, 512);
+    expect(thermostat.choose(VOLUME, RADIUS)).toBe(FINEST);
   });
 
   test("is corrected by a real pour, and does not go to and fro", () => {

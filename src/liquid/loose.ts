@@ -233,14 +233,18 @@ export class Loose {
   /** Moves so many particles that nobody sees, while there are no others. Returns how many milliseconds that took. */
   rehearse(count: number, weight: number, puddle: Puddle): number {
     const wide = Math.ceil(Math.cbrt(count)), { gap, particle, seed } = this;
+    let start = 0;
     for (let i = 0; i < count; i++) {
       const x = (i % wide) * gap, y = (Math.floor(i / wide) % wide) * gap, z = Math.floor(i / wide ** 2) * gap;
       // Turns and shears, so that thickness has something to do.
       this.add(0, particle, x, 1 + y, z, 6 * y, -3 * x, 2 * y);
     }
     this.seed = seed;
-    const start = performance.now();
-    this.step(1 / 60, weight, [], puddle);
+    // The first step wakes the processor up, and would seem slow.
+    for (let i = 0; i < 2; i++) {
+      start = performance.now();
+      this.step(1 / 60, weight, [], puddle);
+    }
     const took = performance.now() - start;
     this.clear();
     return took;
