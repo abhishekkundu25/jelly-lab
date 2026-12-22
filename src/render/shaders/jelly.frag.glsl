@@ -227,7 +227,12 @@ vec3 lightInside(vec3 p, vec3 extinction, float phase) {
   float entering = near.w > 0.0 ? smoothstep(-0.05, 0.6, dot(near.xyz, uToKey)) : 1.0;
   vec3 key = KEY_COLOR * phase * mix(0.25, 1.0, entering) * exp(-extinction * depth);
   vec3 bounce = 0.55 * KEY * keyAt(p.xz, 2.5) * exp(-extinction * max(p.y, 0.0) * 1.3);
-  return key + 0.5 * bounce;
+  vec3 glow = vec3(0.0);
+  for (int i = 0; i < GLOWS; i++) {
+    vec3 to = uGlowAt[i] - p;
+    glow += uGlow[i] / (dot(to, to) + 0.15);
+  }
+  return key + 0.5 * bounce + 0.35 * glow;
 }
 
 struct Medium {

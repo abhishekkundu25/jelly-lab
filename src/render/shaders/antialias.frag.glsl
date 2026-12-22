@@ -1,6 +1,7 @@
 in vec2 vUv;
 out vec4 outColor;
 uniform sampler2D uSource;
+uniform float uPower; // of the time stone
 
 float lumaAt(vec2 uv) { return textureLod(uSource, uv, 0.0).a; }
 
@@ -51,6 +52,12 @@ vec3 smoothEdge(vec2 uv, vec2 t) {
 
 void main() {
   vec3 c = smoothEdge(vUv, 1.0 / vec2(textureSize(uSource, 0)));
+  vec2 outward = vUv - 0.5;
+  vec2 split = outward * dot(outward, outward) * 0.022 * uPower;
+  if (uPower > 0.0) {
+    c.r = textureLod(uSource, vUv - split, 0.0).r;
+    c.b = textureLod(uSource, vUv + split, 0.0).b;
+  }
   float grain = interleavedNoise(gl_FragCoord.xy) + interleavedNoise(gl_FragCoord.yx + 47.0) - 1.0;
   outColor = vec4(c + grain / 255.0, 1.0);
 }

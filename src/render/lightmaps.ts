@@ -15,9 +15,6 @@ import ambientFragment from "./shaders/ambient.frag.glsl?raw";
 import dryFragment from "./shaders/dry.frag.glsl?raw";
 import ambientMixFragment from "./shaders/ambientmix.frag.glsl?raw";
 
-const KEY_SIZE = 1024;
-const PHOTON_GRID = 640;
-const SOFT_PHOTON_GRID = 160;
 const AMBIENT_SIZE = 256;
 const WET_SIZE = 768;
 const WET_HALF = 7.5;
@@ -27,6 +24,14 @@ const TIGHT_BLUR = 0.055;
 const WIDE_BLUR = 0.42;
 /** Table area covered by the light maps never shrinks below this half size. */
 const MIN_HALF = 2;
+
+export interface LightDetail {
+  /** Texels across the maps of the direct light. */
+  map: number;
+  /** Photons across that light: those that refract sharply and those that stand for scattered light. */
+  photons: number;
+  softPhotons: number;
+}
 
 export interface Bounds {
   min: THREE.Vector3;
@@ -39,15 +44,15 @@ export interface Bounds {
  */
 export class LightMaps {
   readonly region = new THREE.Vector3(0, 0, 3);
-  readonly depth = floatTarget(KEY_SIZE, KEY_SIZE);
-  readonly near = floatTarget(KEY_SIZE, KEY_SIZE, { depthBuffer: true });
-  readonly key = floatTarget(KEY_SIZE, KEY_SIZE, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+  readonly depth = floatTarget(1, 1);
+  readonly near = floatTarget(1, 1, { depthBuffer: true });
+  readonly key = floatTarget(1, 1, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   readonly ambient = floatTarget(AMBIENT_SIZE, AMBIENT_SIZE);
   /** Moist film left on the table. */
   wet = floatTarget(WET_SIZE, WET_SIZE);
   private wetBefore = floatTarget(WET_SIZE, WET_SIZE);
-  private readonly far = floatTarget(KEY_SIZE, KEY_SIZE, { depthBuffer: true });
-  private readonly photons = floatTarget(KEY_SIZE, KEY_SIZE);
+  private readonly far = floatTarget(1, 1, { depthBuffer: true });
+  private readonly photons = floatTarget(1, 1);
   private readonly overhead = floatTarget(AMBIENT_SIZE, AMBIENT_SIZE);
   private readonly blurA = floatTarget(AMBIENT_SIZE, AMBIENT_SIZE);
   private readonly tight = floatTarget(AMBIENT_SIZE, AMBIENT_SIZE);
@@ -112,9 +117,9 @@ export class LightMaps {
       uniforms: {
         ...base,
         uDepth: { value: this.depth.texture }, uNear: { value: this.near.texture }, uFar: { value: this.far.texture },
-        uGrid: { value: PHOTON_GRID }, uSoftGrid: { value: SOFT_PHOTON_GRID }, uMapSize: { value: KEY_SIZE },
+        uGrid: { value: 1 }, uSoftGrid: { value: 1 }, uMapSize: { value: 1 },
       },
-    }), PHOTON_GRID ** 2 + SOFT_PHOTON_GRID ** 2);
+    }));
     this.keyPass = new ScreenPass(keyFragment, {
       uRegion, uDepth: { value: this.depth.texture }, uFar: { value: this.far.texture }, uPhotons: { value: this.photons.texture },
     });
@@ -128,12 +133,21 @@ export class LightMaps {
     this.clearWet();
   }
 
+  setDetail({ map, photons, softPhotons }: LightDetail): void {
+    for (const target of [this.depth, this.near, this.far, this.key, this.photons]) target.setSize(map, map);
+    const { uGrid, uSoftGrid, uMapSize } = this.photonPass.uniforms;
+    uGrid!.value = photons;
+    uSoftGrid!.value = softPhotons;
+    uMapSize!.value = map;
+    this.photonPass.setCount(photons ** 2 + softPhotons ** 2);
+  }
+
   clearWet(): void {
     clear(this.renderer, this.wet, 0);
     clear(this.renderer, this.wetBefore, 0);
   }
 
-  update(jelly: THREE.Scene, tools: THREE.Scene, bounds: Bounds, dt: number): void {
+  update(jelly: THREE.Scene, tools: THREE.Scene, bounds: Bounds, dt: number, drying: number): void {
     this.fit(bounds);
     this.light.value.copy(this.keyLight);
     this.drawInto(this.depth, 0, 1, [[jelly, this.depthMaterial], [tools, this.blockMaterial]]);
@@ -153,7 +167,7 @@ export class LightMaps {
     const { uFilm, uCreep, uDried } = this.dryPass.uniforms;
     uFilm!.value = this.wetBefore.texture;
     uCreep!.value = 1 - Math.exp(-CREEP_RATE * dt);
-    uDried!.value = dt / DRYING_SECONDS;
+    uDried!.value = drying / DRYING_SECONDS;
     this.dryPass.draw(this.renderer, this.wet);
     this.drawScene(jelly, this.contactMaterial);
   }

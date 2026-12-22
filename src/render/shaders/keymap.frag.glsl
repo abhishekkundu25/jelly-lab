@@ -38,9 +38,11 @@ void main() {
   height = weight > 0.0 ? height / weight : 0.0;
   float radius = (0.012 + min(height, 2.6) * 0.1) * scale;
   float blocked = 0.0;
+  // A different turn for every texel hides the steps of a wide blur.
+  float turn = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   for (int i = 0; i < COUNT; i++) {
     float r = sqrt((float(i) + 0.5) / float(COUNT)) * radius;
-    float a = float(i) * 2.399963;
+    float a = float(i) * 2.399963 + turn;
     vec4 depth = texture(uDepth, vUv + vec2(cos(a), sin(a)) * r);
     // Light that the room bounces under a tool keeps its shadow from going black.
     blocked += min(depth.w, 1.0) * (depth.r > TOOL_DEPTH ? 0.7 : 1.0);

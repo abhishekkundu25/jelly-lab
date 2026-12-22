@@ -1,10 +1,11 @@
-/* Enamelware: solid white, one dark-blue rim. The jelly brings every other colour. */
+/* Enamelware: solid white, one dark-blue rim. Only the jelly and the time stone bring other colours. */
 .jl {
   --px: clamp(1px, 0.55px + 0.03125vw, 1.35px);
   --ink: #1c3557;
   --enamel: #fcfdfd;
   --hover: #e6ecf2;
   --focus: #1769d2;
+  --emerald: #07754c;
   --key: calc(44 * var(--px));
   --edge: calc(16 * var(--px));
   --top: max(var(--edge), env(safe-area-inset-top));
@@ -119,7 +120,7 @@
 /* Tools */
 
 .jl-tools {
-  --width: min(60 * var(--px), (100vw - 32px) / 5);
+  --width: min(60 * var(--px), (100vw - 36px) / 6);
   --height: calc(56 * var(--px));
   left: 50%;
   bottom: var(--bottom);
@@ -135,7 +136,11 @@
   border-radius: calc(10.5 * var(--px));
   background: var(--ink);
   transform: translateX(calc(var(--at) * 100%));
-  transition: transform 420ms var(--spring);
+  transition: transform 420ms var(--spring), background 200ms;
+}
+
+.jl-tools:has([value="time"]:checked)::before {
+  background: var(--emerald);
 }
 
 .jl-tools .jl-key {
@@ -158,6 +163,109 @@
   font-size: calc(12 * var(--px));
   font-weight: 600;
   line-height: 1;
+}
+
+/* The time stone: a cut emerald inside the arc of time that can still be turned back. */
+
+.jl-tools .jl-key:last-child svg {
+  width: calc(30 * var(--px));
+  height: calc(30 * var(--px));
+  margin: calc(-2 * var(--px));
+}
+
+.jl-past {
+  stroke: var(--emerald);
+}
+
+.jl-gem path {
+  fill: #0d9a63;
+}
+
+.jl-gem path:nth-child(2) {
+  fill: #3fce94;
+}
+
+.jl-gem path:nth-child(3) {
+  fill: var(--emerald);
+}
+
+:checked + .jl-face .jl-past {
+  stroke: #b4f5d8;
+}
+
+:checked + .jl-face .jl-gem path {
+  fill: #35c98d;
+  animation: jl-glint 700ms ease-out;
+}
+
+:checked + .jl-face .jl-gem path:nth-child(2) {
+  fill: #b4f5d8;
+  animation-delay: 90ms;
+}
+
+:checked + .jl-face .jl-gem path:nth-child(3) {
+  fill: #149c67;
+  animation-delay: 180ms;
+}
+
+@keyframes jl-glint {
+  30% {
+    fill: #fff;
+  }
+}
+
+/* Gadgets are switches: they stay on while tools come and go. */
+
+.jl-gadgets {
+  right: var(--right);
+  bottom: var(--bottom);
+  display: flex;
+}
+
+.jl-gadgets .jl-key {
+  width: calc(78 * var(--px));
+  height: calc(56 * var(--px));
+}
+
+.jl-gadgets .jl-key[aria-pressed="true"] {
+  background: none;
+  color: inherit;
+}
+
+.jl-switch {
+  display: block;
+  width: calc(50 * var(--px));
+  height: calc(30 * var(--px));
+  padding: calc(1.5 * var(--px));
+  border: calc(1.75 * var(--px)) solid var(--ink);
+  border-radius: calc(15 * var(--px));
+  background: var(--hover);
+  transition: background 160ms;
+}
+
+.jl-switch .jl-icon {
+  place-items: center;
+  width: calc(23.5 * var(--px));
+  height: calc(23.5 * var(--px));
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--enamel);
+  transition: transform 420ms var(--spring), background 160ms, color 160ms;
+}
+
+.jl-switch svg {
+  width: calc(16 * var(--px));
+  height: calc(16 * var(--px));
+}
+
+[aria-pressed="true"] .jl-switch {
+  background: var(--ink);
+}
+
+[aria-pressed="true"] .jl-switch .jl-icon {
+  background: var(--enamel);
+  color: var(--ink);
+  transform: translateX(calc(20 * var(--px)));
 }
 
 /* Hint */
@@ -229,6 +337,7 @@
   height: calc(24 * var(--px));
   border-radius: 50%;
   background: var(--swatch);
+  box-shadow: inset 0 0 0 calc(1 * var(--px)) rgb(28 53 87 / 0.6);
 }
 
 .jl-flavours .jl-key:has(:checked) .jl-swatch {
@@ -236,30 +345,47 @@
   outline-offset: calc(2.5 * var(--px));
 }
 
-.jl-feel {
+.jl-settings {
   top: calc(var(--top) + 64 * var(--px));
   right: var(--right);
-  width: calc(256 * var(--px));
+  width: calc(304 * var(--px));
   padding: calc(6 * var(--px)) calc(14 * var(--px));
   transform-origin: 80% 0;
 }
 
-.jl-feel:not(.is-open) {
+.jl-settings:not(.is-open) {
   visibility: hidden;
   opacity: 0;
   transform: scale(0.95);
 }
 
-.jl-feel,
+.jl-settings,
 .jl-panel.is-open {
   transition: transform 420ms var(--spring), opacity 120ms, visibility 120ms;
 }
 
-.jl-slider {
+.jl-slider,
+.jl-row {
   display: grid;
   grid-template-columns: calc(68 * var(--px)) 1fr;
   align-items: center;
   height: var(--key);
+}
+
+.jl-quality {
+  display: flex;
+  justify-content: space-between;
+}
+
+.jl-quality .jl-key {
+  width: auto;
+  min-width: calc(44 * var(--px));
+  padding: 0 calc(8 * var(--px));
+}
+
+.jl-quality .jl-key:has(:checked) {
+  background: var(--ink);
+  color: var(--enamel);
 }
 
 .jl-slider input {
@@ -361,6 +487,12 @@
   }
 }
 
+@media (max-width: 999px) {
+  .jl-gadgets {
+    flex-direction: column;
+  }
+}
+
 /* Phones: shape and flavour fold into the bar. */
 
 @media (max-width: 719px), (max-height: 499px) {
@@ -395,7 +527,7 @@
 @media (max-width: 719px) and (min-height: 500px) {
   .jl-bar,
   .jl-picker,
-  .jl-feel {
+  .jl-settings {
     right: auto;
     left: 50%;
     translate: -50% 0;
@@ -413,10 +545,25 @@
     width: min(352px, 100vw - 36px);
   }
 
-  .jl-feel {
+  .jl-settings {
     top: calc(var(--top) + 60px);
     width: min(320px, 100vw - 24px);
     transform-origin: 50% 0;
+  }
+
+  .jl-gadgets {
+    right: 50%;
+    bottom: calc(var(--bottom) + 76px);
+    flex-direction: row;
+    translate: 50% 0;
+  }
+
+  .jl-gadgets .jl-key {
+    height: 52px;
+  }
+
+  .jl-hint {
+    bottom: calc(var(--bottom) + 148px);
   }
 }
 
@@ -438,7 +585,7 @@
 
 @media (max-height: 499px) {
   .jl-tools {
-    --height: clamp(44px, (100dvh - 44px) / 5, 58px);
+    --height: clamp(44px, (100dvh - 44px - 2 * env(safe-area-inset-bottom)) / 6, 58px);
     --width: 60px;
     top: 50%;
     right: var(--right);
@@ -472,7 +619,7 @@
   }
 
   .jl-picker,
-  .jl-feel {
+  .jl-settings {
     top: 50%;
     right: auto;
     left: calc(var(--left) + 64px);
@@ -481,8 +628,21 @@
     transform-origin: 0 50%;
   }
 
-  .jl-feel {
-    width: 230px;
+  .jl-settings {
+    width: 236px;
+  }
+
+  .jl-row {
+    grid-template-columns: 1fr;
+    align-items: end;
+    height: 70px;
+  }
+
+  .jl-gadgets {
+    top: var(--top);
+    right: calc(var(--right) + 80px);
+    bottom: auto;
+    flex-direction: row;
   }
 
   .jl-moulds,
@@ -502,6 +662,7 @@
   .jl *::after {
     transition-duration: 0s !important;
     transition-delay: 0s !important;
+    animation: none !important;
   }
 
   .jl-key:active > :last-child,

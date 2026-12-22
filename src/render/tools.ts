@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Vec3 } from "../core/types";
+import { Grinder } from "./grinder";
 
 export type ToolVisual =
   | { type: "none" }
@@ -185,6 +186,9 @@ function plateGeometry(): THREE.BufferGeometry {
 
 export class Tools {
   readonly scene = new THREE.Scene();
+  readonly grinder = new Grinder();
+  /** The small lights of table.glsl, for the things in this scene. */
+  readonly lights = [new THREE.PointLight(0, 0), new THREE.PointLight(0, 0)] as const;
   private readonly finger = new THREE.Group();
   private readonly fingertip: THREE.Mesh;
   private readonly knife = new THREE.Group();
@@ -235,12 +239,16 @@ export class Tools {
       new THREE.Vector3(0, 0.012, 0.55), new THREE.Vector3(0, 0.03, 0.8), new THREE.Vector3(0, 0.3, 1.08), new THREE.Vector3(0, 0.75, 1.5)]);
     mesh(new THREE.TubeGeometry(neck, 32, 0.035, 12), steel, this.spatula);
     mesh(grip(1.9, 0.2, 0.15, 0.12).rotateX(0.82).translate(0, 0.7, 1.45), dark, this.spatula);
-    this.scene.add(this.finger, this.knife, this.hammer, this.spatula);
+    this.scene.add(this.finger, this.knife, this.hammer, this.spatula, this.grinder.group, ...this.lights);
     this.set({ type: "none" });
   }
 
+  /** Whether anything of the scene shows. */
+  get present(): boolean {
+    return this.scene.children.some((object) => object.visible && object instanceof THREE.Group);
+  }
+
   set(tool: ToolVisual): void {
-    this.scene.visible = tool.type !== "none";
     this.finger.visible = tool.type === "finger";
     this.knife.visible = tool.type === "knife";
     this.hammer.visible = tool.type === "hammer";
@@ -268,6 +276,12 @@ export class Tools {
     }
   }
 
+  /** Only to have every material drawn once. */
+  showAll(): void {
+    this.setBlade(1);
+    for (const group of [this.finger, this.knife, this.hammer, this.spatula]) group.visible = true;
+  }
+
   private setBlade(length: number): void {
     if (length === this.bladeLength) return;
     this.bladeLength = length;
@@ -277,6 +291,7 @@ export class Tools {
   }
 
   dispose(): void {
+    this.grinder.dispose();
     this.scene.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
       object.geometry.dispose();

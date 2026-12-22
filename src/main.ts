@@ -1,3 +1,4 @@
+import { Vector3 } from "three";
 import "./style.css";
 import { Lab, vec3 } from "./app/lab";
 import { createFinger } from "./app/finger";
@@ -231,4 +232,7 @@ lab.reset(mould, flavour);
 showHint();
 requestAnimationFrame(frame);
 
-if (import.meta.env.DEV) Object.assign(window, { lab, view, vec3, gadgets, stage });
+if (import.meta.env.DEV) {
+  const project = (x: number, y: number, z: number) => new Vector3(x, y, z).project(stage.camera);
+  Object.assign(window, { lab, view, vec3, gadgets, stage, project });
+}

@@ -9,16 +9,34 @@ const DROP = 3;
 const GRAVITY = 24;
 const TABLE_RADIUS = 9;
 
-interface Particle {
-  active: boolean;
-  settled: boolean;
-  liquid: boolean;
-  radius: number;
-  flat: number;
+/** Drops flatten in a tenth of a second once they land. */
+const FLATTENING = 9;
+/** Crumbs lie still when a bounce leaves them slower than this, squared. */
+const SLOW = 0.12;
+/** Crumbs fly back a little faster than the jelly, so that none lies about when it is whole again. */
+const REWIND_SPEED = 1.1;
+
+/** Free fall from one bounce to the next. */
+interface Flight {
+  start: number;
   position: THREE.Vector3;
   velocity: THREE.Vector3;
   rotation: THREE.Quaternion;
   spin: THREE.Vector3;
+}
+
+/** The whole path is known at birth, so any moment of it can be shown. */
+interface Particle {
+  liquid: boolean;
+  radius: number;
+  birth: number;
+  flights: Flight[];
+  /** When the last flight ended. */
+  landed: number;
+  /** From here on nothing changes. */
+  rest: number;
+  /** The moment its vertices show, -1 when it is hidden. */
+  shown: number;
 }
 
 /** Crumbs and juice drops. They share one mesh that is shaded like any other jelly. */
@@ -33,7 +51,10 @@ export class Debris {
   private readonly stride: number;
   private readonly rough: Float32Array;
   private next = 0;
-  private moving = false;
+  private clock = 0;
+  /** The furthest moment that has happened, ahead of the clock while time is turned back. */
+  private latest = 0;
+  private rewound = false;
 
   constructor() {
     const ball = mergeVertices(new THREE.IcosahedronGeometry(1, 2).deleteAttribute("uv").deleteAttribute("normal"));
@@ -52,11 +73,7 @@ export class Debris {
     for (let p = 0; p < CAPACITY; p++) {
       for (let i = 0; i < ballIndex.length; i++) indices[p * ballIndex.length + i] = ballIndex[i]! + p * this.stride;
       for (let v = 0; v < 3 * this.stride; v++) rest[3 * p * this.stride + v] = this.shape[v]! * 0.05 + ((p * 7.31 + v % 3) % 13);
-      this.particles.push({
-        active: false, settled: true, liquid: false, radius: 0, flat: 0,
-        position: new THREE.Vector3(), velocity: new THREE.Vector3(),
-        rotation: new THREE.Quaternion(), spin: new THREE.Vector3(),
-      });
+      this.particles.push({ liquid: false, radius: 0, birth: Infinity, flights: [], landed: 0, rest: 0, shown: -1 });
     }
     const geometry = jellyGeometry(
       new Float32Array(3 * count), new Float32Array(3 * count).fill(0.577), rest, new Float32Array(count), new Float32Array(count).fill(1), indices);
@@ -73,94 +90,78 @@ export class Debris {
     const count = Math.min(Math.round(8 + 34 * amount), 80);
     const push = new THREE.Vector3(...direction).normalize();
     for (let i = 0; i < count; i++) {
-      const particle = this.particles[this.next]!;
       const liquid = Math.random() < 0.62;
       const size = Math.random() ** 2.5;
-      particle.active = true;
-      particle.settled = false;
-      particle.liquid = liquid;
-      particle.radius = liquid ? 0.012 + 0.03 * size : 0.02 + 0.065 * size;
-      particle.flat = 0;
+      const radius = liquid ? 0.012 + 0.03 * size : 0.02 + 0.065 * size;
       const spray = new THREE.Vector3().randomDirection();
-      particle.position.set(...point).addScaledVector(spray, 0.08 * Math.random());
-      particle.position.y = Math.max(particle.position.y, particle.radius);
-      particle.velocity.copy(push).multiplyScalar(1 + 3.5 * Math.random() * (0.4 + amount))
+      const position = new THREE.Vector3(...point).addScaledVector(spray, 0.08 * Math.random());
+      position.y = Math.max(position.y, radius);
+      const velocity = push.clone().multiplyScalar(1 + 3.5 * Math.random() * (0.4 + amount))
         .addScaledVector(spray, 1.2 + 1.6 * Math.random() * (0.5 + amount));
-      particle.velocity.y = Math.abs(particle.velocity.y) * 0.8 + 1.5 * Math.random();
-      particle.rotation.random();
-      particle.spin.randomDirection().multiplyScalar(14 * Math.random());
+      velocity.y = Math.abs(velocity.y) * 0.8 + 1.5 * Math.random();
+      const spin = new THREE.Vector3().randomDirection().multiplyScalar(14 * Math.random());
+      const first = { start: this.clock, position, velocity, rotation: new THREE.Quaternion().random(), spin };
+      this.particles[this.next] = { liquid, radius, birth: this.clock, shown: -1, ...plan(first, radius, liquid) };
       (this.code.array as Float32Array).fill(flavour * 4 + DROP, this.next * this.stride, (this.next + 1) * this.stride);
       this.next = (this.next + 1) % CAPACITY;
     }
     this.code.needsUpdate = true;
-    this.mesh.visible = true;
-    this.moving = true;
   }
 
   clear(): void {
-    for (const particle of this.particles) particle.active = false;
-    (this.position.array as Float32Array).fill(0);
-    this.position.needsUpdate = true;
-    this.mesh.visible = false;
-    this.moving = false;
+    for (const particle of this.particles) particle.birth = Infinity;
+    this.show();
   }
 
-  /** Returns whether anything moved. */
-  update(dt: number): boolean {
-    if (!this.moving) return false;
-    this.moving = false;
-    const turn = new THREE.Quaternion();
+  /** Turns the crumbs back, or forwards again up to where they were when `seconds` is negative. */
+  rewind(seconds: number): void {
+    this.rewound = true;
+    this.clock = THREE.MathUtils.clamp(this.clock - seconds * REWIND_SPEED, 0, this.latest);
+  }
+
+  /** Call once per picture. The clock stands still with everything else, because rewinding skips such times too. */
+  update(dt: number, jellyMoves: boolean): void {
+    if (!this.rewound) {
+      if (this.clock < this.latest) {
+        for (const particle of this.particles) if (particle.birth > this.clock) particle.birth = Infinity;
+      }
+      if (jellyMoves || this.particles.some((p) => p.birth <= this.clock && p.rest > this.clock)) this.clock += dt;
+      this.latest = this.clock;
+    }
+    this.rewound = false;
+    this.show();
+  }
+
+  private show(): void {
+    let changed = false;
+    let any = false;
     this.particles.forEach((particle, index) => {
-      if (!particle.active || particle.settled) return;
-      this.moving = true;
-      this.advance(particle, dt, turn);
-      this.write(particle, index);
+      const moment = particle.birth > this.clock ? -1 : Math.min(this.clock, particle.rest);
+      if (moment >= 0) any = true;
+      if (moment === particle.shown) return;
+      particle.shown = moment;
+      changed = true;
+      if (moment < 0) (this.position.array as Float32Array).fill(0, 3 * index * this.stride, 3 * (index + 1) * this.stride);
+      else this.write(particle, index, moment);
     });
+    this.mesh.visible = any;
+    if (!changed) return;
     this.position.needsUpdate = true;
     this.normal.needsUpdate = true;
-    return true;
   }
 
-  private advance(particle: Particle, dt: number, turn: THREE.Quaternion): void {
-    const { position, velocity, spin, radius } = particle;
-    if (particle.flat > 0) {
-      particle.flat = Math.min(1, particle.flat + dt * 9);
-      if (particle.flat === 1) particle.settled = true;
-      return;
-    }
-    velocity.y -= GRAVITY * dt;
-    position.addScaledVector(velocity, dt);
-    const speed = spin.length();
-    if (speed > 0) particle.rotation.premultiply(turn.setFromAxisAngle(spin.clone().divideScalar(speed), speed * dt));
-    const onTable = Math.hypot(position.x, position.z) < TABLE_RADIUS;
-    if (!onTable && position.y < -4) {
-      particle.settled = true;
-      return;
-    }
-    if (!onTable || position.y > radius * 0.8) return;
-    position.y = radius * 0.8;
-    if (particle.liquid) {
-      particle.flat = 0.01;
-      velocity.set(0, 0, 0);
-      return;
-    }
-    velocity.y = Math.abs(velocity.y) * 0.32;
-    velocity.x *= 0.55;
-    velocity.z *= 0.55;
-    spin.multiplyScalar(0.5);
-    if (velocity.lengthSq() < 0.12) particle.settled = true;
-  }
-
-  private write(particle: Particle, index: number): void {
+  private write({ flights, landed, radius, liquid }: Particle, index: number, moment: number): void {
     const positions = this.position.array as Float32Array;
     const normals = this.normal.array as Float32Array;
-    const { position, rotation, radius, liquid, flat, velocity } = particle;
+    const flight = flights.findLast((f) => f.start <= moment) ?? flights[0]!;
+    const { position, velocity, rotation } = fly(flight, Math.min(moment, landed) - flight.start);
+    const flat = liquid && moment >= landed ? Math.min(1, (moment - landed) * FLATTENING) : 0;
     const wide = radius * (1 + 0.55 * flat);
     const tall = radius * (1 - 0.35 * flat);
     const p = new THREE.Vector3();
     const n = new THREE.Vector3();
     const speed = velocity.length();
-    const heading = speed > 0.01 ? velocity.clone().divideScalar(speed) : new THREE.Vector3(0, 1, 0);
+    const heading = velocity.clone().divideScalar(Math.max(speed, 1e-6));
     const stretch = Math.min(speed * 0.09, 0.8);
     for (let v = 0; v < this.stride; v++) {
       p.fromArray(this.shape, 3 * v);
@@ -180,5 +181,34 @@ export class Debris {
       p.toArray(positions, 3 * (index * this.stride + v));
       n.toArray(normals, 3 * (index * this.stride + v));
     }
+  }
+}
+
+function fly({ position, velocity, rotation, spin }: Flight, t: number): Pick<Flight, "position" | "velocity" | "rotation"> {
+  const speed = spin.length();
+  const turn = new THREE.Quaternion().setFromAxisAngle(spin.clone().divideScalar(Math.max(speed, 1e-6)), speed * t);
+  return {
+    position: position.clone().addScaledVector(velocity, t).setY(position.y + velocity.y * t - 0.5 * GRAVITY * t * t),
+    velocity: velocity.clone().setY(velocity.y - GRAVITY * t),
+    rotation: turn.multiply(rotation),
+  };
+}
+
+function plan(first: Flight, radius: number, liquid: boolean): Pick<Particle, "flights" | "landed" | "rest"> {
+  const flights = [first];
+  for (;;) {
+    const flight = flights.at(-1)!;
+    const { position, velocity } = flight;
+    const until = (floor: number) => (velocity.y + Math.sqrt(Math.max(velocity.y ** 2 + 2 * GRAVITY * (position.y - floor), 0))) / GRAVITY;
+    const landed = flight.start + until(radius * 0.8);
+    const now = fly(flight, landed - flight.start);
+    if (Math.hypot(now.position.x, now.position.z) > TABLE_RADIUS) {
+      const gone = flight.start + until(-4);
+      return { flights, landed: gone, rest: gone };
+    }
+    if (liquid) return { flights, landed, rest: landed + 1 / FLATTENING };
+    now.velocity.set(now.velocity.x * 0.55, Math.abs(now.velocity.y) * 0.32, now.velocity.z * 0.55);
+    if (now.velocity.lengthSq() < SLOW) return { flights, landed, rest: landed };
+    flights.push({ start: landed, ...now, spin: flight.spin.clone().multiplyScalar(0.5) });
   }
 }

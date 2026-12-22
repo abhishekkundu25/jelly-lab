@@ -232,6 +232,7 @@ class World implements Physics {
     if (settings !== this.lastSettings) for (const body of this.list) body.wake();
     this.lastSettings = settings;
     this.findStanding();
+    this.contacts.sticky = this.gravity > 0;
     stiffnessOf(this.material, this.stiffness);
     const heard = this.contacts.impacts.length;
 

@@ -38,6 +38,52 @@ const scenes: Record<string, { seconds: number; play: (s: Synth) => void }> = {
       frames(0.1, 2, (t) => (s.setSquish(t, 1), s.setSlice(t, 1), s.setWobble(t, 1, 1)));
     },
   },
+  "rewind held": {
+    seconds: 5.5,
+    play: (s) => {
+      frames(0.1, 3.6, (t, p) => s.setRewind(t, Math.min(1, p * 8), Math.min(2.8, 1 + p * 2.5)));
+      s.resume(3.6);
+      frames(3.6, 4.6, (t, p) => s.setRewind(t, Math.max(0, 1 - 3 * p), 0));
+    },
+  },
+  "rewind forwards": { seconds: 2.5, play: (s) => frames(0.1, 2.2, (t, p) => s.setRewind(t, swell(p), -1.5)) },
+  "rewind power 0": { seconds: 1, play: (s) => frames(0.1, 0.9, (t) => s.setRewind(t, 0, 2)) },
+  resume: { seconds: 2.6, play: (s) => s.resume(0.05) },
+  "hole idle": { seconds: 3, play: (s) => frames(0.1, 2.8, (t) => s.setHole(t, 1, 0)) },
+  "grinder idle": { seconds: 3, play: (s) => frames(0.1, 2.8, (t) => s.setGrinder(t, 1, 0)) },
+  "hole feeding": { seconds: 5, play: (s) => frames(0.1, 4.8, (t) => s.setHole(t, 1, 1)) },
+  "hole idle then feeding": {
+    seconds: 6, play: (s) => frames(0.1, 5.5, (t, p) => s.setHole(t, Math.min(1, p * 5), p > 0.4 ? swell((p - 0.4) / 0.6) : 0)),
+  },
+  "gulp small": { seconds: 0.9, play: (s) => s.gulp(0.05, 0.05, 0) },
+  "gulp whole": { seconds: 1.1, play: (s) => s.gulp(0.05, 1, 0) },
+  "grinder idle then load": {
+    seconds: 6, play: (s) => frames(0.1, 5.5, (t, p) => s.setGrinder(t, Math.min(1, p * 6, (1 - p) * 6), p > 0.4 && p < 0.8 ? swell((p - 0.4) / 0.4) : 0)),
+  },
+  "eight plops": { seconds: 1.8, play: (s) => { for (let i = 0; i < 8; i++) s.plop(0.05 + i * 0.2, 0); } },
+  "gravity off": { seconds: 1.6, play: (s) => s.gravity(0.05, true) },
+  "gravity back": { seconds: 1.6, play: (s) => s.gravity(0.05, false) },
+  "all layers": {
+    seconds: 4,
+    play: (s) => {
+      s.smash(0.3, 1, 0);
+      s.resume(0.3);
+      s.gravity(0.32, false);
+      for (let i = 0; i < 60; i++) {
+        s.impact(0.3 + i * 0.05, 8, 1, 0);
+        s.gulp(0.3 + i * 0.1, 1, 0);
+        s.plop(0.3 + i * 0.05, 0);
+      }
+      frames(0.05, 3.9, (t) => {
+        s.setSquish(t, 1);
+        s.setSlice(t, 1);
+        s.setWobble(t, 1, 1);
+        s.setRewind(t, 1, 2.8);
+        s.setHole(t, 1, 1);
+        s.setGrinder(t, 1, 1);
+      });
+    },
+  },
   "six pokes": { seconds: 2.4, play: (s) => { for (let i = 0; i < 6; i++) s.poke(0.05 + i * 0.35, 0.6, 0); } },
 };
 
@@ -183,10 +229,12 @@ function draw(name: string, { mono, columns, numbers }: ReturnType<typeof measur
 }
 
 const only = new URLSearchParams(location.search).get("only")?.split(",");
+const loopsStarted = performance.now();
 const loops = renderLoops();
+console.log(`loops ms ${Math.round(performance.now() - loopsStarted)}`);
 const report: Record<string, unknown> = {};
 for (const [name, scene] of Object.entries(scenes)) {
-  if (only && !only.some((part) => name.includes(part))) continue;
+  if (only && !only.some((part) => name.startsWith(part))) continue;
   const ctx = new OfflineAudioContext(2, RATE * scene.seconds, RATE);
   const started = performance.now();
   const synth = createSynth(ctx, ctx.destination, loops);

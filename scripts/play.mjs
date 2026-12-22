@@ -169,6 +169,45 @@ const scenarios = {
     await page.waitForTimeout(1200);
     await shot();
   },
+  async rewind({ page, shot }) {
+    await page.keyboard.press("4");
+    await page.mouse.click(cx, cy - 120);
+    await page.waitForTimeout(1400);
+    await shot();
+    await page.keyboard.press("6");
+    await page.mouse.move(cx + 140, cy - 120);
+    await page.mouse.down();
+    for (let i = 0; i < 4; i++) await page.waitForTimeout(280), await shot();
+    await page.waitForTimeout(600);
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    await shot();
+  },
+  async float({ page, shot }) {
+    await page.keyboard.press("z");
+    for (const ms of [400, 900]) await page.waitForTimeout(ms), await shot();
+    await page.keyboard.press("4");
+    await page.mouse.click(cx, cy - 100);
+    for (const ms of [500, 1500, 3000]) await page.waitForTimeout(ms), await shot();
+    await page.keyboard.press("z");
+    await page.waitForTimeout(900);
+    await shot();
+  },
+  async hole({ page, shot }) {
+    await page.keyboard.press("b");
+    await page.waitForTimeout(900);
+    await shot();
+    const at = await page.evaluate(() => {
+      const p = window.project(1.9, 1.75, 0);
+      return [((p.x + 1) / 2) * innerWidth, ((1 - p.y) / 2) * innerHeight];
+    });
+    await page.mouse.move(...at);
+    await page.mouse.down();
+    await glide(page, at, [cx + 60, cy - 190], 900);
+    await shot();
+    for (const ms of [700, 1200, 1800, 3000, 4000]) await page.waitForTimeout(ms), await shot();
+    await page.mouse.up();
+  },
   async stack({ page, shot }) {
     await page.keyboard.press("d");
     await page.waitForTimeout(500);

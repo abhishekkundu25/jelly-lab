@@ -3,6 +3,9 @@ import common from "./shaders/common.glsl?raw";
 import fullscreenVertex from "./shaders/fullscreen.vert.glsl?raw";
 import { FLAVOURS } from "./flavours";
 
+/** Number of small lights in table.glsl. */
+const GLOWS = 2;
+
 export type Uniforms = Record<string, THREE.IUniform>;
 
 interface ShaderOptions extends Omit<THREE.ShaderMaterialParameters, "vertexShader" | "fragmentShader" | "uniforms"> {
@@ -17,7 +20,7 @@ export function shader({ vertex, fragment, uniforms, defines, ...rest }: ShaderO
     vertexShader: vertex,
     fragmentShader: `${common}\n${fragment}`,
     uniforms,
-    defines: { FLAVOURS: FLAVOURS.length, ...defines },
+    defines: { FLAVOURS: FLAVOURS.length, GLOWS, ...defines },
     blending: THREE.NoBlending,
     ...rest,
   });
@@ -58,13 +61,20 @@ export class ScreenPass {
 /** Draws points whose place is computed from gl_VertexID. */
 export class PointPass {
   private readonly scene = new THREE.Scene();
-  private readonly geometry: THREE.BufferGeometry;
+  private readonly geometry = attributeless(0);
 
-  constructor(readonly material: THREE.RawShaderMaterial, count: number) {
-    this.geometry = attributeless(count);
+  constructor(readonly material: THREE.RawShaderMaterial) {
     const points = new THREE.Points(this.geometry, material);
     points.frustumCulled = false;
     this.scene.add(points);
+  }
+
+  get uniforms(): Uniforms {
+    return this.material.uniforms;
+  }
+
+  setCount(count: number): void {
+    this.geometry.setDrawRange(0, count);
   }
 
   draw(renderer: THREE.WebGLRenderer): void {
