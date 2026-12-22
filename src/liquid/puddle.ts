@@ -28,12 +28,13 @@ export interface Area {
 /** What a puddle looked like at some moment. Never changed once made. */
 export interface PuddleShot {
   readonly area: Area | null;
-  /** The depths in the area, one liquid after another. */
+  /** The liquids in it, and their depths in the area, one after another. */
+  readonly kinds: readonly number[];
   readonly depths: Float32Array;
   readonly bytes: number;
 }
 
-const NOTHING: PuddleShot = { area: null, depths: new Float32Array(0), bytes: 0 };
+const NOTHING: PuddleShot = { area: null, kinds: [], depths: new Float32Array(0), bytes: 0 };
 
 /**
  * Liquid on the table, as its depth in the cells of a grid. It follows the equation of a thin film that sinks under its
@@ -134,14 +135,9 @@ export class Puddle {
     const { total, blocked, grip, depths, kinds } = this, { x0, z0, x1, z1 } = this.area!;
     const width = PUDDLE_CELLS;
     let most = 0;
+    const present = this.kindsIn(this.area!), lists = present.map((kind) => depths[kind]!);
     // The thickest liquid of a mixture has the say.
-    let kind = kinds.length - 1;
-    const present = depths.map((list, k) => {
-      for (let j = z0; j <= z1; j++) for (let i = x0; i <= x1; i++) if (list[i + width * j]! > 0) return (kind = Math.min(kind, k)), true;
-      return false;
-    });
-    const { spread, stand } = kinds[kind]!;
-    const lists = depths.filter((_, k) => present[k]);
+    const { spread, stand } = kinds[present[0] ?? 0]!;
     for (let j = z0; j < z1; j++)
       for (let i = x0; i < x1; i++) {
         const a = i + width * j;
@@ -176,6 +172,15 @@ export class Puddle {
     return most;
   }
 
+  /** The liquids that are in an area, the thickest first. */
+  private kindsIn({ x0, z0, x1, z1 }: Area): number[] {
+    return [...this.depths.keys()].filter((kind) => {
+      const list = this.depths[kind]!;
+      for (let j = z0; j <= z1; j++) for (let i = x0; i <= x1; i++) if (list[i + PUDDLE_CELLS * j]! > 0) return true;
+      return false;
+    });
+  }
+
   private measure(): void {
     const { total } = this, { x0, z0, x1, z1 } = this.area!;
     let a = PUDDLE_CELLS, b = PUDDLE_CELLS, c = 0, d = 0;
@@ -197,26 +202,29 @@ export class Puddle {
     this.shotVersion = this.version;
     const { area } = this;
     if (!area) return (this.shot = NOTHING);
-    const wide = area.x1 - area.x0 + 1, high = area.z1 - area.z0 + 1, depths = new Float32Array(wide * high * this.depths.length);
-    this.depths.forEach((list, k) => {
+    const wide = area.x1 - area.x0 + 1, high = area.z1 - area.z0 + 1;
+    const kinds = this.kindsIn(area), depths = new Float32Array(wide * high * kinds.length);
+    kinds.forEach((kind, k) => {
+      const list = this.depths[kind]!;
       for (let j = 0; j < high; j++) {
         const from = area.x0 + PUDDLE_CELLS * (area.z0 + j);
         depths.set(list.subarray(from, from + wide), wide * (j + high * k));
       }
     });
-    return (this.shot = { area, depths, bytes: depths.byteLength });
+    return (this.shot = { area, kinds, depths, bytes: depths.byteLength });
   }
 
   load(shot: PuddleShot): void {
     if (shot === this.shot && this.shotVersion === this.version) return;
     this.clear();
-    const { area, depths } = shot;
+    const { area, kinds, depths } = shot;
     this.area = area;
     this.shot = shot;
     this.shotVersion = this.version;
     if (!area) return;
     const wide = area.x1 - area.x0 + 1, high = area.z1 - area.z0 + 1;
-    this.depths.forEach((list, k) => {
+    kinds.forEach((kind, k) => {
+      const list = this.depths[kind]!;
       for (let j = 0; j < high; j++)
         for (let i = 0; i < wide; i++) {
           const at = area.x0 + i + PUDDLE_CELLS * (area.z0 + j), depth = depths[i + wide * (j + high * k)]!;
