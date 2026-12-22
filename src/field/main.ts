@@ -2,7 +2,7 @@ import "./field.css";
 import { openDevice } from "../gpu/device.ts";
 import { createWatch, measure } from "./governor.ts";
 import { MOST_JELLIES } from "./layout.ts";
-import { createScene, FRAME, type Event, type Scene } from "./scene.ts";
+import { createScene, FRAME } from "./scene.ts";
 
 const SLAM = { speed: 34, strength: 17, range: 90 };
 /** What the pointer sends out on its way, once per this distance on the table. */
@@ -136,12 +136,9 @@ panel.hidden = false;
 document.body.className = "is-ready";
 requestAnimationFrame(frame);
 
-const probe = { device, scene, format, halt: () => (running = false), resume: () => ((running = true), requestAnimationFrame(frame)) };
+/** For bench/gpu-field.mjs. */
+const probe = { device, format, scene, createScene, halt: () => (running = false) };
 declare global {
-  interface Window {
-    /** For bench/gpu-field.mjs. */
-    field: { device: GPUDevice; scene: Scene; format: GPUTextureFormat; halt(): void; resume(): void };
-  }
+  interface Window { field: typeof probe }
 }
 window.field = probe;
-export type { Event };

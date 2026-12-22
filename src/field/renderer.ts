@@ -33,7 +33,7 @@ export interface Renderer {
   settle(mould: number, homes: readonly Home[]): void;
   /** Moves the first jellies of each mould into the world and chooses which to draw, and how finely. */
   pose(pass: GPUComputePassEncoder, camera: Camera, counts: readonly number[]): void;
-  draw(encoder: GPUCommandEncoder, target: GPUTexture, timing?: { first: GPURenderPassTimestampWrites; last: GPURenderPassTimestampWrites }): void;
+  draw(encoder: GPUCommandEncoder, target: GPUTexture): void;
 }
 
 /** `format` is that of the textures that it draws to. */
@@ -186,7 +186,7 @@ export function createRenderer(device: GPUDevice, format: GPUTextureFormat): Ren
       });
     },
 
-    draw(encoder, target, timing) {
+    draw(encoder, target) {
       if (targets?.width !== target.width || targets.height !== target.height) {
         targets?.destroy();
         targets = createTargets(target.width, target.height);
@@ -195,7 +195,7 @@ export function createRenderer(device: GPUDevice, format: GPUTextureFormat): Ren
       const cleared = (view: GPUTextureView, clearValue: GPUColor = [0, 0, 0, 0]) => ({ view, clearValue, loadOp: "clear", storeOp: "store" } as const);
       const farAway = { depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" } as const;
 
-      const back = encoder.beginRenderPass({ colorAttachments: [cleared(views.back)], depthStencilAttachment: { view: views.backDepth, ...farAway }, timestampWrites: timing?.first });
+      const back = encoder.beginRenderPass({ colorAttachments: [cleared(views.back)], depthStencilAttachment: { view: views.backDepth, ...farAway } });
       back.setPipeline(backs);
       back.setBindGroup(0, viewBindings);
       drawAll(back, false);
@@ -224,7 +224,7 @@ export function createRenderer(device: GPUDevice, format: GPUTextureFormat): Ren
 
       const picture = encoder.beginRenderPass({
         colorAttachments: [{ view: views.samples, resolveTarget: target.createView(), clearValue: [0, 0, 0, 1], loadOp: "clear", storeOp: "discard" }],
-        depthStencilAttachment: { view: views.depth, ...farAway }, timestampWrites: timing?.last,
+        depthStencilAttachment: { view: views.depth, ...farAway },
       });
       picture.setBindGroup(0, bindings);
       picture.setPipeline(jellies);

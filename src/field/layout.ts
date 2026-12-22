@@ -4,10 +4,10 @@ import { FLAVOURS } from "../render/flavours.ts";
 export const MOULDS: readonly MouldId[] = ["pudding", "ring", "heart", "star", "bear"];
 export const MOST_JELLIES = 2048;
 /**
- * Distance between neighbours in a row. The widest jelly measures 2.2 across, and one that is kicked slides up to
- * its edge, so they stay apart.
+ * Distance between neighbours in a row. The widest jelly measures 2.2 across, so there is room for it to spread as
+ * it lands and to slide as far as its edge lets it.
  */
-const SPACING = 2.95;
+const SPACING = 3.1;
 const ROW = SPACING * Math.sqrt(0.75);
 const JITTER = 0.14;
 /** Radius around its home in which a jelly is kept. */

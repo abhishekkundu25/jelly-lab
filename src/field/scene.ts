@@ -26,8 +26,8 @@ export interface Scene {
   onEvent?: (event: Event) => void;
   readonly cells: number;
   /** Adds one frame of motion. */
-  step(encoder: GPUCommandEncoder, timestampWrites?: GPUComputePassTimestampWrites): void;
-  draw(encoder: GPUCommandEncoder, target: GPUTexture, timing?: { first: GPURenderPassTimestampWrites; last: GPURenderPassTimestampWrites }): void;
+  step(encoder: GPUCommandEncoder): void;
+  draw(encoder: GPUCommandEncoder, target: GPUTexture): void;
   send(wave: Wave): void;
   /** Takes all jellies away and lets them fall again. */
   dropAll(): void;
@@ -71,7 +71,7 @@ export async function createScene(device: GPUDevice, format: GPUTextureFormat, a
     get homes() { return homes; },
     get shown() { return shown; },
     get cells() { return countsOf(shown).reduce((sum, count, m) => sum + count * fields[m].plan.body.cellCount, 0); },
-    step(encoder, timestampWrites) {
+    step(encoder) {
       waves.advance(FRAME, shown, (jelly, kick) => {
         const { mould, slot } = homes[jelly];
         fields[mould].impulse(slot, kick.center, kick.radius, kick.velocity);
@@ -92,16 +92,16 @@ export async function createScene(device: GPUDevice, format: GPUTextureFormat, a
         scene.onEvent?.({ jelly, drop });
       }
       const counts = countsOf(shown);
-      const pass = encoder.beginComputePass({ timestampWrites });
+      const pass = encoder.beginComputePass();
       fields.forEach((field, m) => counts[m] > 0 && field.encode(pass, counts[m]));
       pass.end();
     },
-    draw(encoder, target, timing) {
+    draw(encoder, target) {
       renderer.begin(encoder);
       const pass = encoder.beginComputePass();
       renderer.pose(pass, camera, countsOf(shown));
       pass.end();
-      renderer.draw(encoder, target, timing);
+      renderer.draw(encoder, target);
     },
     send: (wave) => waves.add(wave),
     dropAll() {
