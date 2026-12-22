@@ -1,4 +1,7 @@
-// Render bench. Parameters: scene, flavour, t (freezes time), tool, az, el, dist, look, open, splash, dpr, bench.
+// Render bench. Parameters: scene, flavour, t (freezes time), tool, az, el, dist, look, open, splash, dpr, bench,
+// hole (radius), feeding, hx, hy, hz, stone (power), turn, sx, sy, sz,
+// grinder (presence), load, clock (seconds of animation before a frozen picture).
+import { GRINDER } from "../src/core/grinder";
 import type { Vec3 } from "../src/core/types";
 import { createStage, FLAVOURS, type ToolVisual } from "../src/render";
 import { deform, pudding, ring, split, toBody, type Mesh, type StandIn } from "./render.shapes";
@@ -91,6 +94,12 @@ const scenes: Record<string, () => void> = {
     add(whole(), [0.5, 0, 0.4], 0, flavourOf("strawberry"));
     add(ring(160, 60), [1.7, 0, -1.4], 0, flavourOf("orange"));
   },
+  mill() {
+    add(whole(), [1, 0, 0.3]);
+    const [x, , z] = GRINDER.place;
+    const chunk = (p: Vec3): Vec3 => [p[0] * 0.6, p[1] * 0.6, p[2] * 0.6];
+    add(pudding(128, 60), [x + 0.1, 1.72, z], 0.4, flavourOf("lime"), chunk);
+  },
   many() {
     for (let i = 0; i < 10; i++) {
       const a = i * 2.4, r = 0.85 * Math.sqrt(i);
@@ -139,6 +148,13 @@ if (splashAmount > 0) {
   for (let i = 0; i < 240; i++) stage.render(1 / 60);
 }
 
+function showGadgets(): void {
+  const radius = number("hole", 0);
+  stage.setHole(radius > 0 ? { center: [number("hx", 1.75), number("hy", 1.25), number("hz", 0.2)], radius, feeding: number("feeding", 0) } : null);
+  stage.setGrinder(query.has("grinder") ? { position: GRINDER.place, turn: number("turn", 0.3), load: number("load", 0), presence: number("grinder", 1) } : null);
+  stage.setStone(query.has("stone") ? { position: [number("sx", 0.5), number("sy", 1.3), number("sz", 1.6)], turn: number("turn", 0), power: number("stone", 0) } : null);
+}
+
 const frozen = query.has("t") && !query.has("bench");
 function frame(t: number, dt: number): void {
   if (!frozen) {
@@ -148,6 +164,7 @@ function frame(t: number, dt: number): void {
     });
   }
   stage.setTool(tool(t));
+  showGadgets();
   stage.render(dt);
 }
 
@@ -168,6 +185,7 @@ async function bench(count: number) {
   const cpu: number[] = [], wall: number[] = [], gpu: number[] = [];
   for (let i = 0; i < count; i++) {
     actors.forEach((_, id) => stage.updateBody(id));
+    showGadgets();
     sync();
     const query = gl.createQuery();
     if (timer) gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
@@ -187,6 +205,6 @@ async function bench(count: number) {
 Object.assign(window, { bench, stage });
 
 if (frozen) {
-  frame(number("t", 0), 1 / 60);
+  frame(number("t", 0), number("clock", 1 / 60));
   frame(number("t", 0), 1 / 60);
 } else requestAnimationFrame(loop);

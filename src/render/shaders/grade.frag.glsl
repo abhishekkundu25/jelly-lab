@@ -4,6 +4,7 @@ uniform sampler2D uSource;
 uniform sampler2D uSoft;
 uniform sampler2D uBloom;
 uniform float uAspect;
+uniform float uPower; // of the time stone
 
 float film(float x) {
   x = max(x, 0.0);
@@ -33,6 +34,15 @@ void main() {
   c = mix(c, texture(uBloom, vUv).rgb, 0.03);
   vec2 q = (vUv - 0.5) * vec2(min(uAspect, 1.5), 1.0);
   c *= 1.0 - 0.32 * smoothstep(0.1, 0.95, dot(q, q));
+  if (uPower > 0.0) {
+    // Everything but the light itself sinks into emerald shade.
+    float light = luminance(c);
+    vec3 emerald = light * vec3(0.36, 1.06, 0.62);
+    float peak = max(c.r, max(c.g, c.b));
+    float hue = (peak - min(c.r, min(c.g, c.b))) / max(peak, 1e-3);
+    c = mix(c, emerald, mix(0.42, 0.08, hue) * uPower * (1.0 - smoothstep(1.5, 4.0, light)));
+    c *= mix(1.0, 0.78 - 0.55 * smoothstep(0.12, 0.6, dot(q, q)), uPower);
+  }
   vec3 mapped = encode(clamp(toneMap(c * 1.13), 0.0, 1.0));
   outColor = vec4(mapped, luminance(mapped));
 }

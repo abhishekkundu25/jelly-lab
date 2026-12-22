@@ -2,5 +2,6 @@
 in float vHeight;
 out vec4 outColor;
 void main() {
-  outColor = vec4(0.0, 0.0, 0.0, max(vHeight, 0.0));
+  if (vHeight < 0.0) discard;
+  outColor = vec4(0.0, 0.0, 0.0, vHeight);
 }

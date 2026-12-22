@@ -133,7 +133,7 @@ export class LightMaps {
     clear(this.renderer, this.wetBefore, 0);
   }
 
-  update(jelly: THREE.Scene, tools: THREE.Scene, bounds: Bounds, dt: number): void {
+  update(jelly: THREE.Scene, tools: THREE.Scene, bounds: Bounds, dt: number, drying: number): void {
     this.fit(bounds);
     this.light.value.copy(this.keyLight);
     this.drawInto(this.depth, 0, 1, [[jelly, this.depthMaterial], [tools, this.blockMaterial]]);
@@ -153,7 +153,7 @@ export class LightMaps {
     const { uFilm, uCreep, uDried } = this.dryPass.uniforms;
     uFilm!.value = this.wetBefore.texture;
     uCreep!.value = 1 - Math.exp(-CREEP_RATE * dt);
-    uDried!.value = dt / DRYING_SECONDS;
+    uDried!.value = drying / DRYING_SECONDS;
     this.dryPass.draw(this.renderer, this.wet);
     this.drawScene(jelly, this.contactMaterial);
   }

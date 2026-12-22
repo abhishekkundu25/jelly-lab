@@ -3,10 +3,13 @@ import type { BodyShape, DeformedSurface, Vec3 } from "../core/types";
 import { Debris } from "./debris";
 import { bakeStone, createRoom, TO_KEY } from "./environment";
 import { FLAVOURS, flavourIndex, type Flavour } from "./flavours";
+import { Hole, type HoleVisual } from "./hole";
+import type { GrinderVisual } from "./grinder";
 import { jellyGeometry } from "./jellyGeometry";
 import { LightMaps, type Bounds } from "./lightmaps";
 import { clear, floatTarget, ScreenPass, shader, type Uniforms } from "./passes";
 import { Seams } from "./seams";
+import { TimeStone, type StoneVisual } from "./timestone";
 import { Tools, type ToolVisual } from "./tools";
 import tableChunk from "./shaders/table.glsl?raw";
 import tableVertex from "./shaders/table.vert.glsl?raw";
@@ -25,35 +28,6 @@ import focusFragment from "./shaders/focus.frag.glsl?raw";
 import lensFragment from "./shaders/lens.frag.glsl?raw";
 import gradeFragment from "./shaders/grade.frag.glsl?raw";
 import antialiasFragment from "./shaders/antialias.frag.glsl?raw";
-
-/** Everything about the black hole that shows. */
-export interface HoleVisual {
-  center: Vec3;
-  /** Radius of the black disc. 0.3 when fully open, less while it opens and closes. */
-  radius: number;
-  /** 0 to 1, how much it is swallowing right now. The disc of hot matter flares. */
-  feeding: number;
-}
-
-export interface GrinderVisual {
-  /** Middle of its foot, see GRINDER in core. */
-  position: Vec3;
-  /** Angle of the rollers in radians. */
-  turn: number;
-  /** 0 to 1, how hard it is working. It shakes. */
-  load: number;
-  /** 0 = gone, 1 = in place. */
-  presence: number;
-}
-
-/** The time stone, which floats at the pointer inside its rings of light. */
-export interface StoneVisual {
-  position: Vec3;
-  /** Angle of the rings in radians. Goes backwards while time does. */
-  turn: number;
-  /** 0 = asleep, 1 = time runs backwards at full power. */
-  power: number;
-}
 
 /** From best looking to fastest. */
 export type Quality = "high" | "medium" | "low";
@@ -89,6 +63,10 @@ const NOTHING_IN_FRONT = 100;
 const MIN_PIXEL_RATIO = 1.5;
 /** Jelly that fills the screen costs about 2 ms per million pixels on an M6. */
 const MAX_PIXELS = 4.2e6;
+/** Wet marks dry this much faster than time is turned back. */
+const DRYING_BACK = 4;
+/** Jelly that moves less than this counts as still, like in the timeline of the app. */
+const STILL = 5e-4;
 const VERTICAL_FOV = 28;
 /** At the default distance this much table must fit across, whatever the aspect. */
 const MIN_HORIZONTAL_TANGENT = 0.225;
@@ -97,6 +75,8 @@ interface Body {
   mesh: THREE.Mesh;
   position: Float32Array;
   bounds: THREE.Box3;
+  /** Its bounds when it was last seen moving. */
+  still: THREE.Box3;
 }
 
 interface Layer {
@@ -115,12 +95,15 @@ function tableGeometry(): THREE.BufferGeometry {
 export function createStage(canvas: HTMLCanvasElement): Stage {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, powerPreference: "high-performance" });
   renderer.autoClear = false;
+  /** The grinder rises out of the table. */
+  const aboveTable = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.001);
+  renderer.clippingPlanes = [aboveTable];
   const camera = new THREE.PerspectiveCamera(VERTICAL_FOV, 1, 0.2, 60);
   camera.position.set(0, 2.75, 6.5);
   camera.lookAt(0, 0.55, 0);
 
   const room = createRoom(renderer);
-  const stone = bakeStone(renderer);
+  const marble = bakeStone(renderer);
   const lights = new LightMaps(renderer);
   const tools = new Tools(room.prefiltered.texture);
   const debris = new Debris();
@@ -137,7 +120,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   const vectors = (pick: (f: Flavour) => readonly number[]) => FLAVOURS.map((f) => new THREE.Vector3(...(pick(f) as [number, number, number])));
   const shared = {
-    uStone: { value: stone.texture },
+    uStone: { value: marble.texture },
     uKeyMap: { value: lights.key.texture },
     uAmbientMap: { value: lights.ambient.texture },
     uWetMap: { value: lights.wet.texture },
@@ -166,6 +149,10 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     uTargetSize: { value: new THREE.Vector2() },
     uAspect: { value: 1 },
     uToolPresent: { value: false },
+    uGlowAt: { value: [new THREE.Vector3(), new THREE.Vector3()] },
+    uGlow: { value: [new THREE.Color(0), new THREE.Color(0)] },
+    uPull: { value: new THREE.Vector4() },
+    uPower: { value: 0 },
   } satisfies Uniforms;
 
   const table = new THREE.Scene();
@@ -194,7 +181,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const focusPass = new ScreenPass(focusFragment, { ...shared, uSource: { value: null } });
   const lens = new ScreenPass(lensFragment, { uSource: { value: null } });
   const grade = new ScreenPass(gradeFragment, { ...shared, uSource: { value: null }, uSoft: { value: null }, uBloom: { value: null } });
-  const antialias = new ScreenPass(antialiasFragment, { uSource: { value: null } });
+  const antialias = new ScreenPass(antialiasFragment, { ...shared, uSource: { value: null } });
 
   const opaque = floatTarget(1, 1, { depthBuffer: true, depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) });
   const behind = floatTarget(1, 1, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
@@ -236,8 +223,14 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   });
   shared.uFrontNormal.value = layers[0]!.front.textures[0]!;
 
+  const hole = new Hole(shared);
+  const stone = new TimeStone(shared);
+
   let bodiesMoved = true;
   let focus: number | null = null;
+  let grinder: GrinderVisual | null = null;
+  /** Seconds that the wet marks dry on top of the time that passes. */
+  let drying = 0;
 
   function resize(width: number, height: number, wantedRatio: number): void {
     const pixelRatio = Math.min(Math.max(wantedRatio, MIN_PIXEL_RATIO), Math.sqrt(MAX_PIXELS / (width * height)));
@@ -287,6 +280,17 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     }
   }
 
+  function jellyMoves(): boolean {
+    let moves = false;
+    for (const { bounds, still } of bodies.values()) {
+      const far = Math.max(...bounds.min.clone().sub(still.min).toArray().map(Math.abs), ...bounds.max.clone().sub(still.max).toArray().map(Math.abs));
+      if (far < STILL) continue;
+      still.copy(bounds);
+      moves = true;
+    }
+    return moves;
+  }
+
   function sceneBounds(): Bounds {
     const all = new THREE.Box3();
     for (const body of bodies.values()) all.union(body.bounds);
@@ -312,19 +316,35 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     uFocusShift.value = focus - uFocusZ.value;
   }
 
+  function updateGlow(jellyCentre: THREE.Vector3): void {
+    if (hole.visual) shared.uGlowAt.value[0]!.set(...hole.visual.center);
+    if (stone.visual) shared.uGlowAt.value[1]!.set(...stone.visual.position);
+    hole.glow(shared.uGlow.value[0]!);
+    stone.glow(shared.uGlow.value[1]!);
+    tools.lights.forEach((light, i) => {
+      light.position.copy(shared.uGlowAt.value[i]!);
+      light.color.copy(shared.uGlow.value[i]!);
+      light.intensity = Math.PI;
+    });
+    shared.uPower.value = stone.power;
+    shared.uPull.value.set(jellyCentre.x, jellyCentre.z, (-(stone.visual?.turn ?? 0) * 0.075) % 1, stone.power);
+  }
+
   function drawOpaque(): void {
     clear(renderer, mirror, 0);
     draw(jelly, mirror, mirrorMaterial);
-    if (tools.scene.visible) {
+    if (tools.present) {
       tools.scene.scale.y = -1;
+      aboveTable.normal.y = -1;
       draw(tools.scene, mirror);
+      aboveTable.normal.y = 1;
       tools.scene.scale.y = 1;
     }
     mirrorBlur.draw(renderer, mirrorSoft);
     clear(renderer, opaque, 1);
     backdrop.draw(renderer, opaque);
     draw(table, opaque);
-    if (tools.scene.visible) draw(tools.scene, opaque);
+    if (tools.present) draw(tools.scene, opaque);
   }
 
   function peel(target: THREE.WebGLRenderTarget, previous: THREE.WebGLRenderTarget | null, material: THREE.Material, empty: number): void {
@@ -395,7 +415,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       const mesh = new THREE.Mesh(jellyGeometry(deformed.position, deformed.normal, rest, code, gap, indices));
       mesh.frustumCulled = false;
       jelly.add(mesh);
-      const body = { mesh, position: deformed.position, bounds: new THREE.Box3() };
+      const body = { mesh, position: deformed.position, bounds: new THREE.Box3(), still: new THREE.Box3() };
       measure(body);
       bodies.set(id, body);
       bodiesMoved = true;
@@ -410,30 +430,41 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     },
     removeBody,
     setTool: (tool) => tools.set(tool),
-    setHole() {},
-    setGrinder() {},
-    setStone() {},
+    setHole: (visual) => void (hole.visual = visual),
+    setGrinder: (visual) => void (grinder = visual),
+    setStone: (visual) => void (stone.visual = visual),
     setQuality() {},
     splash: (point, direction, amount, flavour) => debris.spawn(point, direction, amount, flavourIndex(flavour)),
     clearDebris() {
       debris.clear();
       lights.clearWet();
     },
-    rewindDebris() {},
+    rewindDebris(seconds) {
+      debris.rewind(seconds);
+      drying += DRYING_BACK * Math.max(seconds, 0);
+    },
     render(dt) {
-      debris.update(Math.min(dt, 0.05));
+      debris.update(Math.min(dt, 0.05), jellyMoves());
+      tools.grinder.set(grinder, dt);
       if (bodiesMoved) {
         seams.update();
         for (const body of bodies.values()) body.mesh.geometry.attributes.gap!.needsUpdate = true;
         bodiesMoved = false;
       }
       const bounds = sceneBounds();
-      shared.uToolPresent.value = tools.scene.visible;
+      shared.uToolPresent.value = tools.present;
       updateCamera(bounds);
-      lights.update(jelly, tools.scene, bounds, dt);
+      const jellyCentre = bounds.min.clone().add(bounds.max).multiplyScalar(0.5);
+      updateGlow(jellyCentre);
+      const lit = new THREE.Box3(bounds.min, bounds.max);
+      tools.grinder.extend(lit);
+      lights.update(jelly, tools.scene, lit, dt, dt + drying);
+      drying = 0;
       shared.uWetMap.value = lights.wet.texture;
       drawOpaque();
       drawJelly();
+      hole.draw(renderer, layers[0]!.color, dt);
+      stone.draw(renderer, layers[0]!.color, jellyCentre);
       develop();
     },
     dispose() {
@@ -443,9 +474,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       tableMesh.material.dispose();
       for (const material of [mirrorMaterial, firstFront, nextFront, nextBack]) material.dispose();
       for (const pass of [backdrop, copy, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.map((l) => l.shade)]) pass.dispose();
-      for (const target of [opaque, lastPicture, behind, mirror, mirrorSoft, focused, soft, graded, stone, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.color])]) target.dispose();
+      for (const target of [opaque, lastPicture, behind, mirror, mirrorSoft, focused, soft, graded, marble, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.color])]) target.dispose();
       nothing.dispose();
       nothingBehind.dispose();
+      hole.dispose();
+      stone.dispose();
       tools.dispose();
       lights.dispose();
       renderer.dispose();
