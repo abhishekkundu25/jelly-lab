@@ -39,6 +39,8 @@ Rules:
 | Tracking | The largest node error over the whole run stays below 0.004 units (0.2 mm) | land, wobble, stretch, poke, rest |
 | Equivalent | Statistics of an ensemble of nudged runs cannot be told from those of the reference. Statistics, ensemble size and pass rule are fixed before measuring. | stack, chop |
 
+**Random scenes.** Passing the five Tracking scenes is not enough. A solver that is not Exact must also report how many of 70 random scenes (`bench/research/arithmetic/drops.ts`: throws, kicks and pulls of every mould with random firmness and damping) exceed 0.004 units, next to two baselines on the same seeds. On seeds 1 to 70 the reference nudged by 1e-5 units/s exceeds it in 4, and the GPU kernel in 32 bits in 7. A kernel that updates its softening every fourth substep passes the five scenes with 0.0026 and exceeds the limit in 38. So the claim for the GPU kernel is "tracks in about 90% of random scenes", not "tracks".
+
 The tolerance is a standard of imitation, not of accuracy. Halving the substep of the reference moves its own result 3 to 16 times that far in calm scenes ([prior art](research/prior-art.md), 4.5). The jelly was tuned by eye at 720 substeps per second, so the solver with its errors is what has to be reproduced.
 
 ## Baseline
@@ -135,7 +137,7 @@ Untested: grabs, tools, cuts, tears, piles, other firmness and damping, and whet
 | 3 | exact CPU | Level order plus SIMD speeds up the solver without changing a bit | Exact in 7 scenes and 5 held-out scenes. Physics 2.0 to 2.6 times faster on one core, surface deformation 4.4 to 5.0 times (within 3.6e-7 units, not exact). 114 M cell-substeps/s on 12 workers with one jelly each, 12.4 times the reference on one core. Details in [exact CPU](research/exact-cpu.md) | In the app, one core |
 | 4 | exact CPU | One jelly can be spread over several threads | Exact, but only 1.15 to 1.39 times faster at these sizes. The dependency chain is too long. | Dropped |
 | 5 | exact CPU | Single precision doubles the lanes and so the speed | 7 to 10% slower with state in doubles, about 1.2 times faster without. Gathering nodes eats the wider lanes. | Dropped |
-| 6 | rendering | The same picture can be drawn for less | High, 1440x900 at 2x: 12.4 to 6.4 ms GPU for one jelly, 15.1 to 9.0 ms for many pieces. Fewer than 0.08% of pixels differ by more than 2/255. Work goes on. | In the app |
+| 6 | rendering | The same picture can be drawn for less | High, 1440x900 at 2x, GPU time: one moving jelly 12.5 to 6.4 ms, many pieces 15.2 to 8.7 ms, knife 18.0 to 9.4 ms, a resting scene 12.5 to 0 ms because nothing is drawn. Repeated independently. Between 0.03% and 0.12% of pixels differ by more than 2/255, most of them alone (the knife scene is the worst; an earlier version of this row said 0.08%). Details in [rendering](research/rendering.md) | In the app |
 | 7 | propagator | A linear propagator of a whole frame replaces 12 substeps | Error 0.068 at a motion of 0.23 units, and a dense propagator takes 28 times more operations. Details in [propagator](research/propagator.md) | Dropped |
 | 8 | propagator | A learned quadratic frame map with 128 modes tracks a free jelly | Error settles near 0.006, above the tolerance of 0.004. Fails 1 of 2 held-out scenes it ran on. 1.1 to 1.5 times faster over a session. | Dropped |
 | 9 | propagator | The nonlinear remainder needs only 3 evaluations per frame | 0.0009 with a nailed foot, 0.0031 with a real one. At most about 3 times fewer operations (derived). | Survives, not built |
@@ -145,3 +147,8 @@ Untested: grabs, tools, cuts, tears, piles, other firmness and damping, and whet
 | 13 | webgpu | 1000 times the reference fits on this GPU | Elasticity alone would need 1.7 times the measured arithmetic peak of 2.58 T fused operations/s | Ruled out for this kernel |
 | 14 | renormalise | A coarser jelly with refitted constants moves like the reference | 10 times faster on one core. Fails Tracking. As far from the reference as the reference with twice the substeps. | Survives the kill test, needs a test by eye |
 | 15 | renormalise | What is left is a fixed offset of the resting shape | Taking the offset off changes the rms error by less than 15% | Dropped |
+| 16 | stutter | The new renderer brought back a freeze during play | It did not. When the GPU is overloaded, the governor lowers the quality once and resizes the canvas, which blocks for 50 to 250 ms. The build before does the same. Three runs against three had suggested otherwise. | Known, open |
+| 17 | arithmetic | A leaner form of the same cell law makes the GPU solver faster | 408 instructions instead of 466, and 1.00 times the speed. Details in [arithmetic](research/arithmetic.md) | Dropped |
+| 18 | arithmetic | Handing a face from cell to cell saves memory traffic and so time | Exact, but 18 to 24% slower: the kept numbers occupy registers | Dropped |
+| 19 | arithmetic | Carrying the error of rare or 16-bit terms hides it (idea F) | Carrying never lowered the error. Rarer or 16-bit terms miss the tolerance in about half of 70 random scenes. | Dropped |
+| 20 | arithmetic | Five Tracking scenes are enough to accept a kernel | They are not: four variants passed all five and failed about half of 70 random scenes. Repeated independently for one of them: 0.0026 on the five, 38 of 70 random scenes missed. | Protocol extended |
