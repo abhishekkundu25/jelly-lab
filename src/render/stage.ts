@@ -63,6 +63,10 @@ const NOTHING_IN_FRONT = 100;
 const MIN_PIXEL_RATIO = 1.5;
 /** Jelly that fills the screen costs about 2 ms per million pixels on an M6. */
 const MAX_PIXELS = 4.2e6;
+/** Wet marks dry this much faster than time is turned back. */
+const DRYING_BACK = 4;
+/** Jelly that moves less than this counts as still, like in the timeline of the app. */
+const STILL = 5e-4;
 const VERTICAL_FOV = 28;
 /** At the default distance this much table must fit across, whatever the aspect. */
 const MIN_HORIZONTAL_TANGENT = 0.225;
@@ -71,6 +75,8 @@ interface Body {
   mesh: THREE.Mesh;
   position: Float32Array;
   bounds: THREE.Box3;
+  /** Its bounds when it was last seen moving. */
+  still: THREE.Box3;
 }
 
 interface Layer {
@@ -223,6 +229,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   let bodiesMoved = true;
   let focus: number | null = null;
   let grinder: GrinderVisual | null = null;
+  /** Seconds that the wet marks dry on top of the time that passes. */
+  let drying = 0;
 
   function resize(width: number, height: number, wantedRatio: number): void {
     const pixelRatio = Math.min(Math.max(wantedRatio, MIN_PIXEL_RATIO), Math.sqrt(MAX_PIXELS / (width * height)));
@@ -270,6 +278,17 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       if (z < min.z) min.z = z;
       if (z > max.z) max.z = z;
     }
+  }
+
+  function jellyMoves(): boolean {
+    let moves = false;
+    for (const { bounds, still } of bodies.values()) {
+      const far = Math.max(...bounds.min.clone().sub(still.min).toArray().map(Math.abs), ...bounds.max.clone().sub(still.max).toArray().map(Math.abs));
+      if (far < STILL) continue;
+      still.copy(bounds);
+      moves = true;
+    }
+    return moves;
   }
 
   function sceneBounds(): Bounds {
@@ -396,7 +415,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       const mesh = new THREE.Mesh(jellyGeometry(deformed.position, deformed.normal, rest, code, gap, indices));
       mesh.frustumCulled = false;
       jelly.add(mesh);
-      const body = { mesh, position: deformed.position, bounds: new THREE.Box3() };
+      const body = { mesh, position: deformed.position, bounds: new THREE.Box3(), still: new THREE.Box3() };
       measure(body);
       bodies.set(id, body);
       bodiesMoved = true;
@@ -420,9 +439,12 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       debris.clear();
       lights.clearWet();
     },
-    rewindDebris() {},
+    rewindDebris(seconds) {
+      debris.rewind(seconds);
+      drying += DRYING_BACK * Math.max(seconds, 0);
+    },
     render(dt) {
-      debris.update(Math.min(dt, 0.05));
+      debris.update(Math.min(dt, 0.05), jellyMoves());
       tools.grinder.set(grinder, dt);
       if (bodiesMoved) {
         seams.update();
@@ -436,7 +458,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       updateGlow(jellyCentre);
       const lit = new THREE.Box3(bounds.min, bounds.max);
       tools.grinder.extend(lit);
-      lights.update(jelly, tools.scene, lit, dt);
+      lights.update(jelly, tools.scene, lit, dt, dt + drying);
+      drying = 0;
       shared.uWetMap.value = lights.wet.texture;
       drawOpaque();
       drawJelly();
