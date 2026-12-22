@@ -71,10 +71,13 @@ function compare(a: readonly Float32Array[], b: readonly Float32Array[]) {
   return { max: Math.sqrt(most), rms: Math.sqrt(sum / count) };
 }
 
-/** Node positions of the reference after each frame. A nudge shows how far it strays from itself. */
+/**
+ * Node positions of the reference after each frame. A nudge shows how far it strays from itself. It goes upwards too,
+ * because a shift along the table changes no contact.
+ */
 function playReference(mould: MouldId, { offset, velocity }: Start, frames: number, { nudge = 0, kicks = [] as readonly Kick[] } = {}): Float32Array[] {
   const physics = createReference();
-  const body = physics.addBody(createMould(mould), offset, [velocity[0] + nudge, velocity[1], velocity[2]]);
+  const body = physics.addBody(createMould(mould), offset, [velocity[0] + nudge, velocity[1] + nudge, velocity[2]]);
   return Array.from({ length: frames }, (_, frame) => {
     for (const kick of kicks) if (kick.frame === frame) physics.impulse(kick.center, KICK_RADIUS, kick.velocity);
     physics.step(FRAME);

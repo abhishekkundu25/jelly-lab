@@ -247,7 +247,8 @@ ${each((k) => `  if (count > ${k}u) { solvePoint(points[${k}]); }`)}
 fn limitMotion(first: u32, time: f32) -> f32 {
   var top = 0.0;
   for (var n = first; n < ${nodes}u; n += ${THREADS}u) {
-    var s = shiftOf(n);
+    let was = shiftOf(n);
+    var s = was;
     let at = placeOf(nodeBase + n).xz + s.xz + offset.xz + rest[n].xz;
     let radius = length(at);
     var changed = false;
@@ -263,7 +264,11 @@ fn limitMotion(first: u32, time: f32) -> f32 {
       square = ${literal((45 * scale * SUBSTEP) ** 2)};
       changed = true;
     }
-    if (changed) { setShift(n, s); }
+    if (changed) {
+      setShift(n, s);
+      // Only the speed changes, so the node stays where it is.
+      places[nodeBase + n] += vec4f(was - s, 0.0);
+    }
     top = max(top, square);
   }
   return sqrt(top) / ${literal(scale * SUBSTEP)};
