@@ -102,8 +102,9 @@ fn see_close(w: &mut World) {
 }
 
 /// A substep is never longer than this, and is so short that the fastest particle goes no farther than this in it, unless
-/// there are too many particles for more substeps.
-const LONGEST: f32 = 1.0 / 119.0;
+/// there are too many particles for more substeps. Safari tells the time in whole milliseconds, and calls 1/60 s 17 of
+/// them now and then, and 1/120 s 9, which must not take one more.
+const LONGEST: f32 = 1.0 / 110.0;
 const FARTHEST: f32 = 0.6 * GAP;
 const MOST_STEPS: usize = 4;
 const BUSY: usize = 2400;
