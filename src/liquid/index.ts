@@ -38,6 +38,8 @@ const MUCH = 100 * PARTICLE;
  * them. `Loose.add` would divide 1.5 particles in one place into two on top of each other, which burst apart.
  */
 const HEAVY = 1.2 * PARTICLE, HEAVIEST = 1.4 * PARTICLE;
+/** Of the pockets that a cut opens at once, no more come loose in one step than make so many particles, but always one. Together they would stall the picture. */
+const AT_ONCE = 800;
 /** Seconds in which particles replace a level in the picture, and the other way round. */
 const HAND_OVER = 0.1, HAND_BACK = 0.4;
 /** Particles in a cup lie still when their middle and their volume have stayed this near to the mean of the last `LATELY` seconds for so long. */
@@ -129,6 +131,8 @@ export class Liquids {
   private lying = 0;
   private rests = false;
   private cuts = 0;
+  /** How many particles have come out of pockets in this step. */
+  private spilt = 0;
   private seed = 1;
 
   /** `names` are the ids of all liquids, the thickest first. */
@@ -283,6 +287,7 @@ export class Liquids {
   step(dt: number, bodies: Iterable<Body>, gravity: number): void {
     if (dt <= 0) return;
     const all = [...bodies];
+    this.spilt = 0;
     for (const { state } of all) {
       const one = this.held.get(state.id);
       if (one) this.follow(one, state, dt, gravity);
@@ -483,7 +488,9 @@ export class Liquids {
     }
     one.due = rate > 0 ? one.due + rate * dt : 0;
     if (!from || one.due < SPILL) return;
-    if ((gravity > 0 && this.standsAbove(one, deep) < MUCH) || !this.spill(one, twin)) {
+    const spills = gravity === 0 || this.standsAbove(one, deep) >= MUCH;
+    if (spills && this.spilt > 0 && this.spilt + pocket.volume / HEAVY > AT_ONCE) return;
+    if (!spills || !this.spill(one, twin)) {
       const volume = Math.min(one.due, pocket.volume);
       // It waits. On the table, where `release` would put it, it would seem to have gone through the jelly.
       if (this.loose.count + volume / PARTICLE + 1 > MOST) return;
@@ -526,6 +533,7 @@ export class Liquids {
       toWorld(last, found[3 * i]!, found[3 * i + 1]!, found[3 * i + 2]!, p);
       this.release(kind, volume / count, p, speed);
     }
+    this.spilt += count;
     pocket.volume = 0;
     Object.assign(one, { takes: false, still: false, due: 0, mix: 0, calm: 0, inside: new Inside(pocket) });
     return true;
