@@ -45,7 +45,8 @@ export class Body implements BodyState {
   readonly surfacePosition: Float32Array;
   readonly vertexStamp: Uint32Array;
 
-  /** Offsets into the pool. */
+  /** Place in the pool, and offsets into its arrays. */
+  index = 0;
   firstNode = 0;
   firstCell = 0;
   firstContact = 0;

@@ -3,12 +3,11 @@ import type {
 } from "../core/types.ts";
 import { Against, Body } from "./body.ts";
 import { boxesMeet, Contacts } from "./contacts.ts";
-import { relax, solveCells } from "./elasticity.ts";
+import { relax } from "./elasticity.ts";
 import { Grabs } from "./grabs.ts";
 import { clamp, DEFAULT_GRAVITY, DEFAULT_MATERIAL, stiffnessOf, type Stiffness } from "./material.ts";
 import { Pool } from "./pool.ts";
 import { raycast } from "./raycast.ts";
-import { updateContactPoints, updateGradients } from "./surface.ts";
 import { findTear, tearAtNeck, TEAR_COOLDOWN, updateStretch } from "./tearing.ts";
 import { Welds } from "./welds.ts";
 
@@ -19,6 +18,7 @@ const MAX_STEP = 1 / 30;
 /** Contacts are searched again after this many substeps, or twice as many when nothing moves fast. */
 const SPAN = 6;
 const SLOW = 6;
+/** Also the limit in native/src/surface.rs, which holds during the simulation. */
 const MAX_SPEED = 45;
 
 /**
@@ -30,15 +30,13 @@ const STILL_GROWTH = 0.004;
 const SLEEP_AFTER = 0.4;
 const CALM_SPEED = 0.8;
 
-/** Pieces beyond this distance from the centre of the table are pushed back. */
+/** Where native/src/surface.rs starts to push pieces back to the table. */
 const EDGE = 6.2;
-const EDGE_PULL = 160;
-
-/** The fastest parts of a body move about this much faster, relative to its mean, than the average part. */
-const SPREAD = 1.5;
 
 /** Share of a landing's speed that nearby resting jelly feels through the table. */
 const THUMP = 0.06;
+
+const AGAINST_NAMES = ["table", "jelly", "tool"] as const;
 
 export function createPhysics(): Physics {
   return new World();
@@ -54,7 +52,13 @@ class World implements Physics {
 
   private lastTools: readonly ToolCollider[] = [];
 
-  private readonly pool = new Pool();
+  private readonly impacts: ImpactEvent[] = [];
+  private readonly pool = new Pool({
+    impact: (body, against, speed, x, y, z) => {
+      this.impacts.push({ bodyId: this.list[body].id, point: [x, y, z], speed, against: AGAINST_NAMES[against] });
+    },
+  });
+  private readonly kernel = this.pool.kernel;
   private readonly contacts = new Contacts(this.pool);
   private readonly welds = new Welds();
   private readonly grabs = new Grabs();
@@ -102,7 +106,7 @@ class World implements Physics {
     this.welds.clear();
     this.grabs.clear();
     this.tears = [];
-    this.contacts.impacts.length = 0;
+    this.impacts.length = 0;
     this.fresh.clear();
     this.stale = true;
   }
@@ -229,27 +233,37 @@ class World implements Physics {
     this.takePushes();
 
     const settings = `${this.gravity} ${this.material.firmness} ${this.material.damping}`;
-    if (settings !== this.lastSettings) for (const body of this.list) body.wake();
+    const changed = settings !== this.lastSettings;
+    if (changed) for (const body of this.list) body.wake();
     this.lastSettings = settings;
     this.findStanding();
-    this.contacts.sticky = this.gravity > 0;
     stiffnessOf(this.material, this.stiffness);
-    const heard = this.contacts.impacts.length;
+    const fall = clamp(this.gravity, -1000, 1000, 0) * SUBSTEP;
+    const heard = this.impacts.length;
 
     const span = this.list.every((body) => body.topSpeed < SLOW) ? 2 * SPAN : SPAN;
     for (let done = 0; done < count; done += span) {
       const batch = Math.min(span, count - done);
       if (done > 0) {
-        this.updateMotion(batch * SUBSTEP);
+        // Only a search between bodies needs the normals.
+        this.updateMotion(batch * SUBSTEP, this.list.length > 1);
         this.contacts.detectFastPairs(this.list, batch * SUBSTEP, count * SUBSTEP);
       } else {
         // The contact points are still those from the end of the last step, but the app may have pushed something.
-        for (const body of this.list) if (!body.asleep) this.limitMotion(body, batch * SUBSTEP);
+        this.limitMotion(batch * SUBSTEP);
         this.contacts.detectPairs(this.list, count * SUBSTEP);
       }
-      this.contacts.detect(this.list, this.tools, batch * SUBSTEP, (count - done) * SUBSTEP);
+      this.pool.send(this.list);
+      this.kernel.detect_table(batch * SUBSTEP);
+      this.pool.receive(this.list);
+      this.contacts.detectTools(this.list, this.tools, batch * SUBSTEP, (count - done) * SUBSTEP);
       this.wakeTouched();
-      for (let i = 0; i < batch; i++) this.substep((count - done - i) * SUBSTEP);
+      this.pool.packAwake(this.list, this.stiffness, changed && done === 0, SUBSTEP);
+      this.grabs.send(this.pool, SUBSTEP, this.stiffness.shear, this.gravity);
+      this.pool.send(this.list);
+      this.kernel.substeps(batch, count - done, fall, +(this.gravity > 0), SUBSTEP);
+      this.pool.receive(this.list);
+      this.grabs.receive(this.pool);
     }
     this.finish(count * SUBSTEP, heard);
   }
@@ -259,7 +273,7 @@ class World implements Physics {
   }
 
   drainImpacts(): ImpactEvent[] {
-    return this.contacts.impacts.splice(0);
+    return this.impacts.splice(0);
   }
 
   /** The app may write to a body's public velocity. Whatever differs from the last step is taken over. */
@@ -294,77 +308,27 @@ class World implements Physics {
     body.velocity.set(this.pool.v.subarray(first, first + 3 * body.nodeCount));
   }
 
-  private substep(remaining: number): void {
-    const { pool, stiffness } = this;
-    const { x, prev, v, invMass } = pool;
-    const dt = SUBSTEP;
-    const fall = clamp(this.gravity, -1000, 1000, 0) * dt;
-    for (const body of this.list) {
-      if (body.asleep) continue;
-      for (let i = body.firstNode; i < body.firstNode + body.nodeCount; i++) {
-        const o = i * 3;
-        prev[o] = x[o];
-        prev[o + 1] = x[o + 1];
-        prev[o + 2] = x[o + 2];
-        if (invMass[i] === 0) continue;
-        x[o] += v[o] * dt;
-        x[o + 1] += (v[o + 1] - fall) * dt;
-        x[o + 2] += v[o + 2] * dt;
-      }
-    }
-    this.grabs.solve(pool, dt, remaining, stiffness.shear, this.gravity);
-    for (const body of this.list) {
-      if (body.asleep) continue;
-      solveCells(pool, body.firstCell, body.firstCell + body.cellCount, body.shape.lattice.cellSize, stiffness, dt);
-    }
-    this.welds.solve(pool);
-    this.contacts.solve(dt, remaining - dt);
-    this.welds.solve(pool);
-    for (const body of this.list) {
-      if (body.asleep) continue;
-      for (let o = 3 * body.firstNode; o < 3 * (body.firstNode + body.nodeCount); o++) v[o] = (x[o] - prev[o]) / dt;
-    }
-  }
-
   /** Refreshes what contact search needs, and applies the limits on speed and place. */
-  private updateMotion(span: number): void {
-    const { pool } = this;
-    for (const body of this.list) {
-      if (body.asleep) continue;
-      this.limitMotion(body, span);
-      updateGradients(pool, body);
-      updateContactPoints(pool, body);
-    }
+  private updateMotion(span: number, normals: boolean): void {
+    this.limitMotion(span);
+    this.updateSurface(this.list.filter((body) => !body.asleep), normals);
   }
 
-  private limitMotion(body: Body, span: number): void {
-    const { x, v } = this.pool;
-    let top = 0;
-    for (let o = 3 * body.firstNode; o < 3 * (body.firstNode + body.nodeCount); o += 3) {
-      const radius = Math.hypot(x[o], x[o + 2]);
-      if (radius > EDGE) {
-        const nx = x[o] / radius, nz = x[o + 2] / radius;
-        const outward = Math.max(0, v[o] * nx + v[o + 2] * nz);
-        const push = EDGE_PULL * (radius - EDGE) * span + outward * Math.min(1, 12 * span);
-        v[o] -= push * nx;
-        v[o + 2] -= push * nz;
-      }
-      let square = v[o] * v[o] + v[o + 1] * v[o + 1] + v[o + 2] * v[o + 2];
-      if (!Number.isFinite(square + x[o] + x[o + 1] + x[o + 2])) {
-        this.rescue(body);
-        return;
-      }
-      if (square > MAX_SPEED * MAX_SPEED) {
-        const s = MAX_SPEED / Math.sqrt(square);
-        v[o] *= s;
-        v[o + 1] *= s;
-        v[o + 2] *= s;
-        square = MAX_SPEED * MAX_SPEED;
-      }
-      if (square > top) top = square;
+  /** Refreshes the contact points and bounds of the bodies, and with `normals` also their gradients. */
+  private updateSurface(bodies: readonly Body[], normals: boolean): void {
+    this.pool.send(this.list);
+    for (const { index } of bodies) {
+      if (normals) this.kernel.update_gradients(index);
+      this.kernel.update_contact_points(index, +normals);
     }
-    body.topSpeed = Math.sqrt(top);
-    measureDrift(this.pool, body);
+    this.pool.receive(this.list);
+  }
+
+  private limitMotion(span: number): void {
+    this.pool.send(this.list);
+    const lost = this.list.filter((body) => !body.asleep && !this.kernel.limit_motion(body.index, span));
+    this.pool.receive(this.list);
+    for (const body of lost) this.rescue(body);
   }
 
   /** Last resort: puts the undeformed body back where it was last seen. */
@@ -382,7 +346,7 @@ class World implements Physics {
   private finish(elapsed: number, heard: number): void {
     const { pool, material } = this;
     const limit = clamp(material.tearStretch, 1.05, 100, DEFAULT_MATERIAL.tearStretch);
-    this.updateMotion(SPAN * SUBSTEP);
+    this.updateMotion(SPAN * SUBSTEP, true);
     for (const body of this.list) {
       for (let k = 0; k < 3; k++) body.sinceTouch[k] += elapsed;
       body.sinceImpact += elapsed;
@@ -405,7 +369,7 @@ class World implements Physics {
     // A half-cut body has a notch, where real jelly gives way well before an intact one would.
     const weldLimit = 1 + 0.6 * (limit - 1);
     if (this.welds.count > 0) this.breakWelds((a, b) => Math.max(pool.nodeStretch[a], pool.nodeStretch[b]) > weldLimit);
-    for (const impact of this.contacts.impacts.slice(heard)) if (impact.against === "table") this.thump(impact);
+    for (const impact of this.impacts.slice(heard)) if (impact.against === "table") this.thump(impact);
     this.settle(elapsed);
   }
 
@@ -530,22 +494,9 @@ class World implements Physics {
     this.contacts.clear(this.list.length);
     this.links.length = 0;
     this.welds.rebuild(pool, this.list);
-    for (const body of this.list) {
-      updateGradients(pool, body);
-      updateContactPoints(pool, body);
-    }
+    this.updateSurface(this.list, true);
     // A cut happens in a deformed body, whose slow strain is unknown per piece. Settled is the best guess.
     for (const piece of fresh) relax(pool, piece.firstCell, piece.firstCell + piece.cellCount);
     fresh.clear();
   }
-}
-
-function measureDrift({ v }: Pool, body: Body): void {
-  const { drift, firstNode, nodeCount } = body;
-  const first = 3 * firstNode, end = first + 3 * nodeCount;
-  drift.fill(0);
-  for (let o = first; o < end; o++) drift[(o - first) % 3] += v[o] / nodeCount;
-  let sum = 0;
-  for (let o = first; o < end; o++) sum += (v[o] - drift[(o - first) % 3]) ** 2;
-  body.spread = SPREAD * Math.sqrt(sum / nodeCount);
 }

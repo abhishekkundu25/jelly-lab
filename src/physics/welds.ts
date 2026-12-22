@@ -13,12 +13,10 @@ interface Weld {
 
 /**
  * Node pairs held at zero distance. Welds that share nodes form clusters, and every cluster moves
- * to its common centre of mass, which is what one shared node would do.
+ * to its common centre of mass, which is what one shared node would do. The kernel does the moving.
  */
 export class Welds {
   private list: Weld[] = [];
-  private clusterStart = new Uint32Array([0]);
-  private clusterNode = new Uint32Array(0);
 
   get count(): number {
     return this.list.length;
@@ -91,13 +89,14 @@ export class Welds {
       if (cluster) cluster.push(node);
       else members.set(root, [node]);
     }
-    this.clusterStart = new Uint32Array(members.size + 1);
-    this.clusterNode = new Uint32Array(nodes.length);
+    pool.reserve("clusterStart", members.size + 1);
+    pool.reserve("clusterNode", nodes.length);
+    pool.setCount("clusters", members.size);
     let cluster = 0;
     let at = 0;
     for (const list of members.values()) {
-      for (const node of list) this.clusterNode[at++] = node;
-      this.clusterStart[++cluster] = at;
+      for (const node of list) pool.clusterNode[at++] = node;
+      pool.clusterStart[++cluster] = at;
     }
 
     pool.cellWelded.fill(0);
@@ -110,31 +109,6 @@ export class Welds {
     for (const body of bodies) {
       for (let c = 8 * body.firstCell; c < 8 * (body.firstCell + body.cellCount); c++) {
         if (parent.has(pool.cells[c])) pool.cellWelded[c >> 3] = 1;
-      }
-    }
-  }
-
-  solve(pool: Pool): void {
-    const { x, invMass } = pool;
-    const { clusterStart, clusterNode } = this;
-    for (let c = 0; c + 1 < clusterStart.length; c++) {
-      let sx = 0, sy = 0, sz = 0, total = 0;
-      for (let i = clusterStart[c]; i < clusterStart[c + 1]; i++) {
-        const node = clusterNode[i];
-        const m = 1 / invMass[node];
-        sx += m * x[node * 3];
-        sy += m * x[node * 3 + 1];
-        sz += m * x[node * 3 + 2];
-        total += m;
-      }
-      sx /= total;
-      sy /= total;
-      sz /= total;
-      for (let i = clusterStart[c]; i < clusterStart[c + 1]; i++) {
-        const o = clusterNode[i] * 3;
-        x[o] = sx;
-        x[o + 1] = sy;
-        x[o + 2] = sz;
       }
     }
   }

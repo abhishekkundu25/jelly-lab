@@ -2,10 +2,9 @@ import type { Vec3 } from "../core/types.ts";
 import type { Body } from "./body.ts";
 import type { Pool } from "./pool.ts";
 
-/** Angular frequency of the pull on a fully held node. */
-const PULL = 220;
-const PULL_DAMPING = 0.12;
-const HANDLE_SPEED = 40;
+/** Doubles per record of `Grab` and `Held` in native/src/world.rs. */
+const GRAB_SIZE = 8;
+const HELD_SIZE = 5;
 
 export interface HeldNode {
   readonly body: Body;
@@ -96,47 +95,39 @@ export class Grabs {
     this.markHeld();
   }
 
-  /** `remaining` is the time left until the handle should reach the target. */
-  solve(pool: Pool, dt: number, remaining: number, shear: number, gravity: number): void {
-    const { x, prev, invMass } = pool;
-    const k = Math.min(1, (PULL * dt) ** 2);
-    for (const { handle, target, held, radius } of this.grabs.values()) {
-      if (held.length === 0) continue;
-      const hx = target[0] - handle[0], hy = target[1] - handle[1], hz = target[2] - handle[2];
-      const share = Math.min(1, dt / remaining, (HANDLE_SPEED * dt) / Math.max(1e-9, Math.hypot(hx, hy, hz)));
-      const mx = hx * share, my = hy * share, mz = hz * share;
-      handle[0] += mx;
-      handle[1] += my;
-      handle[2] += mz;
-
+  /** Hands the grabs over to the kernel for the substeps that follow. */
+  send(pool: Pool, dt: number, shear: number, gravity: number): void {
+    const active = this.active();
+    pool.reserve("grabs", GRAB_SIZE * active.length);
+    pool.reserve("held", HELD_SIZE * active.reduce((sum, grab) => sum + grab.held.length, 0));
+    pool.setCount("grabs", active.length);
+    const { grabs, held } = pool;
+    const grabWords = pool.wordsOf(grabs), heldWords = pool.wordsOf(held);
+    let first = 0;
+    active.forEach((grab, i) => {
       let weight = 0;
       let last: Body | undefined;
-      for (const h of held) {
+      grab.held.forEach((h, n) => {
         if (h.body !== last) weight += h.body.mass;
         last = h.body;
-      }
-      const limit = (20 * shear * radius * radius + 3 * weight * Math.abs(gravity)) * dt * dt;
-      let fx = 0, fy = 0, fz = 0;
-      for (let pass = 0, scale = 1; pass < 2; pass++) {
-        for (const h of held) {
-          const node = h.body.firstNode + h.node;
-          const o = node * 3;
-          const cx = h.weight * (k * (handle[0] + h.dx - x[o]) + PULL_DAMPING * (mx - x[o] + prev[o]));
-          const cy = h.weight * (k * (handle[1] + h.dy - x[o + 1]) + PULL_DAMPING * (my - x[o + 1] + prev[o + 1]));
-          const cz = h.weight * (k * (handle[2] + h.dz - x[o + 2]) + PULL_DAMPING * (mz - x[o + 2] + prev[o + 2]));
-          if (pass === 0) {
-            fx += cx / invMass[node];
-            fy += cy / invMass[node];
-            fz += cz / invMass[node];
-          } else {
-            x[o] += cx * scale;
-            x[o + 1] += cy * scale;
-            x[o + 2] += cz * scale;
-          }
-        }
-        scale = Math.min(1, limit / Math.max(1e-30, Math.hypot(fx, fy, fz)));
-      }
-    }
+        const at = HELD_SIZE * (first + n);
+        heldWords[2 * at] = h.body.firstNode + h.node;
+        held.set([h.weight, h.dx, h.dy, h.dz], at + 1);
+      });
+      const limit = (20 * shear * grab.radius * grab.radius + 3 * weight * Math.abs(gravity)) * dt * dt;
+      grabs.set([...grab.handle, ...grab.target, limit], GRAB_SIZE * i);
+      grabWords.set([first, grab.held.length], 2 * GRAB_SIZE * i + 14);
+      first += grab.held.length;
+    });
+  }
+
+  /** Takes back how far the handles came. */
+  receive(pool: Pool): void {
+    this.active().forEach(({ handle }, i) => handle.forEach((_, k) => (handle[k] = pool.grabs[GRAB_SIZE * i + k])));
+  }
+
+  private active(): Grab[] {
+    return [...this.grabs.values()].filter((grab) => grab.held.length > 0);
   }
 
   private markHeld(): void {
