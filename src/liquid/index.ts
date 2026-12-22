@@ -147,6 +147,7 @@ export class Liquids {
     this.leaving = [];
     this.loose.clear();
     this.puddle.clear();
+    this.puddle.show();
     this.version++;
   }
 
@@ -376,6 +377,7 @@ export class Liquids {
     }
     this.survey();
     for (const one of this.held.values()) if (!one.takes) this.showInside(one);
+    this.puddle.show(this.drops);
     this.version++;
   }
 

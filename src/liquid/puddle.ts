@@ -73,9 +73,8 @@ export interface Chart {
   readonly cells: Float32Array;
   /** The greatest height in each tile and those around it. */
   readonly tops: Float32Array;
-  /** The places of the tiles that matter, two numbers for each. The first `near` show liquid or its light, the others send light there. */
+  /** The places of the tiles that show liquid or its light, and of those that send light there, two numbers for each. */
   readonly tiles: Uint16Array;
-  readonly near: number;
 }
 /** Cells across a tile, as in native/puddle/src/chart.rs. */
 export const PUDDLE_TILE = 4;
@@ -228,11 +227,11 @@ export class Puddle {
     if (!kernel.draw(count)) return;
     this.version++;
     const { buffer } = kernel.memory, at = kernel.frame();
-    const [x0, z0, wide, high, , near, tiles] = new Int32Array(buffer, at, 7) as unknown as [number, number, number, number, number, number, number];
-    const [top] = new Float32Array(buffer, at + 28, 1) as unknown as [number];
+    const [x0, z0, wide, high, , tiles] = new Int32Array(buffer, at, 6) as unknown as [number, number, number, number, number, number];
+    const [top] = new Float32Array(buffer, at + 24, 1) as unknown as [number];
     const { area } = this;
     this.chart = area && {
-      area, x0, z0, wide, high, top, near,
+      area, x0, z0, wide, high, top,
       cells: new Float32Array(buffer, kernel.chart(), KINDS * wide * high),
       tops: new Float32Array(buffer, kernel.tops(), (wide * high) / PUDDLE_TILE ** 2),
       tiles: new Uint16Array(buffer, kernel.tiles(), 2 * tiles),

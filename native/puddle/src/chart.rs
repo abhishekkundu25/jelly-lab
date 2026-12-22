@@ -9,7 +9,7 @@ const CELL: f32 = 0.0625;
 const HALF: f32 = CELL * CELLS as f32 / 2.0;
 /// The chart covers a multiple of so many cells, so that it seldom changes its size.
 const BLOCK: i32 = 16;
-/// Cells across a tile. Only tiles with liquid near them are drawn.
+/// Cells across a tile. Light is drawn only for tiles with liquid near them.
 pub const TILE: usize = 4;
 /// A surface higher than this throws its shadow and its light onto a second tile beside it.
 const TALL: f32 = 0.18;
@@ -42,15 +42,14 @@ pub struct Frame {
     pub high: i32,
     /// The liquids in it, as bits.
     pub kinds: i32,
-    /// Tiles that show liquid or its light, which come first in the list, and tiles that send light there.
-    pub near: i32,
+    /// Tiles that show liquid or its light, or send light there.
     pub tiles: i32,
     /// No surface is higher.
     pub top: f32,
 }
 
 impl Frame {
-    pub const NONE: Frame = Frame { x0: 0, z0: 0, wide: 0, high: 0, kinds: 0, near: 0, tiles: 0, top: 0.0 };
+    pub const NONE: Frame = Frame { x0: 0, z0: 0, wide: 0, high: 0, kinds: 0, tiles: 0, top: 0.0 };
 }
 
 /// Makes the chart anew, with `count` particles of loose liquid that lift it where they touch it. Returns whether it
@@ -72,7 +71,7 @@ pub fn draw(w: &mut World, count: usize) -> bool {
     for ring in 0..RINGS {
         reach_under(w, frame, ring == 0);
     }
-    let mut differs = Frame { near: 0, tiles: 0, top: 0.0, ..w.frame } != frame;
+    let mut differs = Frame { tiles: 0, top: 0.0, ..w.frame } != frame;
     for k in 0..w.count {
         differs |= smooth(w, frame, w.kinds[k]);
     }
@@ -254,15 +253,10 @@ fn find_tiles(w: &mut World) {
         }
     }
     let mut count = 0;
-    for shows in [true, false] {
-        for at in 0..across * down {
-            if w.sends[at] && (w.tops[at] > 0.0) == shows {
-                w.tiles[count] = [(at % across) as u16, (at / across) as u16];
-                count += 1;
-            }
-        }
-        if shows {
-            w.frame.near = count as i32;
+    for at in 0..across * down {
+        if w.sends[at] {
+            w.tiles[count] = [(at % across) as u16, (at / across) as u16];
+            count += 1;
         }
     }
     (w.frame.tiles, w.frame.top) = (count as i32, top);

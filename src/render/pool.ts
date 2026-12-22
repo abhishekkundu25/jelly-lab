@@ -2,10 +2,9 @@ import * as THREE from "three";
 import { PUDDLE_CELL as CELL, PUDDLE_HALF, PUDDLE_TILE, PUDDLE_TILES, type Chart } from "../liquid/puddle";
 import { TO_KEY } from "./environment";
 import { mediumUniforms } from "./media";
-import { floatTarget, shader, TilePass } from "./passes";
+import { floatTarget, ScreenPass, shader, TilePass } from "./passes";
 import opticsChunk from "./shaders/optics.glsl?raw";
 import poolFragment from "./shaders/pool.frag.glsl?raw";
-import poolVertex from "./shaders/pool.vert.glsl?raw";
 import lightVertex from "./shaders/poollight.vert.glsl?raw";
 import photonFragment from "./shaders/photon.frag.glsl?raw";
 
@@ -23,7 +22,7 @@ export class Pool {
   private cells = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
   private readonly tops = new THREE.DataTexture(new Float32Array(1), 1, 1, THREE.RedFormat, THREE.FloatType);
   private readonly tiles = new THREE.InstancedBufferAttribute(new Uint16Array(2 * PUDDLE_TILES), 2);
-  private readonly shapePass: TilePass;
+  private readonly shapePass: ScreenPass;
   private readonly lightPass: TilePass;
   /** Around all liquid on the table. Empty when there is none. */
   readonly bounds = new THREE.Box3();
@@ -43,13 +42,10 @@ export class Pool {
   /** `media` are the numbers of the liquids, at most four. */
   constructor(private readonly renderer: THREE.WebGLRenderer, media: readonly number[]) {
     const dyes = Array.from({ length: 4 }, (_, k) => mediumUniforms.uAbsorb.value[media[k] ?? media[0]!]!);
-    const uTiles = { value: new THREE.Vector2() }, adds = { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor } as const;
-    this.shapePass = new TilePass(this.tiles, shader({
-      vertex: poolVertex, fragment: poolFragment, uniforms: { uTiles, uCells: { value: null }, uDyes: { value: dyes } }, defines: { FINE, CELL }, depthTest: false, depthWrite: false,
-    }));
+    this.shapePass = new ScreenPass(poolFragment, { uCells: { value: null }, uDyes: { value: dyes } }, { FINE, CELL });
     this.lightPass = new TilePass(this.tiles, shader({
       vertex: `#define PI ${Math.PI}\nprecision highp float;\n${opticsChunk}\n${lightVertex}`, fragment: photonFragment,
-      uniforms: { ...this.uniforms, uToKey: { value: TO_KEY }, uTexel: { value: CELL / LIGHT } }, defines: { TILE: LIGHT * PUDDLE_TILE }, ...adds, depthTest: false, depthWrite: false,
+      uniforms: { ...this.uniforms, uToKey: { value: TO_KEY }, uTexel: { value: CELL / LIGHT } }, defines: { TILE: LIGHT * PUDDLE_TILE }, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, depthTest: false, depthWrite: false,
     }), (LIGHT * PUDDLE_TILE) ** 2);
   }
 
@@ -62,7 +58,7 @@ export class Pool {
     this.bounds.makeEmpty();
     this.uniforms.uPoolTop.value = 0;
     if (!chart) return;
-    const { area, x0, z0, wide, high, top, cells, tops, tiles, near } = chart, { renderer, shape, light } = this;
+    const { area, x0, z0, wide, high, top, cells, tops, tiles } = chart, { renderer, shape, light } = this;
     if (shape.width !== FINE * wide || shape.height !== FINE * high) {
       this.cells.dispose();
       this.tops.dispose();
@@ -78,14 +74,13 @@ export class Pool {
     uPoolFrame.value.set(edge(x0), edge(z0), 1 / (wide * CELL), 1 / (high * CELL));
     uPoolArea.value.set(min.x, min.z, max.x, max.z);
     uPoolTop.value = top;
-    const { uCells, uTiles } = this.shapePass.material.uniforms;
-    uCells!.value = this.cells;
-    uTiles!.value.set(wide / PUDDLE_TILE, high / PUDDLE_TILE);
+    this.shapePass.uniforms.uCells!.value = this.cells;
     this.tiles.array.set(tiles);
     this.tiles.clearUpdateRanges();
     this.tiles.addUpdateRange(0, tiles.length);
     this.tiles.needsUpdate = true;
-    this.shapePass.draw(renderer, shape, near);
+    // Not tile by tile: two passes that share the list of tiles made the whole frame 3 ms slower in Chrome on a Mac.
+    this.shapePass.draw(renderer, shape);
     this.lightPass.draw(renderer, light, tiles.length / 2);
   }
 
