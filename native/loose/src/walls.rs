@@ -7,6 +7,8 @@ use crate::world::*;
 const EDGE: f32 = 0.08;
 /// Liquid sinks this deep into an open pocket before it joins the level there.
 const SINK: f32 = 0.2 * GAP;
+/// Places come back from TypeScript with an error by rounding, when it counts in other units.
+const SAME: f32 = 1e-5;
 /// The most a wall moves in a second.
 const FASTEST: f32 = 20.0;
 /// No grid has more points along one axis.
@@ -207,7 +209,7 @@ pub fn keep(w: &mut World, dt: f32) {
         let x = V::new(w.place[3 * i], w.place[3 * i + 1], w.place[3 * i + 2]);
         let was = w.x[i];
         w.x[i] = x;
-        if news || w.free[i].any_below() || x.x() != was.x() || x.y() != was.y() || x.z() != was.z() {
+        if news || w.free[i].any_below() || (x - was).length() > SAME {
             w.free[i] = LOST;
             continue;
         }

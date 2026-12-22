@@ -34,6 +34,8 @@ A ray through jelly needs the mean colour along its way. The colours lie in eigh
 - Liquid in which nothing gets anywhere for half a second sleeps until a piece moves.
 - What touches the puddle goes over into it bit by bit, and so does a coat on a jelly that is too thin to run.
 
+`src/liquid/thermostat.ts` chooses how large the particles are, so that loose liquid and its surface fit a slow device: a machine that needs more than 12 ms of a frame with the smallest ones gets larger ones that need about 7 ms. A few steps of a hidden pour, after the first jelly is filled, tell what a particle costs. Real pours correct that. The size changes only while there are no particles. The compiled code knows one size: `Loose.refine` gives it everything in larger units of length and time instead. A snapshot remembers its size. While liquid takes more than its share and larger particles would help, the governor does not lower the quality of the picture. Without a thermostat, as in tests, particles always have the smallest size. `?liquid` in the address shows what was chosen and what it costs, and a tap there tries the other sizes.
+
 `native/puddle` is the module for the table (`node native/puddle/build.mjs`):
 
 - It moves the liquid. Several steps become one when the puddle is calm.

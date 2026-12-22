@@ -5,8 +5,6 @@ use crate::lane::V;
 use crate::walls::with;
 use crate::world::*;
 
-/// Edge of the cubes that a pocket is made of. The same as in src/liquid/pocket.ts.
-const GRAIN: f32 = 0.08;
 /// The most cubes along one axis, and points in a pocket.
 const ALONG: usize = 40;
 pub const MOST_POINTS: usize = 2048;
@@ -30,6 +28,8 @@ pub struct Piece {
     pub middle: [f32; 3],
     pub reach: f32,
     pub mould: f32,
+    /// Edge of the cubes that the pocket is made of.
+    pub grain: f32,
     /// The surface of the liquid: slope, height and bend, seen from `place`.
     pub slope: [f32; 3],
     pub height: f32,
@@ -62,10 +62,11 @@ pub fn find(w: &mut World, points: usize, sides: usize, wanted: f32, start: f32)
             high[k] = high[k].max(p[k]);
         }
     }
-    let (low, high) = (low.map(|a| a - GRAIN), high.map(|a| a + GRAIN));
+    let grain = w.piece.grain;
+    let (low, high) = (low.map(|a| a - grain), high.map(|a| a + grain));
     // What belongs to the pocket goes on a little beyond the cubes that have a point.
     let cube = |p: [f32; 3]| {
-        let c: [usize; 3] = core::array::from_fn(|k| (((p[k] - low[k]) / GRAIN) as usize + 1).min(ALONG - 2));
+        let c: [usize; 3] = core::array::from_fn(|k| (((p[k] - low[k]) / grain) as usize + 1).min(ALONG - 2));
         c[0] + ALONG * (c[1] + ALONG * c[2])
     };
     let full = unsafe { &mut *core::ptr::addr_of_mut!(FULL) };

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { GAP, MOST, type Loose } from "../liquid/loose";
+import { MOST, type Loose } from "../liquid/loose";
 import { MODULE } from "../wasm/skin";
 
 /** Edge of the cells in which the surface is looked for, in gaps. The kernel of a particle grows with it. */
@@ -25,6 +25,9 @@ interface Kernel {
 
 /** What the surface is made of. The lists are the memory of the kernel, so nothing is copied on the way to the GPU. */
 export type Surface = Pick<Loose, "count" | "place" | "volume" | "kind" | "wall">;
+
+/** With how far its particles are apart. */
+type Divided = Surface & Pick<Loose, "gap">;
 
 /** The surface of a piece of jelly. */
 export interface Jelly {
@@ -121,10 +124,10 @@ export class Skin {
   }
 
   /** Returns whether there is or was anything to see. */
-  show(loose: Surface, jellies: Iterable<Jelly>): boolean {
+  show(loose: Divided, jellies: Iterable<Jelly>): boolean {
     const before = this.mesh.visible, { mesher, mesh: { geometry } } = this;
     this.bounds.makeEmpty();
-    if (loose.count > 0) mesher.wrap(loose, GAP, this.coarse, jellies);
+    if (loose.count > 0) mesher.wrap(loose, loose.gap, this.coarse, jellies);
     this.mesh.visible = loose.count > 0 && mesher.indices > 0;
     if (!this.mesh.visible) return before;
     const [x0, y0, z0, x1, y1, z1] = mesher.corners as unknown as number[];

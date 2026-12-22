@@ -297,7 +297,8 @@ vec3 scatterAlong(vec3 origin, vec3 dir, float len, Medium m, int steps, float j
   vec3 total = m.absorb + m.scatter;
   vec3 softened = m.absorb + 0.16 * m.scatter;
   float phase = mix(phaseHg(dot(dir, uToKey), m.anisotropy), 1.0 / (4.0 * PI), 0.35);
-  vec3 albedo = m.scatter / total;
+  // A ray that has only met the air in a pocket has a medium of nothing.
+  vec3 albedo = m.scatter / max(total, 1e-5);
   vec3 rescattered = 1.0 + 0.5 * albedo * albedo;
   vec3 sum = vec3(0.0);
   float previous = 0.0;

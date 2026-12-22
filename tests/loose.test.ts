@@ -7,6 +7,7 @@ import { thicknessOf } from "../src/liquid/kinds.ts";
 import { GAP, Loose, MOST, PARTICLE } from "../src/liquid/loose.ts";
 import { pointsIn, SPECK, toWorld, type Pose } from "../src/liquid/pocket.ts";
 import { Puddle } from "../src/liquid/puddle.ts";
+import { LEVELS } from "../src/liquid/thermostat.ts";
 import type { Solid } from "../src/liquid/walls.ts";
 
 const FRAME = 1 / 60, WEIGHT = 50;
@@ -181,14 +182,18 @@ test.each(Object.keys(CORES) as MouldId[])("places for the liquid of a %s are in
   const mine = Float32Array.from([...points].flatMap((x, i) => (i % 3 === 0 && x < 0.3 ? [x, points[i + 1]!, points[i + 2]!] : [])));
   const pocket = { mould, liquid: "honey", points: mine, openings: [], sides, volume: 0.6 * SPECK * (mine.length / 3), air: levelAir() };
   const turn = new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationX(0.4)), pose: Pose = { place: new THREE.Vector3(1, 1, 1), turn, back: turn.clone().invert(), middle };
-  const surface = findSurface(pocket, pose, new Float32Array(mine.length / 3)), wanted = pocket.volume / (1.2 * PARTICLE), found = loose.placesIn(pocket, pose, surface, wanted);
-  expect(found.length / 3).toBeGreaterThan(0.75 * wanted);
-  expect(found.length / 3).toBeLessThanOrEqual(wanted);
-  for (let i = 0; i < found.length; i += 3) {
-    const [x, y, z] = found.subarray(i, i + 3) as unknown as [number, number, number];
-    expect(coreField(CORES[mould])(x, y, z)).toBeLessThan(0);
-    expect(x).toBeLessThan(0.3);
-    expect(aboveSurface(surface, toWorld(pose, x, y, z).sub(pose.place))).toBeLessThan(0);
+  const surface = findSurface(pocket, pose, new Float32Array(mine.length / 3));
+  for (const level of [LEVELS[0]!, LEVELS[2]!]) {
+    loose.refine(level);
+    const wanted = pocket.volume / (1.2 * loose.particle), found = loose.placesIn(pocket, pose, surface, wanted);
+    expect(found.length / 3).toBeGreaterThan((level === LEVELS[0] ? 0.75 : 0.5) * wanted);
+    expect(found.length / 3).toBeLessThanOrEqual(wanted);
+    for (let i = 0; i < found.length; i += 3) {
+      const [x, y, z] = found.subarray(i, i + 3) as unknown as [number, number, number];
+      expect(coreField(CORES[mould])(x, y, z)).toBeLessThan(0);
+      expect(x).toBeLessThan(0.3);
+      expect(aboveSurface(surface, toWorld(pose, x, y, z).sub(pose.place))).toBeLessThan(0);
+    }
   }
 });
 
