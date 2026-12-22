@@ -829,7 +829,10 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     setStone: (visual) => void (stone.visual = visual),
     setQuality,
     splash: (point, direction, amount, flavour) => debris.spawn(point, direction, amount, juiceIndex(flavour)),
-    setLiquids: (all) => void (liquids = all),
+    setLiquids(all) {
+      liquids = all;
+      shownLiquid = shownPuddle = -1;
+    },
     clearDebris() {
       debris.clear();
       lights.clearWet();

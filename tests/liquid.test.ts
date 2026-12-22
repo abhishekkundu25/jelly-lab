@@ -102,6 +102,19 @@ describe.each(MOULDS)("a filled %s", (mould) => {
   });
 });
 
+test("the hidden pour while the game loads leaves nothing behind", () => {
+  const shown = new Set<number>(), nothing = () => {};
+  let liquids: unknown;
+  const stage = new Proxy({}, {
+    get: (_, name) => (name === "addBody" ? (id: number) => shown.add(id) : name === "removeBody" ? (id: number) => shown.delete(id) : name === "setLiquids" ? (all: unknown) => (liquids = all) : nothing),
+  }) as never;
+  const lab = new Lab(stage, new Proxy({}, { get: () => nothing }) as never, {} as never);
+  expect(shown.size).toBe(0);
+  expect(liquids).toBe(lab.liquids);
+  expect(lab.liquids.volume).toBe(0);
+  expect([...lab.physics.bodies]).toHaveLength(0);
+});
+
 test("without its top it is a cup that stays full", () => {
   const lab = filled("cube"), { liquids } = lab, all = liquids.volume, cup = behead(lab, 1.05);
   expect(liquids.volumeIn(cup)).toBeGreaterThan(0.97 * all);

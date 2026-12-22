@@ -1,6 +1,7 @@
 //! All state of the solver, in one block of static memory, so that views on it stay good for ever.
 
 use crate::lane::V;
+use crate::places::{MOST_POINTS, Piece, Within};
 use crate::spread::{Form, MOST_CORNERS};
 use crate::walls::{Mould, Solid};
 
@@ -57,6 +58,13 @@ pub struct World {
     pub form: Form,
     /// A row can be read and written three numbers beyond its end.
     pub shares: [f32; MOST_CORNERS + 3],
+    pub piece: Piece,
+    pub points: [[f32; 3]; MOST_POINTS],
+    pub found: [[f32; 3]; MOST],
+    pub within: Within,
+    /// The walls and volumes for the picture.
+    pub shown_wall: [f32; 4 * MOST],
+    pub shown_volume: [f32; MOST],
 
     pub count: usize,
     pub pairs: usize,
@@ -109,6 +117,14 @@ pub struct World {
     pub sx: [f32; MOST + 4],
     pub sy: [f32; MOST + 4],
     pub sz: [f32; MOST + 4],
+
+    // For what is in open pockets.
+    pub tried: [[f32; 3]; MOST],
+    /// How far each particle stands out of the opening it is in or in front of, or the most that a neighbour of it does.
+    pub out: [f32; MOST],
+    /// Those near an opening.
+    pub rim: [u16; MOST],
+    pub rims: usize,
 
     // For the thickness.
     /// How much its neighbours drag it along x, y and z, and then the speed that a force gives it if they stand still.

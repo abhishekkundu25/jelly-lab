@@ -1,9 +1,11 @@
+import type * as THREE from "three";
 import type { MouldId } from "../core/types";
 import { CORES } from "../geometry/core";
 import { MOULD_FIELDS } from "../geometry/fields";
 import { MODULE } from "../wasm/loose";
+import type { Surface } from "./air";
 import type { Thickness } from "./kinds";
-import { roomIn } from "./pocket";
+import { roomIn, type Pocket, type Pose } from "./pocket";
 import { PUDDLE_HALF, type Puddle } from "./puddle";
 import type { Solid } from "./walls";
 
@@ -16,6 +18,8 @@ export const REACH = 2.1 * GAP;
 export const MOST = 4096;
 /** Of the grid for `spread`. */
 const MOST_CORNERS = 28 ** 3;
+/** Of a pocket, for `placesIn`. */
+const MOST_POINTS = 2048;
 /** More would only make rounding errors. */
 const MOST_SOLIDS = 128, MOST_SIDES = 2048;
 /** Part of a particle on the table that goes into the puddle in a second. A thick one stays as a heap for a moment. */
@@ -47,6 +51,16 @@ interface Kernel {
   form(): number;
   shares(): number;
   spread(count: number): void;
+  piece(): number;
+  points(): number;
+  found(): number;
+  within(): number;
+  shown_wall(): number;
+  shown_volume(): number;
+  find_places(points: number, sides: number, wanted: number, start: number): number;
+  begin_search(count: number): void;
+  search(openings: number, sides: number): void;
+  end_search(): void;
   mould_size(): number;
   prepare(): void;
   forget(from: number): void;
@@ -69,6 +83,9 @@ export class Loose {
   readonly kind: Uint8Array;
   /** The wall next to each: its normal, or 0, and its place along that. */
   readonly wall: Float32Array;
+  /** What the skin shows of them, see `search`. */
+  readonly shownWall: Float32Array;
+  readonly shownVolume: Float32Array;
   /** The pairs of the last step: two numbers for each, and 1 less their distance by `REACH`, or 0 for more. */
   pairs = 0;
   readonly pair: Uint16Array;
@@ -83,6 +100,10 @@ export class Loose {
   private readonly taken: Float64Array;
   private readonly form: Float32Array;
   private readonly shares: Float32Array;
+  private readonly piece: Float32Array;
+  private readonly points: Float32Array;
+  private readonly found: Float32Array;
+  private readonly within: Float64Array;
   private readonly moulds = new Map<MouldId, number>();
   private seed = 1;
 
@@ -105,6 +126,12 @@ export class Loose {
     this.taken = new Float64Array(buffer, kernel.taken(), MOST_SOLIDS);
     this.form = new Float32Array(buffer, kernel.form(), 17);
     this.shares = new Float32Array(buffer, kernel.shares(), MOST_CORNERS);
+    this.piece = new Float32Array(buffer, kernel.piece(), 27);
+    this.points = new Float32Array(buffer, kernel.points(), 3 * MOST_POINTS);
+    this.found = new Float32Array(buffer, kernel.found(), 3 * MOST);
+    this.within = new Float64Array(buffer, kernel.within(), 4);
+    this.shownWall = new Float32Array(buffer, kernel.shown_wall(), 4 * MOST);
+    this.shownVolume = new Float32Array(buffer, kernel.shown_volume(), MOST);
     new Float32Array(buffer, kernel.kinds(), 2 * kinds.length).set(kinds.flatMap(({ thick, tension }) => [thick, tension]));
   }
 
@@ -164,6 +191,38 @@ export class Loose {
     this.form.set([...to, ...size, wide, much]);
     this.kernel.spread(this.count);
     return this.shares.subarray(0, corners);
+  }
+
+  /**
+   * Places at rest for up to `wanted` particles, packed xyz, that fill what lies below the surface in a pocket. The list is
+   * good until the next call.
+   */
+  placesIn({ mould, points, volume, sides }: Pocket, pose: Pose, { slope, height, curve }: Surface, wanted: number): Float32Array {
+    this.points.set(points);
+    this.piece.set([...rowsOf(pose.turn), ...pose.place, ...pose.middle, 0, this.mould(mould), ...slope, height, ...curve]);
+    sides.forEach(({ normal, reach }, k) => this.sides.set([...normal, reach], 4 * k));
+    return this.found.subarray(0, 3 * this.kernel.find_places(points.length / 3, sides.length, wanted, Math.cbrt(volume / wanted)));
+  }
+
+  /**
+   * Finds the particles in open pockets, and what of them the skin shows. Tells for each pocket how much volume there is in
+   * it, and the middle of that.
+   */
+  search(pieces: Iterable<Pick<Solid, "pocket" | "pose" | "reach">>, tell: (number: number, volume: number, x: number, y: number, z: number) => void): void {
+    this.kernel.begin_search(this.count);
+    let number = 0;
+    for (const { pocket: { mould, openings, sides }, pose: { back, place, middle }, reach } of pieces) {
+      const turned = back.clone().transpose(), planes = openings.flatMap(({ side: { normal, reach: far } }) => {
+        const across = normal.clone().applyMatrix3(turned), long = across.length();
+        return [...normal, far, ...across.divideScalar(long), long];
+      });
+      this.piece.set([...rowsOf(back), ...place, ...middle, reach, this.mould(mould)]);
+      this.sides.set([...planes, ...sides.flatMap(({ normal, reach: far }) => [...normal, far])]);
+      this.kernel.search(openings.length, sides.length);
+      const [volume, x, y, z] = this.within as unknown as [number, number, number, number], one = volume || 1;
+      tell(number++, volume, place.x + x / one, place.y + y / one, place.z + z / one);
+    }
+    this.kernel.end_search();
   }
 
   save(): Int16Array {
@@ -232,8 +291,8 @@ export class Loose {
     return near;
   }
 
-  /** The number of a mould for the compiled code, which gets its shape when it is first needed. */
-  private mould(id: MouldId): number {
+  /** The number of a mould for the compiled code, which gets its shape when somebody first asks. That takes a millisecond. */
+  mould(id: MouldId): number {
     const known = this.moulds.get(id);
     if (known !== undefined) return known;
     const number = this.moulds.size, at = this.kernel.moulds() + number * this.kernel.mould_size(), { buffer } = this.kernel.memory;
@@ -266,6 +325,8 @@ export class Loose {
     }
   }
 }
+
+const rowsOf = ({ elements: m }: THREE.Matrix3): number[] => [0, 1, 2].flatMap((k) => [m[k]!, m[k + 3]!, m[k + 6]!]);
 
 /** Numbers of a `Solid`, and of a `Mould` before its grid. See native/loose/src/walls.rs. */
 const SOLID = 32, HEAD = 29;

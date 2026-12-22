@@ -7,6 +7,7 @@ import { Liquids, poseOf, sidesOf, type Side } from "../liquid";
 import { LIQUIDS, type Flavour, type Stage } from "../render";
 import { openLine, Partner } from "../worker/partner";
 import { Beat } from "./beat";
+import { pourOnce } from "./pour";
 import { Timeline } from "./timeline";
 import type { View } from "./view";
 
@@ -117,6 +118,8 @@ export class Lab {
       this.physics.splitBody(state.id, result, false);
       for (let i = 0; i < 20; i++) this.physics.step(1 / 60);
     }
+    this.physics.clear();
+    pourOnce(this.physics, this.stage);
     this.physics.clear();
     this.physics.drainImpacts();
     this.physics.drainTears();

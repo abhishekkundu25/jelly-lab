@@ -11,6 +11,7 @@ mod lane;
 mod lumps;
 mod motion;
 mod pairs;
+mod places;
 mod rest;
 mod spread;
 mod tension;
@@ -43,7 +44,7 @@ macro_rules! addresses {
         }
     )* };
 }
-addresses!(place, speed, volume, kind, wall, floor, pair, close, dry, kinds, solids, sides, taken, moulds, form, shares);
+addresses!(place, speed, volume, kind, wall, floor, pair, close, dry, kinds, solids, sides, taken, moulds, form, shares, piece, points, found, within, shown_wall, shown_volume);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mould_size() -> usize {
@@ -204,6 +205,27 @@ fn stay_in_room(w: &mut World, dt: f32) {
 pub extern "C" fn spread(count: usize) {
     world().count = count;
     spread::spread(world());
+}
+
+/// Fills `found` with places for the liquid of a pocket. See `places::find`.
+#[unsafe(no_mangle)]
+pub extern "C" fn find_places(points: usize, sides: usize, wanted: f32, start: f32) -> usize {
+    places::find(world(), points, sides, wanted, start)
+}
+
+/// Looks which of the first `count` particles are in open pockets: this, then `search` for each of them, and `end_search`.
+#[unsafe(no_mangle)]
+pub extern "C" fn begin_search(count: usize) {
+    world().count = count;
+    places::begin_search(world());
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn search(openings: usize, sides: usize) {
+    places::search(world(), openings, sides);
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn end_search() {
+    places::end_search(world());
 }
 
 #[unsafe(no_mangle)]

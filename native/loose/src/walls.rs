@@ -106,7 +106,7 @@ impl Mould {
     }
 
     /// The same as `coreField` in src/geometry/core.ts.
-    fn core_at(&self, p: V) -> f32 {
+    pub fn core_at(&self, p: V) -> f32 {
         const MELT: f32 = 0.1;
         let mut d = f32::MAX;
         for [ax, ay, az, rx, ry, rz, major] in &self.blobs[..self.blob_count as usize] {
