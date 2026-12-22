@@ -117,6 +117,32 @@ export class PointPass {
   }
 }
 
+/** Draws a number of points for each tile in a list, with a vertex shader that reads the tile from `aTile`. */
+export class TilePass {
+  private readonly scene = new THREE.Scene();
+  private readonly geometry = new THREE.InstancedBufferGeometry();
+
+  constructor(tiles: THREE.InstancedBufferAttribute, readonly material: THREE.RawShaderMaterial, points: number) {
+    this.geometry.setAttribute("aTile", tiles);
+    this.geometry.setDrawRange(0, points);
+    const object = new THREE.Points(this.geometry, material);
+    object.frustumCulled = false;
+    this.scene.add(object);
+  }
+
+  /** Draws the first `count` tiles into a target that is empty before. */
+  draw(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget, count: number): void {
+    this.geometry.instanceCount = count;
+    clear(renderer, target, 0);
+    renderer.render(this.scene, screenCamera);
+  }
+
+  dispose(): void {
+    this.geometry.dispose();
+    this.material.dispose();
+  }
+}
+
 export function floatTarget(width: number, height: number, options: THREE.RenderTargetOptions = {}): THREE.WebGLRenderTarget {
   return new THREE.WebGLRenderTarget(width, height, {
     type: THREE.HalfFloatType,

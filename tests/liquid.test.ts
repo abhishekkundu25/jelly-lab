@@ -9,7 +9,7 @@ import { aboveSurface } from "../src/liquid/air.ts";
 import { MOST } from "../src/liquid/loose.ts";
 import { thicknessOf } from "../src/liquid/kinds.ts";
 import { pointsIn, SPECK, toWorld } from "../src/liquid/pocket.ts";
-import { Puddle } from "../src/liquid/puddle.ts";
+import { Puddle, PUDDLE_CELL, PUDDLE_HALF } from "../src/liquid/puddle.ts";
 import { DEFAULT_GRAVITY } from "../src/physics/material.ts";
 import { FLAVOURS, LIQUIDS } from "../src/render/index.ts";
 
@@ -219,6 +219,7 @@ test("a rewind puts the liquid back", () => {
   expect(only(lab).state.id).toBe(id);
   expect(liquids.volumeIn(id)).toBeCloseTo(all, 6);
   expect(liquids.puddle.volume).toBe(0);
+  expect(liquids.puddle.chart).toBe(null);
   lab.resume();
   run(lab, 1);
   expect(liquids.volumeIn(id)).toBeCloseTo(all, 6);
@@ -310,6 +311,46 @@ describe("a puddle", () => {
     expect(puddle.depthAt(0.4, 0)).toBeGreaterThan(0.01);
     expect(puddle.depthAt(0.65, 0)).toBe(0);
     expect(puddle.depthAt(1, 0)).toBe(0);
+  });
+
+  test("has a chart that is smooth, holds all of it and stays as it is while nobody would see a change", () => {
+    const puddle = new Puddle(kinds);
+    puddle.add(0, 1, 2, 0.1, 0.2);
+    puddle.add(1, 1.3, 2, 0.05, 0.2);
+    for (let i = 0; i < 60; i++) puddle.update(FRAME);
+    puddle.show();
+    const { version } = puddle, { cells, wide, x0, z0, top, tiles } = puddle.chart!;
+    expect(cells.reduce((sum, depth) => sum + depth, 0) * PUDDLE_CELL ** 2).toBeCloseTo(0.15, 5);
+    const at = Math.floor((1 + PUDDLE_HALF) / PUDDLE_CELL) - x0 + wide * (Math.floor((2 + PUDDLE_HALF) / PUDDLE_CELL) - z0);
+    expect(cells[4 * at]! + cells[4 * at + 1]!).toBeCloseTo(puddle.depthAt(1, 2), 2);
+    expect(top).toBeGreaterThan(puddle.depthAt(1, 2));
+    expect(tiles.length).toBeGreaterThan(0);
+    puddle.show();
+    expect(puddle.version).toBe(version);
+    let shown = 0, steps = 0;
+    for (; puddle.moves; steps++) {
+      const before = puddle.version;
+      puddle.update(FRAME);
+      puddle.show();
+      shown += puddle.version - before;
+    }
+    expect(shown).toBeGreaterThan(5);
+    expect(shown).toBeLessThan(0.4 * steps);
+    puddle.clear();
+    puddle.show();
+    expect(puddle.chart).toBe(null);
+  });
+
+  test("is lifted by loose liquid that touches it", () => {
+    const puddle = new Puddle(kinds), middle = () => Math.max(...puddle.chart!.cells);
+    puddle.add(0, 0, 0, 0.1, 0.3);
+    for (let i = 0; i < 60; i++) puddle.update(FRAME);
+    puddle.show();
+    const flat = middle(), drop = (y: number) => ({ count: 1, place: Float32Array.of(0, y, 0), volume: Float32Array.of(0.001), kind: Uint8Array.of(0) });
+    puddle.show(drop(1));
+    expect(middle()).toBe(flat);
+    puddle.show(drop(0.05));
+    expect(middle()).toBeGreaterThan(flat + 0.005);
   });
 
   test("comes back from a snapshot", () => {

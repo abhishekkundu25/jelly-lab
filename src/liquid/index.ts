@@ -152,6 +152,7 @@ export class Liquids {
     this.leaving = [];
     this.loose.clear();
     this.puddle.clear();
+    this.puddle.show();
     this.version++;
   }
 
@@ -307,11 +308,13 @@ export class Liquids {
     if (!this.rests) this.version++;
     this.survey();
     for (const [id, one] of this.held) this.settle(id, one, dt, gravity);
-    if (!this.puddle.moves) return;
-    this.puddle.unblock();
-    for (const { surface } of all) this.puddle.block(surface.position);
+    if (this.puddle.moves) {
+      this.puddle.unblock();
+      for (const { surface } of all) this.puddle.block(surface.position);
+      this.puddle.update(dt);
+    } else if (this.rests) return;
     const { version } = this.puddle;
-    this.puddle.update(dt);
+    this.puddle.show(this.drops);
     if (this.puddle.version !== version) this.version++;
   }
 
@@ -380,6 +383,7 @@ export class Liquids {
     }
     this.survey();
     for (const one of this.held.values()) if (!one.takes) this.showInside(one);
+    this.puddle.show(this.drops);
     this.version++;
   }
 
