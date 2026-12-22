@@ -38,8 +38,8 @@ interface Stroke {
   flavour: Flavour | null;
   size: number;
   tapped: boolean;
-  /** Where the plane meets each piece, since the last step. */
-  readonly spans: Map<number, Span>;
+  /** Where the plane meets each piece now, if that was worked out after the last step. */
+  readonly spans: Map<number, Span | null>;
 }
 
 /** Extent along `sweep` of the surface near the plane. */
@@ -122,8 +122,8 @@ export function createKnife({ lab, view, audio, stage }: Bench): Tool {
     for (const [id, { state, surface }] of lab.pieces) {
       if (s.done.has(id)) continue;
       const span = spanOf(s, surface.position);
-      if (!span || (s.reach > span.far && s.goal > span.far + 0.3)) continue;
       s.spans.set(id, span);
+      if (!span || (s.reach > span.far && s.goal > span.far + 0.3)) continue;
       if (span.near - s.reach < LEAD || state.velocity.every((v) => v === 0)) lab.expectCut(id, planeOf(s));
     }
   }
@@ -132,7 +132,8 @@ export function createKnife({ lab, view, audio, stage }: Bench): Tool {
   function meet(s: Stroke): void {
     for (const [id, piece] of [...lab.pieces]) {
       if (s.done.has(id) || lab.pieces.size >= lab.maxPieces) continue;
-      const span = s.spans.get(id);
+      const known = s.spans.get(id);
+      const span = known === undefined ? spanOf(s, piece.surface.position) : known;
       if (!span || s.reach < span.near || (s.reach > span.far && s.goal > span.far + 0.3)) continue;
       const { far } = span;
       const parts = lab.cut(id, planeOf(s), true);
@@ -145,6 +146,7 @@ export function createKnife({ lab, view, audio, stage }: Bench): Tool {
       s.flavour = piece.flavour;
       learned = true;
     }
+    s.spans.clear();
   }
 
   function open(s: Stroke): void {

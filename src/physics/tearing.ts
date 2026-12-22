@@ -61,6 +61,7 @@ const LARGEST_CHUNK = 0.45;
 export function tearAtNeck(pool: Pool, body: Body, held: readonly HeldNode[], tear: TearEvent): TearEvent {
   const { nodeCount, nodeMass, firstNode } = body;
   const { x, nodeStretch } = pool;
+  const most = LARGEST_CHUNK * body.mass;
   let grip = 0;
   for (const h of held) grip += h.weight * nodeMass[h.node];
   const along = new Float64Array(nodeCount);
@@ -80,12 +81,13 @@ export function tearAtNeck(pool: Pool, body: Body, held: readonly HeldNode[], te
       const level = along[last.node] - depth;
       let effort = 0;
       let chunk = 0;
-      for (let i = 0; i < nodeCount; i++) {
+      // Both sums only grow, so a plane is out as soon as one of them is too large. Most are after a few nodes.
+      for (let i = 0; i < nodeCount && effort < least && chunk <= most; i++) {
         if (along[i] > level) chunk += nodeMass[i];
         const away = Math.abs(along[i] - level) / LAYER;
         if (away < 1) effort += ((1 - away) * nodeMass[i]) / nodeStretch[firstNode + i] ** 2;
       }
-      if (effort >= least || chunk > LARGEST_CHUNK * body.mass) continue;
+      if (effort >= least || chunk > most) continue;
       least = effort;
       best = n;
       height = level;
@@ -93,11 +95,11 @@ export function tearAtNeck(pool: Pool, body: Body, held: readonly HeldNode[], te
   }
   if (least === Infinity) return tear;
   let start = 0;
-  let most = 0;
+  let stretch = 0;
   for (let i = 0; i < nodeCount; i++) {
     const o = 3 * (firstNode + i);
-    if (Math.abs(best[0] * x[o] + best[1] * x[o + 1] + best[2] * x[o + 2] - height) > LAYER || nodeStretch[firstNode + i] < most) continue;
-    most = nodeStretch[firstNode + i];
+    if (Math.abs(best[0] * x[o] + best[1] * x[o + 1] + best[2] * x[o + 2] - height) > LAYER || nodeStretch[firstNode + i] < stretch) continue;
+    stretch = nodeStretch[firstNode + i];
     start = o;
   }
   const off = height - best[0] * x[start] - best[1] * x[start + 1] - best[2] * x[start + 2];

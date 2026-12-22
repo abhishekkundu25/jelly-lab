@@ -167,8 +167,10 @@ for (const [scene, byVariant] of Object.entries(runs)) {
     if (found) {
       const { frames, markedAt } = plays[0];
       console.log(`${key}: ms per frame in each function\n${hottest(found, markedAt, frames, 30)}`);
+      const heavy = frames.filter((f) => f.total > 6);
+      if (heavy.length > 0) console.log(`${key}: ms per frame in each function in the ${heavy.length} frames over 6 ms\n${hottest(found, markedAt, heavy, 45)}`);
       const long = frames.reduce((a, b) => (b.total > a.total ? b : a));
-      console.log(`${key}: ms in each function in the longest frame, ${ms(long.total)} ms, ${long.label}\n${hottest(found, markedAt, [long], 40)}`);
+      console.log(`${key}: ms in each function in the longest frame, ${ms(long.total)} ms, ${long.label}\n${hottest(found, markedAt, [long], 20)}`);
     }
   }
 }

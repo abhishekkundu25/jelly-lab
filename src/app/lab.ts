@@ -249,6 +249,7 @@ export class Lab {
   /** Only a pinching hand may tear. A blade or a spatula strains jelly just as far, but carries it. */
   step(dt: number, canTear: boolean): void {
     if (this.moment !== null) return;
+    if (this.torn.length > 0) this.begin();
     const count = this.beat.next(dt);
     this.physics.step(count * SUBSTEP);
     this.lately = dt;

@@ -274,6 +274,8 @@ struct Seeker<'a> {
     reach: f64,
     /// The sum of the distances at rest and now.
     best: f64,
+    /// A sum that is known to be there. What is above it cannot be the best.
+    enough: f64,
     found: Option<Partner>,
 }
 
@@ -282,16 +284,23 @@ impl Seeker<'_> {
     #[inline(always)]
     unsafe fn try_cell(&mut self, [start, end]: [u32; 2]) {
         unsafe {
-            let (at, facing) = (self.rest.map(|x| f32x4_splat(x as f32)), self.normal.map(|x| f32x4_splat(x as f32)));
+            let [at, facing, now] = [self.rest, self.normal, self.now].map(|v| v.map(|x| f32x4_splat(x as f32)));
+            let square_of = |d: [v128; 3]| f32x4_add(f32x4_add(f32x4_mul(d[0], d[0]), f32x4_mul(d[1], d[1])), f32x4_mul(d[2], d[2]));
             let load = |axes: &Axes, k: usize, i: usize| v128_load(axes[k].as_ptr().add(i) as *const v128);
             for four in (start as usize..end as usize).step_by(4) {
                 // Single precision is off by far less than these margins.
                 let away: [v128; 3] = core::array::from_fn(|k| f32x4_sub(load(&self.other.rest, k, four), at[k]));
                 let product: [v128; 3] = core::array::from_fn(|k| f32x4_mul(load(&self.other.rest_normal, k, four), facing[k]));
-                let square = f32x4_add(f32x4_add(f32x4_mul(away[0], away[0]), f32x4_mul(away[1], away[1])), f32x4_mul(away[2], away[2]));
+                let square = square_of(away);
                 let along = f32x4_add(f32x4_add(product[0], product[1]), product[2]);
                 let limit = f32x4_splat((self.reach * self.reach * 1.0001) as f32 + 1e-20);
                 let good = v128_and(f32x4_le(square, limit), f32x4_le(along, f32x4_splat(FACING as f32 + 1e-4)));
+                if !v128_any_true(good) {
+                    continue;
+                }
+                let gone: [v128; 3] = core::array::from_fn(|k| f32x4_sub(load(&self.other.now, k, four), now[k]));
+                let score = f32x4_add(f32x4_sqrt(square), f32x4_sqrt(square_of(gone)));
+                let good = v128_and(good, f32x4_le(score, f32x4_splat((min(self.best, self.enough) * 1.0001) as f32 + 1e-20)));
                 let mut left = i32x4_bitmask(good) as u32;
                 while left != 0 {
                     let i = four + left.trailing_zeros() as usize;
@@ -351,7 +360,9 @@ unsafe fn find_partners(number: usize, other_number: usize) {
             if face.keys[i] != key {
                 key = face.keys[i];
                 let (word, bit) = bit_of(key);
-                is_near = other.nearby[word] & bit != 0;
+                let low = place_at(key).map(|x| x as f64 * CELL - 1.01 * REST_TOLERANCE - 1e-6);
+                is_near = other.nearby[word] & bit != 0
+                    && (0..3).all(|k| other.face.rest[1][k] >= low[k] && other.face.rest[0][k] <= low[k] + CELL + 2.02 * REST_TOLERANCE + 2e-6);
                 if is_near {
                     around = Around { table: other.table, place: place_at(key), ranges: [None; 27] };
                 }
@@ -369,7 +380,7 @@ unsafe fn find_partners(number: usize, other_number: usize) {
                 best = partner.rest_distance as f64 + length(minus(known, now));
             }
             let normal = read(&face.rest_normal, i);
-            let mut seeker = Seeker { other: &other, rest, normal, now, reach: min(best, REST_TOLERANCE), best, found: None };
+            let mut seeker = Seeker { other: &other, rest, normal, now, reach: min(best, REST_TOLERANCE), best, enough: best, found: None };
             // The best of the same cell is mostly the best of all.
             seeker.try_cell(around.range([0; 3]));
             // The eight cells around the nearest corner, less those that are out of reach.
@@ -377,6 +388,7 @@ unsafe fn find_partners(number: usize, other_number: usize) {
             let is_far: [bool; 3] = core::array::from_fn(|k| (rest[k] - middle[k] * CELL).abs() > seeker.reach + 1e-6);
             if is_far != [true; 3] {
                 // Equals are taken in the order of the cells, so all are tried again.
+                seeker.enough = seeker.best;
                 (seeker.best, seeker.found) = (best, None);
                 for corner in 0..8 {
                     let step: [i32; 3] = core::array::from_fn(|k| middle[k] as i32 - (corner >> k & 1) - around.place[k]);
