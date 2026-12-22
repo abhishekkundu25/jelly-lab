@@ -24,7 +24,6 @@ const scenes: Record<string, { seconds: number; play: (s: Synth) => void }> = {
   "tear large": { seconds: 1.2, play: (s) => s.tear(0.05, 1, 0) },
   part: { seconds: 1, play: (s) => s.part(0.05, 0.6, 0) },
   smash: { seconds: 1.6, play: (s) => s.smash(0.05, 1, 0) },
-  "knife tap": { seconds: 0.6, play: (s) => s.knifeTap(0.05, 0) },
   "squish swell": { seconds: 3, play: (s) => frames(0.1, 2.6, (t, p) => s.setSquish(t, swell(p))) },
   "slice swell": { seconds: 3, play: (s) => frames(0.1, 2.6, (t, p) => s.setSlice(t, swell(p))) },
   "wobble dying": { seconds: 3, play: (s) => frames(0.1, 2.8, (t, p) => s.setWobble(t, 1 - p, 1)) },

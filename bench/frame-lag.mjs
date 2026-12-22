@@ -52,20 +52,20 @@ async function play() {
     return NaN;
   };
   const out = {};
-  const tools = { hand: "Grab", poke: "Poke", knife: "Slice", hammer: "Smash", spatula: "Lift" };
+  const tools = { hand: "Grab", poke: "Poke", slice: "Slice", hammer: "Smash", spatula: "Lift" };
   for (const [tool, name] of Object.entries(tools)) {
     click(name);
     await rest();
     pointer("pointermove", X, Y - 40);
     for (let i = 0; i < 30; i++) await frame();
-    if (tool === "knife") {
+    if (tool === "slice") {
       const pieces = [];
       const cut = await count(
         (i) => i === 0 ? pointer("pointerdown", X, Y - 190) : pointer("pointermove", X - i, Y - 190 + 18 * i),
         () => { pieces.push(lab.pieces.size); return lab.pieces.size > 1 && lab.physics.weldCount === 0; },
       );
-      out["knife: first cut"] = pieces.findIndex((n) => n > 1);
-      out["knife: halves let go"] = cut;
+      out["slice: first cut"] = pieces.findIndex((n) => n > 1);
+      out["slice: halves let go"] = cut;
       pointer("pointerup", X, Y + 200);
       continue;
     }

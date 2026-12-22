@@ -24,7 +24,6 @@ export interface Audio {
   setSlice(amount: number): void;
   smash(strength: number, pan: number): void;
   /** the blade meets the stone table, soft */
-  knifeTap(pan: number): void;
   /** continuous, 0..1: a barely audible low jiggle */
   wobble(energy: number, size: number): void;
   /** The time stone. `power` 0..1 is continuous; `speed` is seconds rewound per second, negative when scrubbing forwards. */
@@ -76,7 +75,6 @@ export function createAudio(): Audio {
     tear: (size, pan) => send((s, t) => s.tear(t, size, pan)),
     part: (size, pan) => send((s, t) => s.part(t, size, pan)),
     smash: (strength, pan) => send((s, t) => s.smash(t, strength, pan)),
-    knifeTap: (pan) => send((s, t) => s.knifeTap(t, pan)),
     setSquish: (amount) => send((s, t) => s.setSquish(t, amount)),
     setSlice: (amount) => send((s, t) => s.setSlice(t, amount)),
     wobble: (energy, size) => send((s, t) => s.setWobble(t, energy, size)),

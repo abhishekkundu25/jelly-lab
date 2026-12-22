@@ -16,6 +16,14 @@ export interface Pointer {
   y: number;
 }
 
+/** What a touch leaves on the screen for a moment, in pixels, with the time of `performance.now()` for each part. */
+export interface Marks {
+  /** Where the pointer was. `first` starts a new swipe. */
+  readonly points: (Pointer & { readonly time: number; readonly first?: true })[];
+  readonly cuts: { readonly from: Pointer; readonly to: Pointer; readonly time: number }[];
+  readonly pokes: (Pointer & { readonly time: number })[];
+}
+
 /** One way to touch the jelly. The app calls `press`, `drag` and `lift` for one pointer at a time. */
 export interface Tool {
   readonly hint: string;
@@ -30,6 +38,9 @@ export interface Tool {
   /** Called every frame after physics. The moment to say which cuts the next `update` may make. */
   expect?(): void;
   readonly visual: ToolVisual;
+  readonly marks?: Marks;
+  /** For tools that show nothing themselves. */
+  readonly cursor?: string;
   readonly colliders: readonly ToolCollider[];
   /** Loudness of continuous sound, 0 to 1. */
   readonly squish: number;

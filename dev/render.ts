@@ -119,8 +119,6 @@ const scenes: Record<string, () => void> = {
 
 const tools: Record<string, (t: number) => ToolVisual> = {
   none: () => ({ type: "none" }),
-  knife: () => ({ type: "knife", edge: [number("tx", 0.1), number("ty", 0.55), number("tz", 0)], along: [Math.sin(0.35), 0, -Math.cos(0.35)].map((x) => x * -1) as unknown as Vec3, rise: [0, 1, 0], length: 3.2 }),
-  finger: () => ({ type: "finger", position: [number("tx", 0.55), number("ty", 1.35), number("tz", 0.3)], radius: 0.16, pressed: true }),
   hammer: () => ({ type: "hammer", position: [number("tx", 0.4), number("ty", 1.35), number("tz", 0.2)], swing: number("swing", 1) }),
   spatula: () => ({ type: "spatula", position: [number("tx", 1.5), number("ty", 0.01), number("tz", 1)], yaw: number("yaw", 0.6) }),
 };

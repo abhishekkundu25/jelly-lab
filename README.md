@@ -21,8 +21,8 @@ Open the address that Vite prints. You need a browser with WebGL2.
 | Tool | Key | What to do |
 | --- | --- | --- |
 | Grab | 1 | Drag the jelly. Pull slowly to lift it, or pull hard to tear a piece off. |
-| Poke | 2 | Press and hold, then drag. |
-| Slice | 3 | Swipe across the jelly in any direction. Stop halfway to leave a half-cut. |
+| Poke | 2 | Tap for a quick poke, or press and hold, then drag. |
+| Slice | 3 | Swipe across the jelly in any direction. One swipe makes one straight cut. |
 | Smash | 4 | Click the jelly. |
 | Lift | 5 | Press a piece and drag up. Flick to toss it. |
 | Rewind | 6 | Hold to turn back time. Drag left to go faster, or right to slow down and run forwards again. |
@@ -37,7 +37,7 @@ These stay on while you use any tool:
 
 Rewind also brings back what the hole ate and what the grinder ground. It remembers up to 45 seconds of movement.
 
-Drag the table to turn the camera. With the knife, use the right mouse button instead. Scroll or pinch to zoom.
+Drag the table to turn the camera. While you slice, use the right mouse button or two fingers instead. Scroll or pinch to zoom.
 
 `R` starts over, `D` drops another jelly on top, `S` turns on slow motion, and `M` mutes the sound.
 

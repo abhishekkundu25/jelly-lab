@@ -8,7 +8,7 @@
 // time    milliseconds per frame, on the GPU and on the CPU, of the working tree and of the reference in turn.
 // passes  GPU time of every pass.
 // change  milliseconds per frame of a page that runs by itself while the quality goes from high to medium to low
-//         and back, and then a knife appears and goes.
+//         and back, and then a spatula appears and goes.
 //         --load 4 draws every frame four times, like a slower GPU.
 // reuse   how much of the jelly could show what it showed in the last frame, or what its neighbours show.
 // --tweak depth+clear,depth  times the working tree plain and with each set of ideas in bench/render/tweak.ts instead.
@@ -34,7 +34,7 @@ const SCREENS = {
   small: { viewport: { width: 720, height: 450 }, deviceScaleFactor: 2 },
   phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 },
 };
-const ALL = ["pudding", "still", "orbit", "wobble", "halt", "pieces", "hole", "grinder", "knife", "flavours", "edge"];
+const ALL = ["pudding", "still", "orbit", "wobble", "halt", "pieces", "hole", "grinder", "spatula", "flavours", "edge"];
 const PORT = 20000 + (process.pid % 20000);
 /** Frames before the picture is taken, enough for the light, the film on the table and the focus to follow the jelly. */
 const SHOT_AT = 33;
@@ -215,7 +215,7 @@ if (mode === "motion") {
   for (const scene of scenes)
     for (let round = 0; round < rounds; round++) {
       const page = await open(nameOf(work), scene, "high");
-      const frames = await page.evaluate((load) => window.api.change(["medium", "low", "medium", "high", "knife", "hand"], load, 60), load);
+      const frames = await page.evaluate((load) => window.api.change(["medium", "low", "medium", "high", "spatula", "hand"], load, 60), load);
       await page.close();
       const usual = frames.map((f) => f.gap).toSorted((a, b) => a - b)[frames.length >> 1];
       console.log(`${scene}, drawn ${load} times, usual frame ${usual.toFixed(1)} ms`);

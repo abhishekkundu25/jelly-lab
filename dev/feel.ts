@@ -21,7 +21,7 @@ const flavours = [
 const hints: Record<ToolId, string> = {
   hand: "Drag the jelly to stretch it",
   poke: "Press anywhere on the jelly",
-  knife: "Draw a line across the jelly",
+  slice: "Draw a line across the jelly",
   hammer: "Hold, then let go to smash",
   spatula: "Slide under a piece and lift",
   time: "Hold to turn back time",
@@ -84,7 +84,6 @@ if (query.has("sounds")) {
     tear: () => audio.tear(0.7, 0),
     part: () => audio.part(0.6, 0),
     smash: () => audio.smash(1, 0),
-    "knife tap": () => audio.knifeTap(0),
     squish: layer((v) => audio.setSquish(v)),
     slice: layer((v) => audio.setSlice(v)),
     wobble: layer((v) => audio.wobble(v, 1)),

@@ -109,7 +109,7 @@ export function drive() {
         pause: 60,
         during: () => { for (let i = 0; i < 240; i++) queue.push(() => i % 40 === 0 && window.lab.physics.blast([0, 0, 0], 3, 4)); },
       },
-      hand: tool("Grab"), poke: tool("Poke"), knife: tool("Slice", false), hammer: tool("Smash", false), spatula: tool("Lift"),
+      hand: tool("Grab"), poke: tool("Poke"), hammer: tool("Smash", false), spatula: tool("Lift"),
       time: { before: () => { click("Rewind"); kick(); setTimeout(() => { pointer("pointermove", X, Y); pointer("pointerdown", X, Y); }, 1500); }, pause: 100, during: () => circle(90, X, Y, 20) },
       hole: { before() {}, during() { queue.push(() => click("Black hole")); wait(500); } },
       grinder: {
@@ -158,7 +158,7 @@ export function drive() {
     watch(view, { update: "camera", follow: "camera" });
     for (const tool of Object.values(tools)) watch(tool, { update: "tool" });
     for (const gadget of Object.values(gadgets)) watch(gadget, { update: "gadgets", show: "gadgets" });
-    watch(audio, { setSquish: "sound", setSlice: "sound", wobble: "sound", impact: "sound", tear: "sound", smash: "sound", part: "sound", knifeTap: "sound", poke: "sound", release: "sound", gulp: "sound", plop: "sound", expectImpact: "sound", setHole: "sound", setGrinder: "sound" });
+    watch(audio, { setSquish: "sound", setSlice: "sound", wobble: "sound", impact: "sound", tear: "sound", smash: "sound", part: "sound", poke: "sound", release: "sound", gulp: "sound", plop: "sound", expectImpact: "sound", setHole: "sound", setGrinder: "sound" });
     watch(ui, { setPast: "ui", setHint: "ui", setPieces: "ui" });
     if (lab.partner) {
       const { receive } = lab.partner;

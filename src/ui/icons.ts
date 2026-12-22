@@ -14,9 +14,10 @@ export const toolIcons: Record<ToolId, string> = {
      <path d="M7.4 5.2C7.4 3 8.8 1.5 11 1.5h4.3c2.2 0 3.7 1.6 3.7 3.7v4.6a1.35 1.35 0 0 1-2.7 0v1a1.35 1.35 0 0 1-2.7 0v.6a1.35 1.35 0 0 1-2.7 0V9.5H7.4z"/>
      <path fill="none" stroke="currentColor" stroke-width="1.7" d="M2.2 18.2c2.9 0 3.4 3.8 6.6 3.8s3.7-3.8 6.6-3.8h6.4"/>`,
   ),
-  knife: icon(
-    `<g transform="translate(1.6 1.2) scale(.88) rotate(-48 12 12)"><path d="M-2.6 17.5C.2 11.2 5.3 7.6 12.7 7.6h1.9v10.5H-2.2c-.5 0-.6-.2-.4-.6z"/>
-     <path d="M15.6 7.6h8.6c1.1 0 2 .9 2 2v.6c0 1.1-.9 1.9-2 1.8l-8.6-.6z"/></g>`,
+  slice: icon(
+    `<path d="M11.6 5.4 5.8 20.6H4c-1.6 0-2.7-1.2-2.5-2.8l.9-6.6C3 7.5 6 5 9.7 5c.7 0 1.3.1 1.9.4z"/>
+     <path d="M16.2 7.3c2.9 1 4.9 3.1 5.3 5.9l.7 4.6c.2 1.6-.9 2.8-2.5 2.8H11.1z"/>
+     <path d="M17.9.6 14 12.4 7.2 23.6 11.1 11.7z"/>`,
   ),
   hammer: icon(
     `<g transform="rotate(40 12 12)"><rect x="4.2" y="1.2" width="15.6" height="7.6" rx="1.8"/>

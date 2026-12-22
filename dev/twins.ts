@@ -370,7 +370,7 @@ function loop(now: number): void {
   last = now;
   waiting += (dt * (slow ? SLOW : 1)) / FRAME;
   for (; waiting >= 1; waiting--) advance();
-  const visual: ToolVisual = press?.tool === "finger" ? { type: "finger", position: vec3(finger.at), radius: finger.radius, pressed: true } : { type: "none" };
+  const visual: ToolVisual = { type: "none" };
   for (const side of sides) side.draw(waiting, dt, visual);
 }
 

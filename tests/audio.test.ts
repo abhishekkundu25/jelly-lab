@@ -15,7 +15,6 @@ const oneShots: Record<string, (random: () => number, amount: number) => Float32
   tear: (random, amount) => sounds.tearSound(RATE, random, amount),
   part: (random, amount) => sounds.partSound(RATE, random, amount),
   smash: (random, amount) => sounds.smashSound(RATE, random, amount),
-  knifeTap: (random) => sounds.knifeTapSound(RATE, random),
   resume: (random) => sounds.resumeSound(RATE, random),
   gulp: (random, amount) => sounds.gulpSound(RATE, random, amount),
   plop: (random) => sounds.plopSound(RATE, random),

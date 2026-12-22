@@ -74,6 +74,13 @@ export class View {
     return this.raycaster.ray;
   }
 
+  /** Where a world point is on the page. */
+  pixel(point: THREE.Vector3): { x: number; y: number } {
+    const { left, bottom } = this.canvas.getBoundingClientRect(), { clientWidth, clientHeight } = this.canvas;
+    const { x, y } = point.clone().project(this.camera);
+    return { x: left + ((x + 1) / 2) * clientWidth, y: bottom - ((y + 1) / 2) * clientHeight };
+  }
+
   /** The pointer on the plane that faces the camera and goes through `through`. */
   onFacingPlane(x: number, y: number, through: THREE.Vector3): THREE.Vector3 {
     const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(this.forward(), through);

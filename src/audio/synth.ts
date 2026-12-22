@@ -12,7 +12,6 @@ export interface Synth {
   tear(time: number, size: number, pan: number): void;
   part(time: number, size: number, pan: number): void;
   smash(time: number, strength: number, pan: number): void;
-  knifeTap(time: number, pan: number): void;
   setSquish(time: number, amount: number): void;
   setSlice(time: number, amount: number): void;
   setWobble(time: number, energy: number, size: number): void;
@@ -51,7 +50,7 @@ const MIN_IMPACT_SPEED = 0.2;
 
 /** Seconds before the same event may sound again. */
 const MIN_GAP: Record<EventName, number> = {
-  impact: 0.06, poke: 0.07, release: 0.08, tear: 0.12, part: 0.12, smash: 0.15, knifeTap: 0.12,
+  impact: 0.06, poke: 0.07, release: 0.08, tear: 0.12, part: 0.12, smash: 0.15,
   resume: 0.3, gulp: 0.09, plop: 0.045, gravity: 0.3, tick: 0.05,
 };
 
@@ -223,9 +222,6 @@ export function createSynth(
     smash(time, strength, pan) {
       const s = clamp(strength, 0, 1);
       play("smash", time, 0.42 + 0.36 * s, pan, s);
-    },
-    knifeTap(time, pan) {
-      play("knifeTap", time, 0.14, pan);
     },
     setSquish(time, amount) {
       const a = clamp(amount, 0, 1);

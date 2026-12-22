@@ -15,7 +15,7 @@ export interface Scene {
   readonly camera: { yaw: number; pitch: number; distance: number; target: Vec3 };
   readonly hole?: { center: Vec3; radius: number; feeding: number };
   readonly grinder?: { load: number; turnPerFrame: number };
-  readonly knife?: { edge: Vec3 };
+  readonly spatula?: { position: Vec3 };
   /** From this frame on the jelly rests, and nobody says otherwise. */
   readonly restsAfter?: number;
   /** How far the camera turns around the table in a frame. */
@@ -132,8 +132,8 @@ export const SCENES: Record<string, () => Scene> = {
     run(world, 5);
     return record(world, LENGTH, (i) => [4, 5, 2][i]!, { yaw: 0.6, pitch: 0.7, distance: 5, target: [0, 0.4, 0] });
   },
-  /** A blade halfway through, with the two halves still joined below its edge, over two more jellies. */
-  knife() {
+  /** A spatula in front of a half cut jelly, whose halves are still joined further down, and two more. */
+  spatula() {
     const world = createPhysics();
     put(world, "pudding", [0, 0.02, 0]);
     put(world, "ring", [1.7, 0.02, -1.7]);
@@ -146,6 +146,6 @@ export const SCENES: Record<string, () => Scene> = {
     world.impulse([0, 1.4, 0], 1.2, [3, 0, 1]);
     run(world, 6);
     const count = world.bodies.size;
-    return { ...record(world, LENGTH, (i) => (i < count - 2 ? 1 + 2 * i : 0)), knife: { edge: [0.1, 0.6, 0] } };
+    return { ...record(world, LENGTH, (i) => (i < count - 2 ? 1 + 2 * i : 0)), spatula: { position: [0.9, 0.3, 0.9] } };
   },
 };

@@ -36,6 +36,27 @@
   display: none;
 }
 
+/* The trail of a swipe and the ring around a poke, over the scene and under the keys. */
+.jl-trail {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.jl-trail path:first-child {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.4);
+  stroke-width: 9;
+  stroke-linejoin: round;
+}
+
+.jl-trail path:last-child {
+  fill: #fff;
+  stroke: rgb(28 53 87 / 0.35);
+  stroke-width: 1;
+}
+
 .jl-tray {
   position: absolute;
   padding: calc(4 * var(--px));

@@ -2,7 +2,7 @@ import type { MouldId } from "../core/types";
 import { actionIcons, gadgetIcons, mouldIcons, toolIcons } from "./icons";
 import "./ui.css";
 
-export type ToolId = "hand" | "poke" | "knife" | "hammer" | "spatula" | "time";
+export type ToolId = "hand" | "poke" | "slice" | "hammer" | "spatula" | "time";
 export type GadgetId = "hole" | "grinder" | "float";
 /** `auto` watches the frame rate and picks one of the others. */
 export type QualityChoice = "auto" | "high" | "medium" | "low";
@@ -53,7 +53,7 @@ export interface Ui {
 const TOOLS: readonly { id: ToolId; name: string }[] = [
   { id: "hand", name: "Grab" },
   { id: "poke", name: "Poke" },
-  { id: "knife", name: "Slice" },
+  { id: "slice", name: "Slice" },
   { id: "hammer", name: "Smash" },
   { id: "spatula", name: "Lift" },
   { id: "time", name: "Rewind" },

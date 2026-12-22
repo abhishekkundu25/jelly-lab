@@ -33,13 +33,13 @@ const rounds = Number(option("--rounds", 3));
 const mould = option("--mould", "Pudding");
 const profile = flag("--profile"), raw = flag("--raw"), flat = flag("--flat");
 const patience = Number(option("--quiet", 0)), counting = Number(option("--busy", 0));
-const USUAL = ["idle", "moving", "stack", "pieces", "hand", "poke", "knife", "hammer", "spatula", "time", "float"];
+const USUAL = ["idle", "moving", "stack", "pieces", "hand", "poke", "hammer", "spatula", "time", "float"];
 const ACTIONS = ["slice", "tear", "smash", "drop", "mould", "hole", "grinder"];
 const shot = flag("--shot"), alone = flag("--alone");
 const scenes = args.length ? args : [...USUAL, ...ACTIONS];
 
-const OWN = ["app/beat.ts", "app/finger.ts", "app/float.ts", "app/gadget.ts", "app/grinder.ts", "app/hand.ts", "app/hole.ts", "app/knife.ts", "app/lab.ts",
-  "app/mallet.ts", "app/spatula.ts", "app/stone.ts", "app/timeline.ts", "app/tool.ts", "main.ts", "physics", "geometry", "wasm", "worker", "audio"];
+const OWN = ["app/beat.ts", "app/float.ts", "app/gadget.ts", "app/grinder.ts", "app/hand.ts", "app/hole.ts", "app/lab.ts",
+  "app/mallet.ts", "app/poke.ts", "app/spatula.ts", "app/stone.ts", "app/swipe.ts", "app/timeline.ts", "app/tool.ts", "main.ts", "physics", "geometry", "wasm", "worker", "audio"];
 
 function sourceOf(variant) {
   if (variant === "now") return join(root, "src");

@@ -182,16 +182,6 @@ export function smashSound(rate: number, random: Random, strength: number): Samp
   return finish(tape, 1);
 }
 
-export function knifeTapSound(rate: number, random: Random): Samples {
-  const tape = createTape(rate, 0.25, random);
-  const tune = vary(random, 0.05);
-  for (const [freq, gain, ring] of [[290, 0.7, 1], [610, 0.5, 2], [1130, 0.22, 3.2], [1720, 0.08, 4]] as const) {
-    addBubble(tape, 0, { freq: freq * tune, gain: gain * vary(random, 0.2), ring, rise: 0 });
-  }
-  addNoise(tape, 0, 0.05, { freq: () => 900, gain: burst(0.002, 0.006, 0.25), resonance: 0.8 });
-  return finish(tape, 1);
-}
-
 /** Slow drift that repeats exactly once per loop, so the seam is silent. */
 function drift(random: Random, seconds: number, cycles: readonly number[]) {
   const phases = cycles.map(() => random() * 2 * Math.PI);

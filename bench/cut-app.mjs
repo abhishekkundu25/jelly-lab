@@ -1,10 +1,10 @@
 // Usage: node bench/cut-app.mjs [--rounds 5] [--mould Pudding] [--only now]
-// Plays the finished app in Chrome: a knife slices a fresh jelly four times, then a mallet smashes a new one. Every load
+// Plays the finished app in Chrome: swipes slice a fresh jelly four times, then a mallet smashes a new one. Every load
 // of the page is a new process, so the first slice is as slow as it is for a visitor. Times the work of the main thread
 // per frame, in the same app with three versions of the code that cuts:
 // before  the frozen geometry and physics of bench/reference-geometry
 // now     src as it is
-// spread  the same, and the knife makes one cut per frame and the mallet spends 1 ms on cuts instead of 3
+// spread  the same, and the mallet spends 1 ms on cuts instead of 3
 import { createReadStream, existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
@@ -74,7 +74,6 @@ async function bundle(variant) {
         if (variant !== "spread") return;
         const edits = {
           "/src/app/mallet.ts": ["const CUT_BUDGET = 3;", "const CUT_BUDGET = 1;"],
-          "/src/app/knife.ts": ["      learned = true;\n    }\n  }", "      learned = true;\n      break;\n    }\n  }"],
         };
         const edit = Object.entries(edits).find(([file]) => id.endsWith(file))?.[1];
         if (!edit) return;

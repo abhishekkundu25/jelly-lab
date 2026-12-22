@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { describe, expect, test } from "vitest";
 import { createHand } from "../src/app/hand.ts";
-import { createKnife } from "../src/app/knife.ts";
 import { Lab, type Piece } from "../src/app/lab.ts";
 import type { Bench, Tool } from "../src/app/tool.ts";
+import { createPoke } from "../src/app/poke.ts";
+import { createSwipe } from "../src/app/swipe.ts";
 import { View } from "../src/app/view.ts";
 import type { MouldId } from "../src/core/types.ts";
 import { FLAVOURS } from "../src/render/index.ts";
@@ -16,7 +17,7 @@ type Point = readonly [x: number, y: number];
 class Play {
   readonly lab: Lab;
   private readonly view: View;
-  private readonly bench: Bench;
+  readonly bench: Bench;
 
   constructor(mould: MouldId) {
     const silent = new Proxy({}, { get: () => () => {} }) as never;
@@ -55,6 +56,7 @@ class Play {
     tool?.update(FRAME, at ? pixels(at) : null);
     this.lab.physics.tools = tool?.colliders ?? [];
     this.lab.step(FRAME, true);
+    tool?.expect?.();
   }
 }
 
@@ -120,8 +122,8 @@ describe("pulling", () => {
 
 test("the halves of a cut pudding stand apart", () => {
   const play = new Play("pudding");
-  const knife = play.swipe(createKnife, [0, -230], [0, 260], 1);
-  play.wait(3, knife);
+  const slicer = play.swipe(createSwipe, [0, -230], [0, 260], 1);
+  play.wait(3, slicer);
   expect(play.pieces).toHaveLength(2);
   expect(play.lab.physics.weldCount).toBe(0);
   const [a, b] = play.pieces as [Piece, Piece];
@@ -134,8 +136,76 @@ test("the halves of a cut pudding stand apart", () => {
 
 test("a quick swipe through the jelly leaves nothing joined", () => {
   const play = new Play("cube");
-  const knife = play.swipe(createKnife, [40, -230], [40, 260], 0.25);
-  play.wait(2, knife);
+  const slicer = play.swipe(createSwipe, [40, -230], [40, 260], 0.25);
+  play.wait(2, slicer);
   expect(play.pieces).toHaveLength(2);
   expect(play.lab.physics.weldCount).toBe(0);
+});
+
+/** Presses, goes through all `points` at `step` pixels per frame, and lifts. */
+function draw(play: Play, points: readonly Point[], step: number): void {
+  const tool = createSwipe(play.bench);
+  tool.press(pixels(points[0]!));
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1]!, points[i]!];
+    const frames = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step);
+    for (let f = 1; f <= frames; f++) {
+      const at: Point = [a[0] + ((b[0] - a[0]) * f) / frames, a[1] + ((b[1] - a[1]) * f) / frames];
+      tool.drag(pixels(at));
+      play.wait(FRAME, tool, at);
+    }
+  }
+  tool.lift();
+  play.wait(1.5, tool);
+}
+
+describe("one swipe", () => {
+  test.each([6, 40, 2000])("cuts once, however it wanders, at %i pixels per frame", (step) => {
+    const play = new Play("pudding");
+    draw(play, [[-420, -40], [420, -20], [-420, 60], [0, -300], [40, 300]], step);
+    expect(play.pieces).toHaveLength(2);
+  });
+
+  test("cuts everything it crosses", () => {
+    const play = new Play("pudding");
+    draw(play, [[0, -300], [0, 300]], 40);
+    draw(play, [[-420, 0], [420, 0]], 40);
+    expect(play.pieces).toHaveLength(4);
+  });
+
+  test("may start in the jelly or end in it, but a dab is no swipe", () => {
+    for (const [points, pieces] of [[[[0, 0], [20, 300]], 2], [[[0, -300], [0, 90]], 2], [[[0, 0], [12, 4]], 1], [[[0, -300], [0, -100]], 1]] as [Point[], number][]) {
+      const play = new Play("pudding");
+      draw(play, points, 25);
+      expect(play.pieces, JSON.stringify(points)).toHaveLength(pieces);
+    }
+  });
+
+  test("cuts level from left to right and leaves the top on", () => {
+    const play = new Play("cube");
+    draw(play, [[-420, 0], [420, 0]], 40);
+    expect(play.pieces).toHaveLength(2);
+    const [lower, upper] = play.pieces.map(bottom).sort((a, b) => a - b) as [number, number];
+    expect(lower).toBeLessThan(0.03);
+    expect(upper).toBeGreaterThan(0.3);
+  });
+});
+
+test("the shortest tap still pokes a dent that springs back", () => {
+  const play = new Play("pudding");
+  const poke = createPoke(play.bench);
+  const [{ state }] = play.pieces as [Piece];
+  const before = state.position.slice();
+  const furthest = () => state.position.reduce((most, x, i) => Math.max(most, Math.abs(x - before[i]!)), 0);
+  poke.press(pixels([0, -20]));
+  poke.lift();
+  let deepest = 0;
+  for (let i = 0; i < 20; i++) {
+    play.wait(FRAME, poke);
+    deepest = Math.max(deepest, furthest());
+  }
+  expect(deepest).toBeGreaterThan(0.2);
+  play.wait(3, poke);
+  expect(poke.colliders).toHaveLength(0);
+  expect(furthest()).toBeLessThan(0.06);
 });

@@ -1,12 +1,12 @@
 import { Vector3 } from "three";
 import "./style.css";
 import { Lab, vec3 } from "./app/lab";
-import { createFinger } from "./app/finger";
 import { createHand } from "./app/hand";
-import { createKnife } from "./app/knife";
 import { createMallet } from "./app/mallet";
+import { createPoke } from "./app/poke";
 import { createSpatula } from "./app/spatula";
 import { createStone } from "./app/stone";
+import { createSwipe } from "./app/swipe";
 import { createFloat } from "./app/float";
 import type { Gadget } from "./app/gadget";
 import { Governor } from "./app/governor";
@@ -19,6 +19,7 @@ import { createAudio } from "./audio";
 import { GRINDER } from "./core/grinder";
 import type { MouldId } from "./core/types";
 import { createStage, FLAVOURS, type Flavour, type Quality } from "./render";
+import { createTrail } from "./ui/trail";
 import { createUi, type GadgetId, type QualityChoice, type ToolId } from "./ui";
 
 const MOULDS: readonly { id: MouldId; name: string }[] = [
@@ -50,8 +51,8 @@ const bench: Bench = { lab, view, stage, audio };
 const stone = createStone(bench);
 const tools: Record<ToolId, Tool> = {
   hand: createHand(bench),
-  poke: createFinger(bench),
-  knife: createKnife(bench),
+  poke: createPoke(bench),
+  slice: createSwipe(bench),
   hammer: createMallet(bench),
   spatula: createSpatula(bench),
   time: stone,
@@ -118,6 +119,8 @@ const ui = createUi(document.querySelector<HTMLElement>("#ui")!, { flavours: FLA
     view.widen(9.5);
   },
 });
+
+const trail = createTrail(document.querySelector<HTMLElement>("#ui")!);
 
 function startOver(): void {
   tools[toolId].lift();
@@ -249,7 +252,8 @@ function frame(now: number): void {
   if (tool.learned) ui.setHint(null);
   ui.setPast(lab.past);
   if (pieceCount !== lab.pieces.size) ui.setPieces((pieceCount = lab.pieces.size));
-  canvas.style.cursor = tool.visual.type === "none" && toolId !== "time" ? (working === null ? "grab" : "grabbing") : "none";
+  trail(tool.marks);
+  canvas.style.cursor = tool.cursor ?? (tool.visual.type === "none" && toolId !== "time" ? (working === null ? "grab" : "grabbing") : "none");
   stage.render(dt);
   if (opening) {
     const [jelly] = lab.pieces.values();
