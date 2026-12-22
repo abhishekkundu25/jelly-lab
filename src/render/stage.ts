@@ -124,6 +124,7 @@ const MIN_HORIZONTAL_TANGENT = 0.225;
 
 interface Body {
   position: Float32Array;
+  normal: Float32Array;
   bounds: THREE.Box3;
   /** Its bounds when it was last seen moving. */
   still: THREE.Box3;
@@ -666,7 +667,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     const pours = puddle.version !== shownPuddle;
     shownPuddle = puddle.version;
     if (pours) lights.pour(puddle, liquidMedia);
-    return [flow.show(loose), pours];
+    return [flow.show(loose, bodies.values()), pours];
   }
 
   function render(dt: number): void {
@@ -746,7 +747,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       shownLiquid = -1;
       const gap = seams.add(id, shape, deformed);
       herd.add(id, { position: deformed.position, normal: deformed.normal, rest, code, gap, indices });
-      const body = { position: deformed.position, bounds: new THREE.Box3(), still: new THREE.Box3() };
+      const body = { position: deformed.position, normal: deformed.normal, bounds: new THREE.Box3(), still: new THREE.Box3() };
       measure(body);
       bodies.set(id, body);
       bodiesMoved = true;
