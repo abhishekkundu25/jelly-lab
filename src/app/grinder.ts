@@ -82,6 +82,12 @@ function build(): ToolCollider[] {
   ];
 }
 
+/** Half the inner width of the machine at a height. */
+function halfWidth(y: number): number {
+  const width = THREE.MathUtils.mapLinear(y, throat.y, mouth.y, throat.half, mouth.half);
+  return THREE.MathUtils.clamp(width, throat.half, mouth.half);
+}
+
 /** A machine that grinds the jelly in its funnel and drops it out at the front in little cubes. */
 export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
   const parts = build();
@@ -113,8 +119,7 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
     return [...lab.pieces.values()].filter((piece) => {
       if (piece.state.shape === nugget || sinking.has(piece.state.id)) return false;
       const { x, y, z } = lab.centre(piece.state.id);
-      const width = THREE.MathUtils.mapLinear(y, throat.y, mouth.y, throat.half, mouth.half);
-      return y > 0.4 && Math.max(Math.abs(x - X), Math.abs(z - Z)) < THREE.MathUtils.clamp(width, throat.half, mouth.half);
+      return y > 0.4 && Math.max(Math.abs(x - X), Math.abs(z - Z)) < halfWidth(y);
     });
   }
 
@@ -162,8 +167,10 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
     const flat = Math.exp(-SQUEEZE * dt);
     let high = -Infinity;
     for (let i = 0; i < x.length; i += 3) {
-      x[i] = X + flat * (x[i]! - X);
       x[i + 1]! -= SINK * dt;
+      const room = halfWidth(x[i + 1]!);
+      x[i] = X + THREE.MathUtils.clamp(flat * (x[i]! - X), -room, room);
+      x[i + 2] = Z + THREE.MathUtils.clamp(x[i + 2]! - Z, -room, room);
       high = Math.max(high, x[i + 1]!);
     }
     return high > DEPTH;
