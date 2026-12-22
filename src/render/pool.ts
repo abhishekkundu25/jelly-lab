@@ -1,11 +1,13 @@
 import * as THREE from "three";
+import type { Loose } from "../liquid/loose";
 import { PUDDLE_CELLS, PUDDLE_HALF, type Puddle } from "../liquid/puddle";
 import { TO_KEY } from "./environment";
 import { mediumUniforms } from "./media";
-import { floatTarget, ScreenPass } from "./passes";
+import { clear, floatTarget, PointPass, ScreenPass, shader } from "./passes";
 import opticsChunk from "./shaders/optics.glsl?raw";
 import poolFragment from "./shaders/pool.frag.glsl?raw";
-import poolLightFragment from "./shaders/poollight.frag.glsl?raw";
+import lightVertex from "./shaders/poollight.vert.glsl?raw";
+import photonFragment from "./shaders/photon.frag.glsl?raw";
 
 const CELL = (2 * PUDDLE_HALF) / PUDDLE_CELLS;
 /** Texels across a cell. The curves between the cells are drawn at this resolution. */
@@ -17,6 +19,8 @@ const AROUND = 5;
 /** Liquid climbs this much where it meets jelly, and rings of cells under the jelly that carry its surface on. */
 const CLIMB = 0.05, RINGS = 2;
 
+/** Loose liquid lifts the puddle from as far above it, by a part of its volume. */
+const FOOT = 0.16, LIFT = 0.6;
 /** As in optics.glsl. */
 const SWELL = 0.02;
 
@@ -24,11 +28,11 @@ const SWELL = 0.02;
 export class Pool {
   /** The smooth depth with its slopes along x and z, and what the liquid absorbs. */
   private readonly shape = floatTarget(1, 1, { count: 2 });
-  /** What is left of the direct light on the stone below and around, and in alpha of that from all sides. */
+  /** What is left of the direct light on the stone below and around. */
   private readonly light = floatTarget(1, 1);
   private cells = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
   private readonly shapePass: ScreenPass;
-  private readonly lightPass: ScreenPass;
+  private readonly lightPass: PointPass;
   /** Around all liquid on the table. Empty when there is none. */
   readonly bounds = new THREE.Box3();
   readonly uniforms = {
@@ -46,14 +50,19 @@ export class Pool {
   constructor(private readonly renderer: THREE.WebGLRenderer, media: readonly number[]) {
     const dyes = Array.from({ length: 4 }, (_, k) => mediumUniforms.uAbsorb.value[media[k] ?? media[0]!]!);
     this.shapePass = new ScreenPass(poolFragment, { uCells: { value: null }, uDyes: { value: dyes } }, { FINE, CELL });
-    this.lightPass = new ScreenPass(`${opticsChunk}\n${poolLightFragment}`, { ...this.uniforms, uToKey: { value: TO_KEY } });
+    this.lightPass = new PointPass(shader({
+      vertex: `#define PI ${Math.PI}\nprecision highp float;\n${opticsChunk}\n${lightVertex}`, fragment: photonFragment,
+      uniforms: { ...this.uniforms, uToKey: { value: TO_KEY }, uTexel: { value: CELL / FINE } },
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, depthTest: false, depthWrite: false,
+    }));
   }
 
   get present(): boolean {
     return !this.bounds.isEmpty();
   }
 
-  show({ area, depths, blocked }: Pick<Puddle, "area" | "depths" | "blocked">): void {
+  /** Loose liquid that touches the puddle lifts its surface, so that a stream stands on a foot and not in a sharp corner. */
+  show({ area, depths, blocked }: Pick<Puddle, "area" | "depths" | "blocked">, loose?: Pick<Loose, "count" | "place" | "volume" | "kind">): void {
     this.bounds.makeEmpty();
     this.uniforms.uPoolTop.value = 0;
     if (!area) return;
@@ -72,11 +81,18 @@ export class Pool {
         const at = 4 * (i - x0 + wide * (j - z0)), from = i + PUDDLE_CELLS * j;
         depths.forEach((list, k) => (cells[at + k] = list[from]!));
       }
+    const flat = cells.slice();
+    for (let i = 0; loose && i < loose.count; i++) {
+      const a = Math.floor((loose.place[3 * i]! + PUDDLE_HALF) / CELL) - x0, b = Math.floor((loose.place[3 * i + 2]! + PUDDLE_HALF) / CELL) - z0;
+      if (a < AROUND || b < AROUND || a >= wide - AROUND || b >= high - AROUND) continue;
+      const at = 4 * (a + wide * b), near = 1 - (loose.place[3 * i + 1]! - depthOf(flat, at)) / FOOT;
+      if (near > 0) cells[at + loose.kind[i]!]! += (LIFT * Math.min(near, 1) * loose.volume[i]!) / CELL ** 2;
+    }
     this.reachUnder(cells, wide, high, x0, z0, blocked);
     smooth(cells, 4, wide, high);
     smooth(cells, 4 * wide, high, wide);
     let top = 0;
-    for (let at = 0; at < cells.length; at += 4) top = Math.max(top, cells[at]! + cells[at + 1]! + cells[at + 2]! + cells[at + 3]!);
+    for (let at = 0; at < cells.length; at += 4) top = Math.max(top, depthOf(cells, at));
     if (top === 0) return;
     this.cells.needsUpdate = true;
     const edge = (cell: number) => cell * CELL - PUDDLE_HALF;
@@ -87,12 +103,14 @@ export class Pool {
     uPoolTop.value = max.y + SWELL;
     this.shapePass.uniforms.uCells!.value = this.cells;
     this.shapePass.draw(this.renderer, this.shape);
-    this.lightPass.draw(this.renderer, this.light);
+    this.lightPass.setCount(this.light.width * this.light.height);
+    clear(this.renderer, this.light, 0);
+    this.lightPass.draw(this.renderer);
   }
 
   /** Carries the surface on below the edge of jelly that stands in it, or it would end in a rim before the jelly. */
   private reachUnder(cells: Float32Array, wide: number, high: number, x0: number, z0: number, blocked: Uint8Array): void {
-    const isWet = (at: number) => cells[at]! + cells[at + 1]! + cells[at + 2]! + cells[at + 3]! > 0;
+    const isWet = (at: number) => depthOf(cells, at) > 0;
     for (let ring = 0; ring < RINGS; ring++) {
       const found: [number, number[]][] = [];
       for (let j = 1; j < high - 1; j++)
@@ -125,6 +143,8 @@ export class Pool {
     this.lightPass.dispose();
   }
 }
+
+const depthOf = (cells: Float32Array, at: number): number => cells[at]! + cells[at + 1]! + cells[at + 2]! + cells[at + 3]!;
 
 /** Blends each cell with the two beside it, `step` numbers away, in a row of `length`, of which there are `rows`. Fronts move from cell to cell, which would show as ripples. */
 function smooth(cells: Float32Array, step: number, length: number, rows: number): void {

@@ -21,10 +21,14 @@ void main() {
   float grain = texture(uStone, xz / STONE_SIZE).a;
 #ifdef PUDDLE
   vec2 dx = dFdx(xz), dy = dFdy(xz);
-  float along = meetPuddle(uEye, view);
+  float along = meetPuddle(uEye, view), cover = 0.0;
+  vec3 puddle = vec3(0.0);
   if (along > 0.0) {
-    outColor = vec4(puddleSeen(uEye + view * along, view, dx, dy), 1.0);
-    return;
+    vec3 point = uEye + view * along;
+    cover = coverOf(point);
+    puddle = puddleSeen(point, view, dx, dy);
+    outColor = vec4(puddle, 1.0);
+    if (cover == 1.0) return;
   }
 #endif
   vec4 film = filmAt(xz);
@@ -58,4 +62,7 @@ void main() {
   }
 
   outColor = vec4(min(diffuse + mirrored, vec3(40.0)), 1.0);
+#ifdef PUDDLE
+  outColor.rgb = mix(outColor.rgb, puddle, cover);
+#endif
 }

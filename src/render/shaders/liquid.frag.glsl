@@ -19,7 +19,7 @@ uniform float uFocusZ;
 uniform bool uToolPresent;
 
 // Surfaces that are this near blend.
-const float MELT = 0.07;
+const float MELT = 0.12;
 
 float depthOf(vec3 p) { return dot(p - uEye, uForward) - uFocusZ; }
 
@@ -83,24 +83,25 @@ void main() {
     if (2.0 * uClip.x * uClip.y / (uClip.y + uClip.x - d * (uClip.y - uClip.x)) - uFocusZ < depthOf(point) - 0.004) return;
   }
 
-  vec3 inward = refract(view, normal, 1.0 / LIQUID_IOR);
-  float way = point.y / max(-inward.y, 0.05);
-  vec3 body;
+  vec3 inward = refract(view, normal, 1.0 / LIQUID_IOR), body = vec3(0.0);
+  // A stream ends on its other side, except where it stands in the puddle.
   vec4 back = texelFetch(uBackNormal, texel, 0);
   float thick = max(back.w - front.w, 0.0) * stretch;
   vec3 leaves = point + inward * thick;
-  if (!first && leaves.y > 0.03 && leaves.y > heightAt(leaves.xz)) {
-    // Out of the other side of a stream.
+  float free = first ? 0.0 : smoothstep(0.0, 0.12, leaves.y - heightAt(leaves.xz) - 0.02);
+  if (free > 0.0) {
     vec3 out2 = refract(inward, -normalize(back.xyz), LIQUID_IOR);
     if (out2 == vec3(0.0)) out2 = inward;
     float reach = out2.y < -0.01 ? min(leaves.y / -out2.y, 0.6) : 0.6;
-    body = textureLod(uScene, clamp(onScreenAt(leaves + out2 * reach), 0.0, 1.0), 0.0).rgb * passed(dye, thick) + cloudy(dye, thick, roomLight(leaves.xz));
-  } else {
+    body = free * (textureLod(uScene, clamp(onScreenAt(leaves + out2 * reach), 0.0, 1.0), 0.0).rgb * passed(dye, thick) + cloudy(dye, thick, roomLight(leaves.xz)));
+  }
+  if (free < 1.0) {
+    float way = point.y / max(-inward.y, 0.05);
     vec2 uv;
     bool stands = meetJelly(point, inward, way, uv);
     vec2 foot = point.xz + inward.xz * way;
     vec3 behind = stands ? textureLod(uUnder, uv, 0.0).rgb : stoneBy(foot, dx, dy, vec4(0.0), passed(dye, min(point.y, uPoolTop)), 0.0);
-    body = behind * passed(dye, way) + cloudy(dye, way, roomLight(foot));
+    body += (1.0 - free) * (behind * passed(dye, way) + cloudy(dye, way, roomLight(foot)));
   }
-  outColor = mix(outColor, vec4(withShine(body, point, view, normal, blurOf(turn)), 1.0), first ? coverOf(point.y) : 1.0);
+  outColor = mix(outColor, vec4(withShine(body, point, view, normal, blurOf(turn)), 1.0), first ? coverOf(point) : 1.0);
 }

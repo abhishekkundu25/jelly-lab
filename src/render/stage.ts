@@ -707,7 +707,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     cores.update((id) => liquids!.viewOf(id));
     const pours = puddle.version !== shownPuddle;
     shownPuddle = puddle.version;
-    if (pours) pool.show(puddle);
+    if (pours) pool.show(puddle, loose);
     return [flow.show(loose), pours];
   }
 

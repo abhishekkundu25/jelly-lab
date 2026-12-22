@@ -11,9 +11,10 @@ uniform mat4 uViewProjection;
 vec2 poolUv(vec2 xz) { return (xz - uPoolFrame.xy) * uPoolFrame.zw; }
 float heightAt(vec2 xz) { return heightOf(textureLod(uPool, poolUv(xz), 0.0).x); }
 
+// Whether the maps say something about a place. At their border the light of what is beyond is missing.
 bool nearPuddle(vec2 xz) {
-  vec2 uv = poolUv(xz);
-  return uv == clamp(uv, 0.0, 1.0);
+  vec2 uv = poolUv(xz), edge = 6.0 / vec2(textureSize(uPool, 0));
+  return uv == clamp(uv, edge, 1.0 - edge);
 }
 
 vec3 dyeOf(vec2 xz) { return textureLod(uPoolDye, poolUv(xz), 0.0).rgb; }
@@ -76,9 +77,11 @@ vec3 cloudy(vec3 dye, float way, vec3 light) {
 vec3 stoneBy(vec2 xz, vec2 dx, vec2 dy, vec4 film, vec3 shaded, float keyLod) {
   vec3 fine = textureGrad(uStone, xz / STONE_SIZE, dx / STONE_SIZE, dy / STONE_SIZE).rgb;
   vec3 broad = textureLod(uStone, xz.yx / (STONE_SIZE * 2.7) + 0.37, 4.0).rgb;
-  vec4 light = textureLod(uPoolLight, poolUv(xz), 0.0);
+  vec3 light = textureLod(uPoolLight, poolUv(xz), 0.0).rgb;
+  // Right beside the rim a part of the room is hidden.
+  float hidden = textureLod(uPool, poolUv(xz), 0.0).x / RIM, open = hidden < 1.0 ? 1.0 - 0.45 * hidden : 1.0;
   vec3 albedo = fine * (0.60 + 0.2 * broad) * mix(vec3(1.0), 0.95 * exp(-0.07 * film.rgb), min(film.w, 1.0));
-  return albedo * (KEY * keyAt(xz, keyLod) * light.rgb + (FILL * ambientAt(xz) * light.a + glowOn(vec3(xz.x, 0.0, xz.y), vec3(0.0, 1.0, 0.0)) + pull(xz)) * shaded);
+  return albedo * (KEY * keyAt(xz, keyLod) * light + (FILL * ambientAt(xz) * open + glowOn(vec3(xz.x, 0.0, xz.y), vec3(0.0, 1.0, 0.0)) + pull(xz)) * shaded);
 }
 
 float opennessAt(vec2 xz) {
@@ -101,7 +104,7 @@ float blurOf(float turn) { return log2(max(turn * 1300.0, 1.0)); }
 float turnAt(vec3 point, vec3 normal, float pixel) { return distance(levelAt(point.xz + pixel), normal); }
 
 // The very edge is thinner than a pixel, so it blends with what is beside it.
-float coverOf(float height) { return smoothstep(0.0, 0.006, height); }
+float coverOf(vec3 point) { return smoothstep(0.0, 0.006, min(point.y, heightAt(point.xz))); }
 
 // A puddle with nothing but stone in and under it.
 vec3 puddleSeen(vec3 point, vec3 view, vec2 dx, vec2 dy) {
