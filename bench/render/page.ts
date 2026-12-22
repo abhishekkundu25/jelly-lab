@@ -4,7 +4,7 @@ import { GRINDER } from "../../src/core/grinder";
 import type { DeformedSurface } from "../../src/core/types";
 import { createStage, FLAVOURS, type Quality } from "../../src/render";
 import { deformSurface } from "../reference/deform";
-import { compareFrames, reader } from "./reuse";
+import { compareFrames, compareNeighbours, reader } from "./reuse";
 import { tweak } from "./tweak";
 import { install, resultOf, timePasses, timerOf, watchCalls, type PassTime } from "./probe";
 import { SCENES } from "./scenes";
@@ -107,6 +107,9 @@ const quantiles = (list: number[]) => {
   return { median: sorted[sorted.length >> 1]!, p95: sorted[Math.floor(sorted.length * 0.95)]! };
 };
 
+/** What `shoot` returned last. A renderer that sees that nothing moved draws nothing, and the canvas is then empty. */
+let shown = "";
+
 const api = {
   draw,
   size: [width, height],
@@ -118,9 +121,10 @@ const api = {
     while (frame < count) draw();
     const bytes = new Uint8Array(4 * width * height);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+    if (shown && bytes.every((byte, i) => i % 4 === 3 || byte === 0)) return shown;
     let text = "";
     for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(text);
+    return (shown = btoa(text));
   },
 
   /**
@@ -180,7 +184,7 @@ const api = {
     for (let i = 0; i < count; i++) {
       for (let j = 0; j < 8; j++) draw();
       const before = read(draw), now = read(draw);
-      rows.push(compareFrames(now, before));
+      rows.push({ time: compareFrames(now, before), space: compareNeighbours(now) });
     }
     return rows;
   },

@@ -108,3 +108,31 @@ export function compareFrames(now: Frame, before: Frame) {
   const found = jelly - lost;
   return { jellyShareOfScreen: (9 * jelly) / (w * h), notInTheLastFrame: lost / jelly, movedPixels: moved / found, ...Object.fromEntries(names.flatMap((name, t) => [[`${name}: over 2`, over[t]! / found], [`${name}: mean`, sum[t]! / found]])) };
 }
+
+/**
+ * What if only every other pixel were shaded, like the black squares of a chessboard, and the rest took the mean of
+ * their four neighbours where these agree? For several limits on how far the neighbours may differ: the share of the
+ * white squares that would be spared, and how many of them would be more than 2/255 off, as a part of the screen.
+ */
+export function compareNeighbours({ width: w, height: h, terms, rest }: Frame) {
+  const limits = [1, 2, 3, 5, 8];
+  const spared = limits.map(() => 0), wrong = limits.map(() => 0);
+  let white = 0;
+  for (let y = 1; y < h - 1; y++)
+    for (let x = 1 + (y & 1); x < w - 1; x += 2) {
+      const i = 4 * (y * w + x);
+      if (rest[i + 3]! > 50) continue;
+      white++;
+      const near = [i - 4, i + 4, i - 4 * w, i + 4 * w];
+      if (near.some((n) => rest[n + 3] !== rest[i + 3])) continue;
+      const values = near.map((n) => shown(terms[n]!));
+      const spread = Math.max(...values) - Math.min(...values);
+      const off = Math.abs(shown(terms[i]!) - (values[0]! + values[1]! + values[2]! + values[3]!) / 4) > 2;
+      limits.forEach((limit, k) => {
+        if (spread > limit) return;
+        spared[k]!++;
+        if (off) wrong[k]!++;
+      });
+    }
+  return Object.fromEntries(limits.flatMap((limit, k) => [[`${limit}: spared`, spared[k]! / white], [`${limit}: wrong`, wrong[k]! / (w * h)]]));
+}

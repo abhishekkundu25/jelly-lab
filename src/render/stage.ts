@@ -503,8 +503,12 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   function develop(area: THREE.Vector4 | null): void {
     const picture = layers[0]!.color.texture;
     const { width, height } = graded;
-    const { x, y, z, w } = area ?? new THREE.Vector4(-9, -9, width + 18, height + 18);
-    uWindow.value.set((x + 4) / width, (y + 4) / height, (x + z - 4) / width, (y + w - 4) / height);
+    const { x, y, z, w } = area ?? new THREE.Vector4(0, 0, width, height);
+    // The reads at the border blend with what is beyond it, but beyond the screen there is nothing.
+    uWindow.value.set(
+      x === 0 ? -1 : (x + 4) / width, y === 0 ? -1 : (y + 4) / height,
+      x + z === width ? 2 : (x + z - 4) / width, y + w === height ? 2 : (y + w - 4) / height,
+    );
     focusPass.uniforms.uSource!.value = picture;
     focusPass.draw(renderer, focused);
     lens.draw(renderer, soft);

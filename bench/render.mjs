@@ -1,24 +1,27 @@
-// Usage: node bench/render.mjs <shots|time|passes|change|reuse> [scene ...] [--quality high,medium,low] [--at <revision>] [--from <folder>] [--rounds 3] [--small] [--save] [--refresh] [--out folder]
+// Usage: node bench/render.mjs <shots|motion|time|passes|change|reuse> [scene ...] [--quality high,medium,low] [--at <revision>] [--from <folder>] [--rounds 3] [--frames 40,52] [--small] [--save] [--refresh] [--out folder]
 // shots   compares pictures with those of the reference, and writes the pictures and the differences to .shots/render.
 //         --small compares with the smaller pictures in bench/render/reference, and --save replaces those.
 //         Pictures of the reference are kept in .builds. --refresh makes them again, after a change of the scenes.
+// motion  the same for 30 frames in a row, with pictures of the worst frame only. "Other change" is the share of pixels that change by over
+//         2/255 more or less than in the reference from one frame to the next, which is how flicker would show.
+//         "Densest spot" is the largest share of differing pixels in a square of 72x72.
 // time    milliseconds per frame, on the GPU and on the CPU, of the working tree and of the reference in turn.
 // passes  GPU time of every pass.
 // change  milliseconds per frame of a page that runs by itself while the quality goes from high to medium to low.
 //         --load 4 draws every frame four times, like a slower GPU.
-// reuse   how much of the jelly could show what it showed in the last frame.
+// reuse   how much of the jelly could show what it showed in the last frame, or what its neighbours show.
 // --tweak depth+clear,depth  times the working tree plain and with each set of ideas in bench/render/tweak.ts instead.
-// --against folder,folder  times the renderers in those folders next to the one in src, or compares pictures with the
+// --against folder,folder  times the renderers in those folders (like .../name/src) next to the one in src, or compares pictures with the
 //         first of them, instead of the reference.
 // --at    draws with the renderer of that revision instead of the one in src. --from takes it from another folder.
 import { execFileSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { basename, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { chromium } from "playwright";
 import { build } from "vite";
 import { takeTurn } from "./lock.ts";
-import { compare, difference } from "./render/compare.mjs";
+import { compare, compareMoving, difference } from "./render/compare.mjs";
 import { decode, encode } from "./render/png.mjs";
 
 /** The last commit before anybody worked on the renderer. */
@@ -47,6 +50,8 @@ const draft = option("from", null);
 const tweaks = option("tweak", null)?.split("+") ?? null;
 const rivals = option("against", null)?.split(",") ?? null;
 const load = +option("load", 1);
+/** The frames that `motion` compares, one after the other. */
+const frames = option("frames", null)?.split(",").map(Number) ?? Array.from({ length: 30 }, (_, i) => SHOT_AT + i);
 const rounds = +option("rounds", 3);
 const out = resolve(option("out", join(root, ".shots/render")));
 const save = has("save");
@@ -101,9 +106,14 @@ async function open(name, scene, quality, tweak = null) {
 
 async function shoot(name, scene, quality) {
   const page = await open(name, scene, quality);
-  const [width, height] = await page.evaluate(() => window.api.size);
-  const bytes = Buffer.from(await page.evaluate((count) => window.api.shoot(count), SHOT_AT), "base64");
+  const picture = await shootFrame(page, SHOT_AT);
   await page.close();
+  return picture;
+}
+
+async function shootFrame(page, at) {
+  const [width, height] = await page.evaluate(() => window.api.size);
+  const bytes = Buffer.from(await page.evaluate((count) => window.api.shoot(count), at), "base64");
   const data = new Uint8Array(3 * width * height);
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) {
@@ -119,17 +129,42 @@ const table = (rows) => console.table(Object.fromEntries(Object.entries(rows).ma
 const work = await bundle(revision);
 const reference = ["passes", "change", "reuse"].includes(mode) || small || tweaks || rivals ? null : await bundle(REFERENCE);
 const others = [];
-for (const [i, from] of (rivals ?? []).entries()) others.push([basename(from), await bundle(null, from, `rival-${process.pid}-${i}`)]);
+for (const [i, from] of (rivals ?? []).entries()) others.push([basename(dirname(resolve(from))), await bundle(null, from, `rival-${process.pid}-${i}`)]);
 const nameOf = (path) => path.slice(folder.length + 1);
 await new Promise((done) => server.listen(PORT, done));
-if (mode !== "shots") await takeTurn();
+if (mode !== "shots" && mode !== "motion" && mode !== "reuse") await takeTurn();
 browser = await chromium.launch({
   channel: "chrome", headless: true,
   args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", ...(mode === "change" ? [] : ["--disable-gpu-vsync", "--disable-frame-rate-limit"])],
 });
 
 const rows = {};
-if (mode === "shots") {
+if (mode === "motion") {
+  const other = rivals ? others[0][1] : reference;
+  for (const quality of qualities)
+    for (const scene of scenes) {
+      const pages = [await open(nameOf(other), scene, quality), await open(nameOf(work), scene, quality)];
+      const found = [];
+      let last = null, worstPair = null;
+      for (const frame of frames) {
+        const [a, b] = await Promise.all(pages.map((page) => shootFrame(page, frame)));
+        found.push(compareMoving(a, b, last));
+        last = [a, b];
+        if (found.every(({ over }) => over <= found.at(-1).over)) worstPair = last;
+      }
+      mkdirSync(out, { recursive: true });
+      writeFileSync(join(out, `${scene}-${quality}-moving.png`), encode(worstPair[1]));
+      writeFileSync(join(out, `${scene}-${quality}-moving-difference.png`), encode(difference(...worstPair)));
+      for (const page of pages) await page.close();
+      const over = found.map((f) => f.over);
+      const worst = over.indexOf(Math.max(...over));
+      rows[`${scene} ${quality}`] = {
+        "over 2, worst frame": over[worst], "frame": frames[worst], "over 2, mean": over.reduce((s, v) => s + v, 0) / frames.length,
+        "largest": Math.max(...found.map((f) => f.largest)), "densest spot": Math.max(...found.map((f) => f.dense)),
+        "other change over 2": Math.max(0, ...found.slice(1).map((f) => f.flicker)),
+      };
+    }
+} else if (mode === "shots") {
   mkdirSync(out, { recursive: true });
   mkdirSync(images, { recursive: true });
   for (const quality of qualities)
@@ -144,7 +179,7 @@ if (mode === "shots") {
       writeFileSync(join(out, `${scene}-${quality}-difference.png`), encode(difference(before, picture)));
     }
 } else if (mode === "time") {
-  const variants = rivals ? [["src", nameOf(work)], ...others.map(([label, path]) => [label, nameOf(path)])] : tweaks ? ["", ...tweaks].map((tweak) => [tweak || "plain", nameOf(work), tweak]) : [["before", nameOf(reference)], ["now", nameOf(work)]];
+  const variants = rivals ? [["now", nameOf(work)], ...others.map(([label, path]) => [label, nameOf(path)])] : tweaks ? ["", ...tweaks].map((tweak) => [tweak || "plain", nameOf(work), tweak]) : [["before", nameOf(reference)], ["now", nameOf(work)]];
   const found = {};
   for (let round = 0; round < rounds; round++)
     for (const quality of qualities)
@@ -165,8 +200,9 @@ if (mode === "shots") {
 } else if (mode === "reuse") {
   for (const scene of scenes) {
     const page = await open(nameOf(work), scene, "high", "terms");
-    (await page.evaluate(() => window.api.reuse(4))).forEach((row, i) => (rows[`${scene} ${10 * (i + 1)}`] = row));
+    const found = await page.evaluate(() => window.api.reuse(3));
     await page.close();
+    for (const kind of ["time", "space"]) table(Object.fromEntries(found.map((row, i) => [`${scene} ${10 * (i + 1)}, ${kind}`, row[kind]])));
   }
 } else if (mode === "change") {
   for (const scene of scenes)

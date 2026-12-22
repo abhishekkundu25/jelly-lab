@@ -25,6 +25,29 @@ export function compare(a, b) {
   return { largest, mean: sum / (3 * width * height), over: over / (width * height), isolated: isolated / Math.max(1, over), ...ssim(a, b) };
 }
 
+const SPOT = 72;
+
+/** Compares one frame of a sequence. `last` holds both pictures of the frame before. */
+export function compareMoving(a, b, last) {
+  const { width, height } = a;
+  const across = Math.ceil(width / SPOT);
+  const spots = new Uint32Array(across * Math.ceil(height / SPOT));
+  let over = 0, largest = 0, flicker = 0;
+  for (let i = 0; i < width * height; i++) {
+    let worst = 0, change = 0;
+    for (let c = 3 * i; c < 3 * i + 3; c++) {
+      const d = b.data[c] - a.data[c];
+      worst = Math.max(worst, Math.abs(d));
+      if (last) change = Math.max(change, Math.abs(d - last[1].data[c] + last[0].data[c]));
+    }
+    largest = Math.max(largest, worst);
+    if (change > 2) flicker++;
+    if (worst > 2) over++, spots[Math.floor(Math.floor(i / width) / SPOT) * across + Math.floor((i % width) / SPOT)]++;
+  }
+  const pixels = width * height;
+  return { over: over / pixels, largest, flicker: flicker / pixels, dense: Math.max(...spots) / SPOT ** 2 };
+}
+
 /** Structural similarity of the brightness in 8x8 windows: the mean, and the value that 1 in 1000 windows stay below. */
 function ssim(a, b) {
   const { width, height } = a;

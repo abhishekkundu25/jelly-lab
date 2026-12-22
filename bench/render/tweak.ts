@@ -3,6 +3,25 @@ import { showTerms } from "./reuse";
 /** Edits of the text of shaders. */
 export const sources: ((source: string) => string)[] = [];
 
+/** Leaves out parts of the shader of the jelly, to see what each of them costs. */
+const CUTS: Record<string, [string, string]> = {
+  noblend: ["if (miss > 0.004 && !hit.table)", "if (false)"],
+  nosecond: ["if (inner > 0.04)", "if (false)"],
+  nooutside: ["  float t = 0.06;", "  return surroundings(origin, dir, roomBlur);\n  float t = 0.06;"],
+  nobubbles: ["  const float CELL = 0.19;", "  return vec4(0.0);\n  const float CELL = 0.19;"],
+  nomicro: ["  if (kind == 0 || kind == DROP) {", "  return n;\n  if (kind == 0 || kind == DROP) {"],
+  noscatter: ["  vec3 total = m.absorb + m.scatter;", "  return m.scatter * len;\n  vec3 total = m.absorb + m.scatter;"],
+  nobeyond: ["  if (hit.solid) {", "  if (true) beyond = vec3(0.2); else if (hit.solid) {"],
+  nobisect: ["i < 6; i++) {\n      float middle", "i < 0; i++) {\n      float middle"],
+  smallphotons: ["gl_PointSize = 2.0 * texels / uShrink;", "gl_PointSize = 1.0;"],
+  shortphotons: ["for (int i = 0; i < 4; i++) {\n    exitPoint", "for (int i = 0; i < 1; i++) {\n    exitPoint"],
+  nophotons: ["  if (depth.w < 0.5) return;", "  return;"],
+  nosoftshadow: ["  if (penumbra.r == 0.0) return 0.0;", "  return 0.0;"],
+  noblur: ["  vec2 t = 0.5 / vec2(textureSize(uPhotons, 0));", "  return textureLod(uPhotons, uv, 0.0).rgb;\n  vec2 t = 0.5 / vec2(textureSize(uPhotons, 0));"],
+  notaps: ["  if (abs(own) < 0.0012) {", "  if (true) {"],
+  nojelly: ["  if (front.w > 50.0", "  if (true || front.w > 50.0"],
+};
+
 /** Changes how the page uses WebGL, to try an idea without touching the renderer. */
 export function tweak(ideas: readonly string[]): void {
   const gl = WebGL2RenderingContext.prototype;
@@ -10,6 +29,8 @@ export function tweak(ideas: readonly string[]): void {
   gl.shaderSource = function (shader, source) {
     shaderSource.call(this, shader, sources.reduce((text, edit) => edit(text), source));
   };
+  for (const [idea, [from, to]] of Object.entries(CUTS))
+    if (ideas.includes(idea)) sources.push((source) => source.replace(from, to));
   if (ideas.includes("terms")) showTerms();
   const { bindFramebuffer, drawArrays, clear } = gl;
   let bound: WebGLFramebuffer | null = null, used = false, depth = false;
