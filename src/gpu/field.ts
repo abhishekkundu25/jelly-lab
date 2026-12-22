@@ -1,12 +1,13 @@
 import type { BodyShape, Material, Vec3 } from "../core/types.ts";
 import { DEFAULT_GRAVITY, DEFAULT_MATERIAL, stiffnessOf } from "../physics/material.ts";
+import { createCommands } from "./commands.ts";
 import { contactTable, createPlan, restTable, skinTable, SUBSTEP, turnTables, type Plan } from "./plan.ts";
-import { kickShader, stepShader } from "./shader.ts";
+import { kickShader, placeShader, stepShader } from "./shader.ts";
 
 const FLOAT = 4;
 const JELLY_WORDS = 8;
-/** A place where no jelly is, so that a new one counts as moving. */
-const FAR = 1e6;
+/** Radius of the table on which the reference keeps its jelly. */
+const EDGE = 6.2;
 
 export interface FieldOptions {
   /** Directions of the shape that may point down once it has fallen over, to step it faster then. */
@@ -15,6 +16,8 @@ export interface FieldOptions {
   readonly testsAll?: boolean;
   readonly material?: Material;
   readonly gravity?: number;
+  /** Beyond this distance from its origin a jelly is pushed back. */
+  readonly edge?: number;
   /** Substeps of 1/720 second in each frame. */
   readonly substeps?: number;
   /** Turned off to measure speed, because a sleeping jelly is no work. */
@@ -27,14 +30,19 @@ export interface Field {
   readonly capacity: number;
   /** Bytes on the GPU for each jelly, and for what they share. */
   readonly memory: { readonly each: number; readonly shared: number };
-  /** Puts an undeformed jelly at a place. */
+  /** Puts an undeformed jelly at a place, before the next frame and any impulse in it. */
   place(jelly: number, offset: Vec3, velocity?: Vec3): void;
-  /** Speeds up the nodes of one jelly around a point, from the next frame on. */
+  /** Speeds up the nodes of one jelly around a point, before the next frame. */
   impulse(jelly: number, center: Vec3, radius: number, velocity: Vec3): void;
-  /** Adds one frame for the first `count` jellies. */
+  /** Adds one frame for the first `count` jellies. To be submitted before the next call. */
   encode(pass: GPUComputePassEncoder, count: number): void;
   /** Eight words for each jelly, of which the seventh is 1 if it sleeps. */
   readonly status: GPUBuffer;
+  /**
+   * For each node its place at rest, how far away from that it was one substep ago, and the way it made since. In
+   * units of `1 / plan.scale`, and without the offset of the jelly, which is in `status`.
+   */
+  readonly nodes: { readonly rest: GPUBuffer; readonly places: GPUBuffer; readonly shifts: GPUBuffer };
   /** Bytes that `copy` writes for one jelly. */
   readonly stateSize: number;
   copy(encoder: GPUCommandEncoder, jelly: number, target: GPUBuffer, at: number): void;
@@ -52,7 +60,7 @@ export interface JellyState {
 
 export async function createField(
   device: GPUDevice, shape: BodyShape, capacity: number,
-  { lying, testsAll = false, material = DEFAULT_MATERIAL, gravity = DEFAULT_GRAVITY, substeps = 12, maySleep = true }: FieldOptions = {},
+  { lying, testsAll = false, material = DEFAULT_MATERIAL, gravity = DEFAULT_GRAVITY, edge = EDGE, substeps = 12, maySleep = true }: FieldOptions = {},
 ): Promise<Field> {
   const plan = createPlan(shape, { lying, testsAll });
   const { body, scale } = plan;
@@ -61,7 +69,7 @@ export async function createField(
   const contactCount = body.contacts.length;
   const stiffness = { shear: 0, bulk: 0, viscosity: 0, slow: 0 };
   stiffnessOf(material, stiffness);
-  const [stepper, kicker] = await Promise.all([pipelineOf(device, stepShader(plan)), pipelineOf(device, kickShader(plan))]);
+  const [stepper, kicker, placer] = await Promise.all([stepShader(plan, edge), kickShader(plan), placeShader(plan)].map((code) => pipelineOf(device, code)));
 
   const { STORAGE, UNIFORM, COPY_SRC, COPY_DST } = GPUBufferUsage;
   const filled = (data: ArrayBuffer | ArrayBufferView<ArrayBuffer>, usage: number) => {
@@ -83,42 +91,23 @@ export async function createField(
   const stanceTable = filled(stances, UNIFORM);
   const stepBindings = bind(device, stepper, [...shared, ...own, stanceTable]);
 
-  const atRest = Float32Array.from({ length: 6 * body.cellCount }, (_, i) => (i % 6 < 3 ? 1 : 0));
-  const offTable = Float32Array.from({ length: 4 * contactCount }, (_, i) => (i % 4 === 1 ? -1 : 0));
-  const write = (buffer: GPUBuffer, jelly: number, data: Float32Array<ArrayBuffer>) => device.queue.writeBuffer(buffer, jelly * data.byteLength, data);
+  const starts = createCommands(device, placer, [places, shifts, still, creep, grips, jellies]);
+  const kicks = createCommands(device, kicker, [rest, places, shifts, jellies]);
   const sizeOf = (buffers: readonly GPUBuffer[]) => buffers.reduce((sum, buffer) => sum + buffer.size, 0);
 
   return {
-    plan, capacity, status: jellies,
+    plan, capacity, status: jellies, nodes: { rest, places, shifts },
     memory: { each: sizeOf(own) / capacity, shared: sizeOf(shared) },
     stateSize: FLOAT * (7 * nodeCount + JELLY_WORDS),
     place(jelly, offset, velocity = [0, 0, 0]) {
-      const shift = velocity.map((v) => v * SUBSTEP * scale);
-      // The state is that of the end of a substep, so the jelly comes from one shift further back.
-      write(places, jelly, Float32Array.from({ length: 4 * nodeCount }, (_, i) => -(shift[i % 4] ?? 0)));
-      write(shifts, jelly, Float32Array.from({ length: 3 * nodeCount }, (_, i) => shift[i % 3]));
-      write(still, jelly, new Float32Array(3 * nodeCount).fill(FAR));
-      write(creep, jelly, atRest);
-      write(grips, jelly, offTable);
-      write(jellies, jelly, Float32Array.of(...offset.map((x) => x * scale), 0, 0, 0, 0, 0));
+      starts.add(jelly, [...offset.map((x) => x * scale), 0, ...velocity.map((v) => v * SUBSTEP * scale)]);
     },
     impulse(jelly, center, radius, velocity) {
-      const kick = new ArrayBuffer(32);
-      new Float32Array(kick).set([
-        ...center.map((x) => x * scale), Math.max(radius, 1.2 * cellSize) * scale, ...velocity.map((v) => v * SUBSTEP * scale),
-      ]);
-      new Uint32Array(kick)[7] = jelly;
-      const settings = filled(kick, UNIFORM);
-      const encoder = device.createCommandEncoder();
-      const pass = encoder.beginComputePass();
-      pass.setPipeline(kicker);
-      pass.setBindGroup(0, bind(device, kicker, [settings, rest, places, shifts, jellies]));
-      pass.dispatchWorkgroups(1);
-      pass.end();
-      device.queue.submit([encoder.finish()]);
-      settings.destroy();
+      kicks.add(jelly, [...center.map((x) => x * scale), Math.max(radius, 1.2 * cellSize) * scale, ...velocity.map((v) => v * SUBSTEP * scale)]);
     },
     encode(pass, count) {
+      starts.encode(pass);
+      kicks.encode(pass);
       pass.setPipeline(stepper);
       pass.setBindGroup(0, stepBindings);
       pass.dispatchWorkgroups(count);
@@ -142,7 +131,7 @@ export async function createField(
       }
       return { position, velocity, topSpeed: own[3], asleep: own[6] !== 0 };
     },
-    destroy: () => [...shared, ...own, stanceTable].forEach((buffer) => buffer.destroy()),
+    destroy: () => [...shared, ...own, stanceTable, starts, kicks].forEach((thing) => thing.destroy()),
   };
 }
 

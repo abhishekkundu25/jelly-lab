@@ -13,7 +13,7 @@ import {
  * The shifts change with every cell and live in workgroup memory for the whole frame. The places change once
  * per substep and stay in their buffer, because workgroup memory limits how many workgroups a core takes on.
  */
-export function stepShader({ body, stances, scale }: Plan): string {
+export function stepShader({ body, stances, scale }: Plan, edge: number): string {
   const nodes = body.nodeCount, skin = body.contacts.length;
   const THREADS = CELL_LANES + CONTACT_LANES;
   const length = (x: number) => literal(x * scale);
@@ -158,8 +158,7 @@ fn solveCell(slot: u32, turn: u32) {
 
 const FILM = ${length(0.05)};
 const TOUCHING = ${length(1e-3)};
-/** Load of a contact point that is off the table, and so has no anchor. */
-const OFF = -1.0;
+const OFF = ${OFF};
 
 // The eight nodes of a group: where they are at the start of the substep, their way since, and their inverse masses.
 var<private> qx: mat2x4f; var<private> qy: mat2x4f; var<private> qz: mat2x4f;
@@ -252,9 +251,9 @@ fn limitMotion(first: u32, time: f32) -> f32 {
     let at = placeOf(nodeBase + n).xz + s.xz + offset.xz + rest[n].xz;
     let radius = length(at);
     var changed = false;
-    if (radius > ${length(6.2)}) {
+    if (radius > ${length(edge)}) {
       let out = at / radius;
-      let push = 160.0 * DT * time * (radius - ${length(6.2)}) + max(0.0, dot(s.xz, out)) * min(1.0, 12.0 * time);
+      let push = 160.0 * DT * time * (radius - ${length(edge)}) + max(0.0, dot(s.xz, out)) * min(1.0, 12.0 * time);
       s -= push * vec3f(out.x, 0.0, out.y);
       changed = true;
     }
@@ -399,13 +398,13 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) th
 `;
 }
 
-/** Kicks every node of one jelly within reach, as `impulse` in index.ts. */
+/** Kicks every node of a jelly within reach, as `impulse` in index.ts. */
 export function kickShader({ body }: Plan): string {
   return /* wgsl */ `
 struct Kick { center: vec3f, reach: f32, way: vec3f, jelly: u32 }
 ${JELLY}
 
-@group(0) @binding(0) var<uniform> kick: Kick;
+@group(0) @binding(0) var<storage, read> kicks: array<Kick>;
 @group(0) @binding(1) var<storage, read> rest: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> places: array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> shifts: array<array<f32, 3>>;
@@ -414,12 +413,13 @@ ${JELLY}
 var<workgroup> hits: atomic<u32>;
 
 @compute @workgroup_size(64)
-fn main(@builtin(local_invocation_index) thread: u32) {
-  let offset = jellies[kick.jelly].offset;
+fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) thread: u32) {
+  let kick = kicks[group.x];
+  let own = jellies[kick.jelly];
   for (var n = thread; n < ${body.nodeCount}u; n += 64u) {
     let at = kick.jelly * ${body.nodeCount}u + n;
     let shift = vec3f(shifts[at][0], shifts[at][1], shifts[at][2]);
-    let way = offset + rest[n].xyz + places[at].xyz + shift - kick.center;
+    let way = own.offset + rest[n].xyz + places[at].xyz + shift - kick.center;
     let t = dot(way, way) / (kick.reach * kick.reach);
     if (t >= 1.0) { continue; }
     let push = (1.0 - t) * (1.0 - t) * kick.way;
@@ -431,13 +431,51 @@ fn main(@builtin(local_invocation_index) thread: u32) {
   }
   workgroupBarrier();
   if (thread == 0u && atomicLoad(&hits) > 0u) {
-    let topSpeed = jellies[kick.jelly].topSpeed;
-    jellies[kick.jelly] = Jelly(offset, topSpeed, 0.0, 0.0, 0u, 0u);
+    jellies[kick.jelly] = Jelly(own.offset, own.topSpeed, 0.0, 0.0, 0u, 0u);
   }
 }
 `;
 }
 
+/** Puts an undeformed jelly at a place, with a velocity. */
+export function placeShader({ body }: Plan): string {
+  const threads = 64;
+  const each = (count: number, line: string) => `for (var i = thread; i < ${count}u; i += ${threads}u) { ${line} }`;
+  return /* wgsl */ `
+struct Start { offset: vec3f, pad: f32, shift: vec3f, jelly: u32 }
+${JELLY}
+
+@group(0) @binding(0) var<storage, read> starts: array<Start>;
+@group(0) @binding(1) var<storage, read_write> places: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> shifts: array<array<f32, 3>>;
+@group(0) @binding(3) var<storage, read_write> still: array<array<f32, 3>>;
+@group(0) @binding(4) var<storage, read_write> creeps: array<array<f32, 6>>;
+@group(0) @binding(5) var<storage, read_write> grips: array<vec4f>;
+@group(0) @binding(6) var<storage, read_write> jellies: array<Jelly>;
+
+/** A place where no jelly is, so that a new one counts as moving. */
+const FAR = 1e6;
+
+@compute @workgroup_size(${threads})
+fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) thread: u32) {
+  let start = starts[group.x];
+  let s = start.shift;
+  // The state is that of the end of a substep, so the jelly comes from one shift further back.
+  ${each(body.nodeCount, `
+    let at = start.jelly * ${body.nodeCount}u + i;
+    places[at] = vec4f(-s, 0.0);
+    shifts[at] = array(s.x, s.y, s.z);
+    still[at] = array(FAR, FAR, FAR);
+  `)}
+  ${each(body.cellCount, `creeps[start.jelly * ${body.cellCount}u + i] = array(1.0, 1.0, 1.0, 0.0, 0.0, 0.0);`)}
+  ${each(body.contacts.length, `grips[start.jelly * ${body.contacts.length}u + i] = vec4f(0.0, ${OFF}, 0.0, 0.0);`)}
+  if (thread == 0u) { jellies[start.jelly] = Jelly(start.offset, 0.0, 0.0, 0.0, 0u, 0u); }
+}
+`;
+}
+
+/** Load of a contact point that is off the table, and so has no anchor. */
+const OFF = "-1.0";
 const JELLY = "struct Jelly { offset: vec3f, topSpeed: f32, calmTime: f32, quietTime: f32, asleep: u32, pad: u32 }";
 /** Substeps after which the reference checks the motion of fast jelly. */
 const SPAN = 6;
