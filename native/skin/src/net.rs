@@ -1,9 +1,11 @@
-//! Triangles from the field, by surface nets: one vertex in each cell that the surface goes through, and two triangles
-//! for each edge between a node inside and one outside. The liquid ends at its own surface or at a wall. Where both
-//! meet the cell has two vertices in one place, one with the normal of each.
+//! Triangles from the field, by surface nets: one vertex in each cell that a surface goes through, and two triangles for
+//! each edge between a node inside and one outside.
+//!
+//! The liquid ends at its own surface or at a wall. Each of them gets a sheet of its own, as if the other were not there,
+//! and what of it lies beyond the other is cut off. So even the thinnest edge of a film is a smooth line.
 
 use crate::field::{FAR, Field};
-use crate::grid::{Block, EDGE, NODES};
+use crate::grid::{Block, EDGE, NODES, Sheet};
 use crate::lane::{F, sqrt};
 use crate::{Lists, Skin};
 use core::arch::wasm32::{i16x8_narrow_i32x4, i32x4_shuffle, i32x4_trunc_sat_f32x4, v128_store64_lane};
@@ -13,16 +15,27 @@ const ROW: usize = 12;
 const PLANE: usize = ROW * 11;
 type Around = [f32; PLANE * 11 + 4];
 
+/// The free surface goes on so far behind the sheet at the wall, in cells, or there would be gaps between them.
+const OVER: [f32; 2] = [0.05, 0.0];
+
 static NOTHING: [f32; NODES] = [-0.5; NODES];
 static NO_WALL: [f32; NODES] = [FAR; NODES];
 static mut VALUES: Around = [0.0; PLANE * 11 + 4];
 static mut AWAY: Around = [0.0; PLANE * 11 + 4];
 
+/// Lists for each vertex, and of the quads, of which a cell makes three at most.
+pub struct Work {
+    /// Which way each vertex faces, as four floats, before and after `even`.
+    pub ways: [*mut F; 2],
+    /// Above 0 for the vertices that are not beyond the other sheet.
+    pub kept: *mut f32,
+    pub quads: *mut [u32; 4],
+}
+
 /// Writes vertices.
 struct Pen<'a> {
     lists: &'a mut Lists,
-    /// Which way each vertex faces, as four floats.
-    ways: *mut F,
+    work: &'a Work,
     cell: f32,
     most: usize,
     low: F,
@@ -32,7 +45,7 @@ struct Pen<'a> {
 impl Pen<'_> {
     /// `at` is in cells and `out` any length.
     #[inline(always)]
-    unsafe fn put(&mut self, at: F, out: F) {
+    unsafe fn put(&mut self, at: F, out: F, kept: f32) {
         unsafe {
             let v = self.lists.vertices;
             if v >= self.most {
@@ -43,7 +56,8 @@ impl Pen<'_> {
             self.low = self.low.min(place);
             self.high = self.high.max(place);
             place.store(self.lists.position.add(v) as *mut f32);
-            *self.ways.add(v) = unit(out);
+            *self.work.ways[0].add(v) = unit(out);
+            *self.work.kept.add(v) = kept;
         }
     }
 }
@@ -53,116 +67,192 @@ fn unit(a: F) -> F {
     a * F::all(1.0 / sqrt((a * a).sum().max(1e-20)))
 }
 
-/// Lets each vertex face like those around it. Single particles make waves in the surface that are far too low to see,
-/// but not in what it mirrors. This blends along the surface only, so both sides of a sheet keep their own direction.
-unsafe fn even(lists: &Lists, [from, to]: [*mut F; 2]) {
-    unsafe {
-        for v in 0..lists.vertices {
-            *to.add(v) = F::all(0.0);
-        }
-        for quad in 0..lists.indices / 6 {
-            let [a, b, c, _, _, d] = *(lists.index.add(6 * quad) as *const [u32; 6]);
-            let all = [a, b, c, d].map(|v| v as usize);
-            let sum = *from.add(all[0]) + *from.add(all[1]) + *from.add(all[2]) + *from.add(all[3]);
-            for v in all {
-                *to.add(v) += sum;
-            }
-        }
-        for v in 0..lists.vertices {
-            let whole = i32x4_trunc_sat_f32x4((unit(*to.add(v)) * F::all(32767.0)).0);
-            v128_store64_lane::<0>(i16x8_narrow_i32x4(whole, whole), lists.normal.add(v) as *mut u64);
-        }
-    }
-}
-
 pub unsafe fn net(skin: &mut Skin) {
     unsafe {
-        let Skin { lists, field, cell, most_vertices, ways, .. } = skin;
-        let mut pen = Pen { low: F::all(f32::INFINITY), high: F::all(f32::NEG_INFINITY), lists, ways: ways[0], cell: *cell, most: *most_vertices };
+        let Skin { lists, field, cell, most_vertices, work, .. } = skin;
+        let mut pen = Pen { low: F::all(f32::INFINITY), high: F::all(f32::NEG_INFINITY), lists, work, cell: *cell, most: *most_vertices };
         for b in 0..field.grid.count {
             vertices(field, b, &mut pen);
         }
         let Pen { low, high, .. } = pen;
         lists.low = [low.at::<0>(), low.at::<1>(), low.at::<2>()];
         lists.high = [high.at::<0>(), high.at::<1>(), high.at::<2>()];
-        if lists.vertices < *most_vertices {
-            for b in 0..field.grid.count {
-                faces(field, b, lists);
+        if lists.vertices == *most_vertices {
+            lists.vertices = 0;
+            return;
+        }
+        let mut end = work.quads;
+        for b in 0..field.grid.count {
+            for sheet in 0..2 {
+                end = faces(field, b, sheet, end);
             }
-            even(lists, *ways);
+        }
+        let quads = core::slice::from_raw_parts(work.quads, end.offset_from(work.quads) as usize);
+        even(lists, work, quads);
+        cut(lists, work, quads, *most_vertices);
+    }
+}
+
+/// Lets each vertex face like those around it. Single particles make waves in the surface that are far too low to see,
+/// but not in what it mirrors. This blends along the surface only, so both sides of a sheet keep their own direction.
+unsafe fn even(lists: &Lists, work: &Work, quads: &[[u32; 4]]) {
+    unsafe {
+        let [from, to] = work.ways;
+        for v in 0..lists.vertices {
+            *to.add(v) = F::all(0.0);
+        }
+        for quad in quads {
+            let all = quad.map(|v| v as usize);
+            let sum = *from.add(all[0]) + *from.add(all[1]) + *from.add(all[2]) + *from.add(all[3]);
+            for v in all {
+                *to.add(v) += sum;
+            }
+        }
+        for v in 0..lists.vertices {
+            *to.add(v) = unit(*to.add(v));
+            face(lists, v, *to.add(v));
         }
     }
 }
 
-/// The block itself and those after it along each axis, by bits.
 #[inline(always)]
-unsafe fn after(field: &Field, block: usize) -> [Option<usize>; 8] {
+unsafe fn face(lists: &Lists, vertex: usize, way: F) {
     unsafe {
-        let [x, y, z] = (*field.grid.blocks.add(block)).at;
-        core::array::from_fn(|k| if k == 0 { Some(block) } else { field.grid.find([x + (k & 1) as i32, y + (k >> 1 & 1) as i32, z + (k >> 2) as i32]) })
+        let whole = i32x4_trunc_sat_f32x4((way * F::all(32767.0)).0);
+        v128_store64_lane::<0>(i16x8_narrow_i32x4(whole, whole), lists.normal.add(vertex) as *mut u64);
     }
 }
 
-/// Finds the cells of a block that the surface goes through, and makes their vertices.
+/// Makes triangles of the quads, without what lies beyond the other sheet.
+unsafe fn cut(lists: &mut Lists, work: &Work, quads: &[[u32; 4]], most: usize) {
+    unsafe {
+        let mut to = lists.index;
+        let end = to.add(6 * most - 9);
+        for quad in quads {
+            if to > end {
+                break;
+            }
+            let kept = quad.map(|v| *work.kept.add(v as usize));
+            let inside = kept.map(|k| k > 0.0);
+            let count = inside.iter().filter(|&&k| k).count();
+            if count == 0 {
+                continue;
+            }
+            let [a, b, c, d] = *quad;
+            if count == 4 {
+                *(to as *mut [u32; 6]) = [a, b, c, a, c, d];
+                to = to.add(6);
+                continue;
+            }
+            // Each side of the quad that goes over the edge gets a vertex there. That makes one or two pieces of up to
+            // five corners in all.
+            let mut corners = [0; 8];
+            let mut n = 0;
+            for k in 0..4 {
+                let next = (k + 1) % 4;
+                if inside[k] {
+                    corners[n] = quad[k];
+                    n += 1;
+                }
+                if inside[k] != inside[next] && lists.vertices < most {
+                    corners[n] = lists.vertices as u32;
+                    n += 1;
+                    // Always from the one inside, so that both quads at this side get the same place.
+                    let (i, j) = if inside[k] { (k, next) } else { (next, k) };
+                    between(lists, work, quad[i] as usize, quad[j] as usize, kept[i] / (kept[i] - kept[j]));
+                }
+            }
+            for k in 2..n {
+                *(to as *mut [u32; 3]) = [corners[0], corners[k - 1], corners[k]];
+                to = to.add(3);
+            }
+        }
+        lists.indices = to.offset_from(lists.index) as usize;
+    }
+}
+
+/// Makes a vertex at a part of the way between two others.
+unsafe fn between(lists: &mut Lists, work: &Work, from: usize, to: usize, part: f32) {
+    unsafe {
+        let v = lists.vertices;
+        lists.vertices += 1;
+        let (a, b) = (*lists.position.add(from), *lists.position.add(to));
+        *lists.position.add(v) = [0, 1, 2].map(|k| a[k] + part * (b[k] - a[k]));
+        let (a, b) = (*work.ways[1].add(from), *work.ways[1].add(to));
+        face(lists, v, unit(a + (b - a) * F::all(part)));
+    }
+}
+
+/// The bits of one sheet for each row of nodes, with those of the first node of the next block.
+type Rows = [[u32; 9]; 9];
+
+/// Finds the cells of a block that a surface goes through, and makes their vertices.
 unsafe fn vertices(field: &mut Field, block: usize, pen: &mut Pen) {
     unsafe {
-        let next = after(field, block);
-        let mut rows = [[0u32; 9]; 9];
-        for (k, one) in next.iter().enumerate() {
-            let Some(one) = one else { continue };
-            let inside = &(*field.grid.blocks.add(*one)).inside;
-            let (ys, zs) = (if k & 2 == 0 { 0..8 } else { 8..9 }, if k & 4 == 0 { 0..8 } else { 8..9 });
-            for z in zs {
-                for y in ys.clone() {
-                    let bits = inside[(y & 7) + 8 * (z & 7)] as u32;
-                    rows[z][y] |= if k & 1 == 0 { bits } else { (bits & 1) << 8 };
+        let [x, y, z] = (*field.grid.blocks.add(block)).at;
+        let next: [Option<usize>; 8] = core::array::from_fn(|k| if k == 0 { Some(block) } else { field.grid.find([x + (k & 1) as i32, y + (k >> 1 & 1) as i32, z + (k >> 2) as i32]) });
+        let walled = next.iter().any(|b| b.is_some_and(|b| (*field.grid.blocks.add(b)).wall > 0));
+        let mut any = [0; 2];
+        for sheet in 0..if walled { 2 } else { 1 } {
+            let (mut inside, mut near): (Rows, Rows) = ([[0; 9]; 9], [[0; 9]; 9]);
+            for (k, one) in next.iter().enumerate() {
+                let one = one.map_or(&Sheet::NONE[sheet], |b| &(*field.grid.blocks.add(b)).sheets[sheet]);
+                let (ys, zs) = (if k & 2 == 0 { 0..8 } else { 8..9 }, if k & 4 == 0 { 0..8 } else { 8..9 });
+                for z in zs {
+                    for y in ys.clone() {
+                        let row = (y & 7) + 8 * (z & 7);
+                        let bits = |row: u8| if k & 1 == 0 { row as u32 } else { (row as u32 & 1) << 8 };
+                        inside[z][y] |= bits(one.inside[row]);
+                        near[z][y] |= bits(one.near[row]);
+                    }
+                }
+            }
+            let active = &mut (*field.grid.blocks.add(block)).sheets[sheet].active;
+            for z in 0..8 {
+                for y in 0..8 {
+                    let four = |rows: &Rows| [rows[z][y], rows[z][y + 1], rows[z + 1][y], rows[z + 1][y + 1]];
+                    let ([a, b, c, d], [e, f, g, h]) = (four(&inside), four(&near));
+                    let (some, all, near) = (a | b | c | d, a & b & c & d, e | f | g | h);
+                    let here = (some | some >> 1) & !(all & all >> 1) & (near | near >> 1) & 0xff;
+                    active[y + 8 * z] = here as u8;
+                    any[sheet] |= here;
                 }
             }
         }
-        let Block { at, active, twin, first, .. } = &mut *field.grid.blocks.add(block);
-        let mut any = 0;
-        for z in 0..8 {
-            for y in 0..8 {
-                let (a, b, c, d) = (rows[z][y], rows[z][y + 1], rows[z + 1][y], rows[z + 1][y + 1]);
-                let (some, all) = (a | b | c | d, a & b & c & d);
-                let here = (some | some >> 1) & !(all & all >> 1) & 0xff;
-                active[y + 8 * z] = here as u8;
-                any |= here;
-            }
+        if !walled {
+            (*field.grid.blocks.add(block)).sheets[1].active = [0; 64];
         }
-        *twin = [0; 64];
-        if any == 0 {
+        if any[0] | any[1] == 0 {
             return;
         }
-        let walled = next.iter().any(|b| b.is_some_and(|b| (*field.grid.blocks.add(b)).wall > 0));
-        let corner = F::new((at[0] * 8) as f32, (at[1] * 8) as f32, (at[2] * 8) as f32, 0.0);
-        let (at, active) = (*at, *active);
-        let values = &mut *(&raw mut VALUES);
-        gather(field, at, values, |b| b.map_or(NOTHING.as_ptr(), |b| field.grid.values.add(b) as *const f32));
-        let away = &mut *(&raw mut AWAY);
+        let lists = [&mut *(&raw mut VALUES), &mut *(&raw mut AWAY)];
+        gather(field, [x, y, z], lists[0], |b| b.map_or(NOTHING.as_ptr(), |b| field.grid.values.add(b) as *const f32));
         if walled {
-            gather(field, at, away, |b| match b.map(|b| (*field.grid.blocks.add(b)).wall) {
+            gather(field, [x, y, z], lists[1], |b| match b.map(|b| (*field.grid.blocks.add(b)).wall) {
                 None | Some(0) => NO_WALL.as_ptr(),
                 Some(wall) => (*field.walls.add(wall as usize - 1)).away.as_ptr(),
             });
         }
-        for row in 0..64 {
-            first[row] = pen.lists.vertices as u32;
-            let mut left = active[row] as u32;
-            while left != 0 {
-                let x = left.trailing_zeros() as usize;
-                left &= left - 1;
-                let (y, z) = (row & 7, row >> 3);
-                let from = 1 + x + ROW * (1 + y) + PLANE * (1 + z);
-                let corner = corner + F::new(x as f32, y as f32, z as f32, 0.0);
-                if walled && at_wall(away, from) {
-                    if walled_cell(values, away, from, corner, pen) {
-                        twin[row] |= 1 << x;
-                    }
-                } else {
-                    let p = crossing(values, from);
-                    let (value, slope) = sample(values, from, p);
-                    pen.put(corner + step(p, value, slope), F::all(0.0) - slope);
+        let corner = F::new((x * 8) as f32, (y * 8) as f32, (z * 8) as f32, 0.0);
+        for sheet in 0..2 {
+            if any[sheet] == 0 {
+                continue;
+            }
+            let Sheet { active, first, .. } = &mut (*field.grid.blocks.add(block)).sheets[sheet];
+            let (own, other) = (&*lists[sheet], &*lists[1 - sheet]);
+            for row in 0..64 {
+                first[row] = pen.lists.vertices as u32;
+                let mut left = active[row] as u32;
+                while left != 0 {
+                    let x = left.trailing_zeros() as usize;
+                    left &= left - 1;
+                    let (y, z) = (row & 7, row >> 3);
+                    let from = 1 + x + ROW * (1 + y) + PLANE * (1 + z);
+                    let start = crossing(own, from);
+                    let (value, slope) = sample(own, from, start);
+                    let at = step(start, value, slope);
+                    let kept = if walled { blend(other, from, at) + OVER[sheet] } else { 1.0 };
+                    pen.put(corner + F::new(x as f32, y as f32, z as f32, 0.0) + at, F::all(0.0) - slope, kept);
                 }
             }
         }
@@ -197,14 +287,6 @@ unsafe fn corners(values: &Around, from: usize) -> (F, F) {
     }
 }
 
-#[inline(always)]
-unsafe fn at_wall(away: &Around, from: usize) -> bool {
-    unsafe {
-        let (a, b) = corners(away, from);
-        a.min(b).above(F::all(0.0)).bits() != 15
-    }
-}
-
 /// The values at the lower and at the upper ends of the edges of a cell, for the four edges along each axis.
 #[inline(always)]
 unsafe fn ends(values: &Around, from: usize) -> [[F; 2]; 3] {
@@ -218,32 +300,29 @@ unsafe fn ends(values: &Around, from: usize) -> [[F; 2]; 3] {
     }
 }
 
-/// Where along each edge its ends have value 0 in between, or `none`.
-#[inline(always)]
-fn zero([a, b]: [F; 2], none: F) -> F {
-    let across = a.above(F::all(0.0)).differs(b.above(F::all(0.0)));
-    across.pick(a / across.pick(a - b, F::all(1.0)), none)
-}
-
-/// The mean of some places on the edges of a cell, given where along its edge each is and a mask of those that count.
-#[inline(always)]
-fn mean([(tx, mx), (ty, my), (tz, mz)]: [(F, F); 3]) -> [f32; 3] {
-    let one = F::all(1.0);
-    let (tx, ty, tz) = (tx & mx, ty & my, tz & mz);
-    let (mx, my, mz) = (mx & one, my & one, mz & one);
-    let (low, high) = (F::new(0.0, 1.0, 0.0, 1.0), F::new(0.0, 0.0, 1.0, 1.0));
-    let part = 1.0 / (mx + my + mz).sum();
-    [(tx + low * (my + mz)).sum() * part, (ty + low * mx + high * mz).sum() * part, (tz + high * (mx + my)).sum() * part]
-}
-
 /// The mean of the places where the edges of a cell cross the surface.
 #[inline(always)]
 unsafe fn crossing(values: &Around, from: usize) -> [f32; 3] {
-    let (none, long) = (F::all(-1.0), F::all(-0.5));
-    mean(unsafe { ends(values, from) }.map(|ends| {
-        let t = zero(ends, none);
-        (t, t.above(long))
-    }))
+    unsafe {
+        let (none, one) = (F::all(0.0), F::all(1.0));
+        let [(tx, mx), (ty, my), (tz, mz)] = ends(values, from).map(|[a, b]| {
+            let across = a.above(none).differs(b.above(none));
+            (across & (a / across.pick(a - b, one)), across & one)
+        });
+        let (low, high) = (F::new(0.0, 1.0, 0.0, 1.0), F::new(0.0, 0.0, 1.0, 1.0));
+        let part = 1.0 / (mx + my + mz).sum();
+        [(tx + low * (my + mz)).sum() * part, (ty + low * mx + high * mz).sum() * part, (tz + high * (mx + my)).sum() * part]
+    }
+}
+
+/// The value at a place in a cell, blended from the corners.
+#[inline(always)]
+unsafe fn blend(values: &Around, from: usize, at: F) -> f32 {
+    unsafe {
+        let ((c, d), [x, y, z, _]) = (corners(values, from), at.list());
+        let four = c + (d - c) * F::all(z);
+        (four * F::new(1.0 - x, x, 1.0 - x, x) * F::new(1.0 - y, 1.0 - y, y, y)).sum()
+    }
 }
 
 /// The value at a place in a cell and how it changes along each axis, blended from the corners.
@@ -272,124 +351,50 @@ fn step([x, y, z]: [f32; 3], value: f32, slope: F) -> F {
     at.max(F::all(-0.1)).min(F::all(1.1))
 }
 
-/// Makes the vertices of a cell that a wall goes through. Returns whether it was two.
-unsafe fn walled_cell(values: &Around, away: &Around, from: usize, corner: F, pen: &mut Pen) -> bool {
-    unsafe {
-        let (a, b) = corners(values, from);
-        if a.min(b).above(F::all(0.0)).bits() == 15 {
-            // Only the wall ends the liquid here.
-            let p = crossing(away, from);
-            let (value, slope) = sample(away, from, p);
-            pen.put(corner + step(p, value, slope), F::all(0.0) - slope);
-            return false;
-        }
-        let (one, two, none) = (F::all(1.0), F::all(2.0), F::all(0.0));
-        let (free_ends, wall_ends) = (ends(values, from), ends(away, from));
-        let (mut free, mut wall) = (0, 0);
-        let mut p = mean([0, 1, 2].map(|k| {
-            let [[a, b], [c, d]] = [free_ends[k], wall_ends[k]];
-            let (in_a, in_b) = (a.min(c).above(none), b.min(d).above(none));
-            let across = in_a.differs(in_b);
-            // How far the liquid goes from the end that is inside, up to its own surface or up to the wall.
-            let until = |ends: [F; 2]| {
-                let t = zero(ends, two);
-                in_a.pick(t, t.above(one).pick(two, one - t))
-            };
-            let (to_free, to_wall) = (until([a, b]), until([c, d]));
-            let at_wall = to_free.above(to_wall) & across;
-            wall |= at_wall.bits();
-            free |= at_wall.differs(across).bits();
-            let t = to_free.min(to_wall);
-            (in_a.pick(t, one - t), across)
-        }));
-        if wall == 0 {
-            let (value, slope) = sample(values, from, p);
-            pen.put(corner + step(p, value, slope), none - slope);
-            return false;
-        }
-        if free == 0 {
-            let (value, slope) = sample(away, from, p);
-            pen.put(corner + step(p, value, slope), none - slope);
-            return false;
-        }
-        let mut out = (none, none);
-        for _ in 0..2 {
-            let ((f, a), (g, b)) = (sample(values, from, p), sample(away, from, p));
-            out = (none - a, none - b);
-            // The shortest way to where both are 0.
-            let (aa, bb, ab) = ((a * a).sum() + 1e-9, (b * b).sum() + 1e-9, (a * b).sum());
-            let det = (aa * bb - ab * ab).max(0.05 * aa * bb);
-            let way = a * F::all((f * bb - g * ab) / det) + b * F::all((g * aa - f * ab) / det);
-            let to = (F::new(p[0], p[1], p[2], 0.0) - way).max(F::all(-0.1)).min(F::all(1.1));
-            p = [to.at::<0>(), to.at::<1>(), to.at::<2>()];
-        }
-        let at = corner + F::new(p[0], p[1], p[2], 0.0);
-        pen.put(at, out.0);
-        pen.put(at, out.1);
-        true
-    }
-}
-
-/// Whether a wall ends the liquid between two nodes of which one is inside. Of each its value and how far it is from walls.
-#[inline(always)]
-fn ends_at_wall(a: [f32; 2], b: [f32; 2]) -> bool {
-    let (from, to) = if a[0] > 0.0 && a[1] > 0.0 { (a, b) } else { (b, a) };
-    let until = |k: usize| if to[k] > 0.0 { 2.0 } else { from[k] / (from[k] - to[k]) };
-    until(1) < until(0)
-}
-
 /// Where to look up the vertices of the cells in one row of a block.
 #[derive(Clone, Copy)]
 struct Row {
     active: u32,
-    twin: u32,
     first: u32,
 }
 
 impl Row {
-    const NONE: Row = Row { active: 0, twin: 0, first: 0 };
-
     #[inline(always)]
-    unsafe fn of(field: &Field, block: Option<usize>, row: usize) -> Row {
-        let Some(block) = block else { return Row::NONE };
-        let b = unsafe { &*field.grid.blocks.add(block) };
-        Row { active: b.active[row] as u32, twin: b.twin[row] as u32, first: b.first[row] }
+    unsafe fn of(field: &Field, block: Option<usize>, sheet: usize, row: usize) -> Row {
+        let Some(block) = block else { return Row { active: 0, first: 0 } };
+        let Sheet { active, first, .. } = unsafe { &(*field.grid.blocks.add(block)).sheets[sheet] };
+        Row { active: active[row] as u32, first: first[row] }
     }
 
     #[inline(always)]
-    fn vertex(self, x: usize, wall: bool) -> u32 {
-        let below = (1 << x) - 1;
-        self.first + (self.active & below).count_ones() + (self.twin & below).count_ones() + (wall && self.twin >> x & 1 == 1) as u32
+    fn vertex(self, x: usize) -> u32 {
+        self.first + (self.active & ((1 << x) - 1)).count_ones()
     }
 }
 
-unsafe fn faces(field: &Field, block: usize, lists: &mut Lists) {
+/// Lists the quads of one sheet in a block, and returns the end of the list.
+unsafe fn faces(field: &Field, block: usize, sheet: usize, mut to: *mut [u32; 4]) -> *mut [u32; 4] {
     unsafe {
-        let b = &*field.grid.blocks.add(block);
-        let [bx, by, bz] = b.at;
-        let near = |k: usize| if k == 0 { Some(block) } else { field.grid.find([bx - (k & 1) as i32, by - (k >> 1 & 1) as i32, bz - (k >> 2) as i32]) };
+        let Block { at: [bx, by, bz], sheets, .. } = &*field.grid.blocks.add(block);
         let next = |x: i32, y: i32, z: i32| field.grid.find([bx + x, by + y, bz + z]);
+        let behind = [next(1, 0, 0), next(0, 1, 0), next(0, 0, 1)].map(|b| b.map_or(&Sheet::NONE[sheet], |b| &(*field.grid.blocks.add(b)).sheets[sheet]));
+        let here = &sheets[sheet];
         // The nodes of a block are the lower ends of the edges whose faces it makes. Those edges can be in cells of the
         // blocks before it.
-        let before: [Option<usize>; 8] = core::array::from_fn(near);
-        let behind = [next(1, 0, 0), next(0, 1, 0), next(0, 0, 1)];
-        let bits = |block: Option<usize>, row: usize| block.map_or(0, |b| (*field.grid.blocks.add(b)).inside[row] as u32);
-        let node = |block: Option<usize>, k: usize| match block {
-            None => [-0.5, FAR],
-            Some(b) => {
-                let wall = (*field.grid.blocks.add(b)).wall as usize;
-                [(*field.grid.values.add(b))[k], if wall == 0 { FAR } else { (*field.walls.add(wall - 1)).away[k] }]
-            }
-        };
-        let mut to = lists.index.add(lists.indices);
+        let before: [Option<usize>; 8] = core::array::from_fn(|k| if k == 0 { Some(block) } else { next(-((k & 1) as i32), -((k >> 1 & 1) as i32), -((k >> 2) as i32)) });
         for z in 0..EDGE {
             for y in 0..EDGE {
                 let row = y + EDGE * z;
-                let here = b.inside[row] as u32;
-                let along_x = (here ^ (here >> 1 | (bits(behind[0], row) & 1) << 7)) & 0xff;
-                let along_y = here ^ if y < 7 { b.inside[row + 1] as u32 } else { bits(behind[1], EDGE * z) };
-                let along_z = here ^ if z < 7 { b.inside[row + EDGE] as u32 } else { bits(behind[2], y) };
-                if along_x | along_y | along_z == 0 {
+                // The nodes at this row, one step along x, along y and along z.
+                let four = |of: fn(&Sheet) -> &[u8; 64]| {
+                    let own = of(here);
+                    let after_y = if y < 7 { own[row + 1] } else { of(behind[1])[EDGE * z] };
+                    let after_z = if z < 7 { own[row + EDGE] } else { of(behind[2])[y] };
+                    [own[row], own[row] >> 1 | of(behind[0])[row] << 7, after_y, after_z].map(u32::from)
+                };
+                let ([inside, x1, y1, z1], [near, xn, yn, zn]) = (four(|s| &s.inside), four(|s| &s.near));
+                let along = [(inside ^ x1) & (near | xn), (inside ^ y1) & (near | yn), (inside ^ z1) & (near | zn)];
+                if along[0] | along[1] | along[2] == 0 {
                     continue;
                 }
                 // The rows of cells at this one and before it along y and z, each with the one before it along x.
@@ -397,37 +402,27 @@ unsafe fn faces(field: &Field, block: usize, lists: &mut Lists) {
                     let (dy, dz) = (k & 1, k >> 1);
                     let block = (y < dy) as usize * 2 + (z < dz) as usize * 4;
                     let row = ((y + 8 - dy) & 7) + EDGE * ((z + 8 - dz) & 7);
-                    [Row::of(field, before[block], row), Row::of(field, before[block + 1], row)]
+                    [Row::of(field, before[block], sheet, row), Row::of(field, before[block + 1], sheet, row)]
                 });
-                let twins = rows.iter().flatten().any(|row| row.twin != 0);
-                let vertex = |k: usize, x: usize, left: usize, wall: bool| if x >= left { rows[k][0].vertex(x - left, wall) } else { rows[k][1].vertex(7, wall) };
-                for (axis, along) in [along_x, along_y, along_z].into_iter().enumerate() {
+                let vertex = |k: usize, x: usize, left: usize| if x >= left { rows[k][0].vertex(x - left) } else { rows[k][1].vertex(7) };
+                for (axis, along) in along.into_iter().enumerate() {
                     let mut left = along;
                     while left != 0 {
                         let x = left.trailing_zeros() as usize;
                         left &= left - 1;
-                        let inside = here >> x & 1 == 1;
-                        // It only matters where cells have two vertices.
-                        let wall = twins && {
-                            let k = x + EDGE * row;
-                            let step = [1, EDGE, EDGE * EDGE][axis];
-                            let other = if [x, y, z][axis] < 7 { node(Some(block), k + step) } else { node(behind[axis], k - 7 * step) };
-                            ends_at_wall(node(Some(block), k), other)
-                        };
                         // Around the edge, seen from its upper end.
                         let [p, q, r, s] = match axis {
-                            0 => [vertex(0, x, 0, wall), vertex(1, x, 0, wall), vertex(3, x, 0, wall), vertex(2, x, 0, wall)],
-                            1 => [vertex(0, x, 0, wall), vertex(2, x, 0, wall), vertex(2, x, 1, wall), vertex(0, x, 1, wall)],
-                            _ => [vertex(0, x, 0, wall), vertex(0, x, 1, wall), vertex(1, x, 1, wall), vertex(1, x, 0, wall)],
+                            0 => [vertex(0, x, 0), vertex(1, x, 0), vertex(3, x, 0), vertex(2, x, 0)],
+                            1 => [vertex(0, x, 0), vertex(2, x, 0), vertex(2, x, 1), vertex(0, x, 1)],
+                            _ => [vertex(0, x, 0), vertex(0, x, 1), vertex(1, x, 1), vertex(1, x, 0)],
                         };
-                        let (q, s) = if inside { (q, s) } else { (s, q) };
-                        *(to as *mut [u32; 6]) = [p, q, r, p, r, s];
-                        to = to.add(6);
+                        *to = if inside >> x & 1 == 1 { [p, q, r, s] } else { [p, s, r, q] };
+                        to = to.add(1);
                     }
                 }
             }
         }
-        lists.indices = to.offset_from(lists.index) as usize;
+        to
     }
 }
 
@@ -436,19 +431,20 @@ pub unsafe fn paint(skin: &mut Skin) {
     unsafe {
         let Skin { lists, count, coded, coded_vertices, near, .. } = skin;
         let kinds = core::slice::from_raw_parts(lists.kind, *count);
-        let kind = kinds.first().map_or(-1, |&k| k as i32);
         let codes = core::slice::from_raw_parts_mut(lists.code, lists.vertices);
-        lists.recoded = 1;
+        lists.recoded = 0;
+        let Some(kind) = kinds.first().map(|&k| k as i32) else { return };
         if kinds.iter().all(|&k| k as i32 == kind) {
             if *coded == kind && lists.vertices <= *coded_vertices {
-                lists.recoded = 0;
                 return;
             }
+            lists.recoded = 1;
             codes.fill(lists.codes[kind as usize]);
             *coded = kind;
             *coded_vertices = lists.vertices;
             return;
         }
+        lists.recoded = 1;
         *coded = -1;
         for (v, code) in codes.iter_mut().enumerate() {
             let nearest = near.nearest(lists, *lists.position.add(v));
