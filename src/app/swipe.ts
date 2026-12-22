@@ -3,8 +3,13 @@ import type { CutPlane } from "../core/types";
 import { vec3 } from "./lab";
 import type { Bench, Marks, Pointer, Tool } from "./tool";
 
-/** Share of a piece that a swipe must cross to cut it, when it comes out at the far side and when it ends inside. */
-const ENOUGH = 0.3, ENOUGH_INSIDE = 0.5;
+/**
+ * Share of a piece that a swipe must have crossed to cut it, and share that it must reach `AHEAD` seconds from now at the
+ * speed it has. So the jelly opens under the pointer and not only behind it.
+ */
+const ENOUGH = 0.2, SOON = 0.55, AHEAD = 0.07;
+/** A piece smaller than this share of a whole jelly stays as it is, so that a few swipes do not leave a heap of crumbs. */
+const SMALLEST = 0.035;
 /** A swipe shorter than this is a tap. */
 const SHORTEST = 0.15;
 /** Pixels between the points where a swipe looks for the jelly. */
@@ -22,8 +27,7 @@ const SNAP = 2.4, SWEEP = 1.5;
 const RIPPLE = 0.3;
 /** Upward speed of what lies on top of a flat cut. */
 const HOP = 1.6;
-/** Milliseconds per frame after which no other cut begins. The first one waits for the worker for so many frames. */
-const CUT_BUDGET = 3;
+/** Frames that a cut waits for the worker. Each frame has one cut, so a swipe runs through a heap piece by piece. */
 const PATIENCE = 1;
 /** Pointer speed in pixels per second that sounds loudest. */
 const FAST = 2600;
@@ -85,6 +89,17 @@ export function createSwipe({ lab, view, audio, stage }: Bench): Tool {
   let learned = false;
   let lastSeen = 0;
 
+  /** Pixels per second that the pointer has made over the last `span` milliseconds. */
+  function paceOf(span: number): number {
+    const now = performance.now(), { points } = marks;
+    let way = 0, since = now;
+    for (let i = points.length - 1; i > 0 && !points[i]!.first && now - points[i]!.time < span; i--) {
+      way += Math.hypot(points[i]!.x - points[i - 1]!.x, points[i]!.y - points[i - 1]!.y);
+      since = points[i - 1]!.time;
+    }
+    return (1000 * way) / Math.max(16, now - since);
+  }
+
   function reachOut(to: Pointer): void {
     const last = at!;
     const steps = met ? 1 : Math.max(1, Math.ceil(Math.hypot(to.x - last.x, to.y - last.y) / STRIDE));
@@ -114,17 +129,19 @@ export function createSwipe({ lab, view, audio, stage }: Bench): Tool {
   }
 
   /** Finds the pieces that the swipe has crossed by now. */
-  function cross(to: Pointer, start: THREE.Vector3, ends: boolean): void {
+  function cross(to: Pointer, start: THREE.Vector3): void {
     const line = lineTo(to, start);
     if (!line) return;
+    // Pixels per second, as a distance along the line.
+    const pace = pressed ? (paceOf(100) * line.reach) / Math.max(1, Math.hypot(to.x - line.from.x, to.y - line.from.y)) : 0;
     const found: Due[] = [];
-    for (const [id, { surface }] of lab.pieces) {
-      if (done.has(id)) continue;
+    for (const [id, { surface, size }] of lab.pieces) {
+      if (size < SMALLEST || done.has(id)) continue;
       const span = spanOf(line, surface.position);
       if (!span) continue;
       const { near, far } = span;
-      const share = (Math.min(line.reach, far) - Math.max(0, near)) / (far - near);
-      if (line.reach > far ? share < ENOUGH : !ends || share < ENOUGH_INSIDE) continue;
+      const share = (reach: number) => (Math.min(reach, far) - Math.max(0, near)) / (far - near);
+      if (share(line.reach) < ENOUGH || (line.reach < far && share(line.reach + pace * AHEAD) < SOON)) continue;
       done.add(id);
       found.push({ id, line, plane: { origin: vec3(line.start), normal: vec3(line.normal), roughness: 0, seed: 1 }, near, far });
     }
@@ -132,13 +149,11 @@ export function createSwipe({ lab, view, audio, stage }: Bench): Tool {
   }
 
   function cutDue(): void {
-    const begun = performance.now();
     due = due.filter(({ id }) => lab.pieces.has(id));
-    const known = ({ id, plane }: Due) => lab.partner.knowsCut(lab.pieces.get(id)!.state, plane);
-    if (due.length === 0 || (lab.partner.helps && !known(due[0]!) && waited++ < PATIENCE)) return;
+    const [next] = due;
+    if (!next || (lab.partner.helps && !lab.partner.knowsCut(lab.pieces.get(next.id)!.state, next.plane) && waited++ < PATIENCE)) return;
     waited = 0;
-    do cut(due.shift()!);
-    while (due.length > 0 && performance.now() - begun < CUT_BUDGET);
+    cut(due.shift()!);
   }
 
   function cut({ id, line, plane, near, far }: Due): void {
@@ -233,7 +248,7 @@ export function createSwipe({ lab, view, audio, stage }: Bench): Tool {
         if (!pressed) at = null;
       }
       lastSeen = now;
-      if (at && met && (moved || !pressed)) cross(at, met, !pressed);
+      if (at && met && (moved || !pressed)) cross(at, met);
       moved = false;
       if (!pressed) at = null;
       due = due.filter(({ id }) => lab.pieces.has(id));
@@ -241,9 +256,8 @@ export function createSwipe({ lab, view, audio, stage }: Bench): Tool {
       const open = opening.length > 0 && opening.every((o) => o.left > LONGEST && lab.pieces.has(o.id));
       if (open) push();
       pushed = open;
-      const [first, ...others] = due.map(({ id, plane }) => ({ state: lab.pieces.get(id)!.state, plane }));
-      if (first && others.length === 0) lab.partner.promise(first);
-      else if (first) for (const { state, plane } of [first, ...others]) lab.expectCut(state.id, plane);
+      const [next] = due;
+      if (next) lab.partner.promise({ state: lab.pieces.get(next.id)!.state, plane: next.plane });
       else if (open) lab.partner.promise(null);
     },
     update(dt) {
@@ -251,11 +265,7 @@ export function createSwipe({ lab, view, audio, stage }: Bench): Tool {
       const { points, cuts } = marks;
       while (points.length > 0 && now - points[0]!.time > SEEN) points.shift();
       while (cuts.length > 0 && now - cuts[0]!.time > SEEN) cuts.shift();
-      speed = 0;
-      for (let i = 1; i < points.length; i++) {
-        const a = points[i - 1]!, b = points[i]!;
-        if (!b.first && now - b.time < 60) speed += Math.hypot(b.x - a.x, b.y - a.y) / 0.06;
-      }
+      speed = paceOf(60);
       opening = opening.filter((o) => (o.left -= dt) > 0 && lab.pieces.has(o.id));
       if (!pushed) push();
       pushed = false;

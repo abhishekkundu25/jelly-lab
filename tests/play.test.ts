@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createHand } from "../src/app/hand.ts";
 import { Lab, type Piece } from "../src/app/lab.ts";
 import type { Bench, Tool } from "../src/app/tool.ts";
@@ -11,6 +11,11 @@ import { FLAVOURS } from "../src/render/index.ts";
 
 const FRAME = 1 / 60;
 const WIDTH = 1440, HEIGHT = 900;
+/** Milliseconds that the frames have taken, so that a swipe has the speed it would have in the app. */
+let clock = 0;
+beforeEach(() => void vi.spyOn(performance, "now").mockImplementation(() => clock));
+afterEach(() => vi.restoreAllMocks());
+
 type Point = readonly [x: number, y: number];
 
 /** The app without picture and sound, played with a pointer whose origin is the middle of the window. */
@@ -53,6 +58,7 @@ class Play {
   }
 
   private frame(tool?: Tool, at?: Point): void {
+    clock += 1000 * FRAME;
     tool?.update(FRAME, at ? pixels(at) : null);
     this.lab.physics.tools = tool?.colliders ?? [];
     this.lab.step(FRAME, true);
@@ -174,11 +180,30 @@ describe("one swipe", () => {
   });
 
   test("may start in the jelly or end in it, but a dab is no swipe", () => {
-    for (const [points, pieces] of [[[[0, 0], [20, 300]], 2], [[[0, -300], [0, 90]], 2], [[[0, 0], [12, 4]], 1], [[[0, -300], [0, -100]], 1]] as [Point[], number][]) {
+    for (const [points, pieces] of [[[[0, 0], [20, 300]], 2], [[[0, -300], [0, 90]], 2], [[[0, 0], [12, 4]], 1], [[[0, -300], [0, -120]], 1]] as [Point[], number][]) {
       const play = new Play("pudding");
-      draw(play, points, 25);
+      draw(play, points, 6);
       expect(play.pieces, JSON.stringify(points)).toHaveLength(pieces);
     }
+  });
+
+  test("cuts while the pointer is still in the jelly", () => {
+    const play = new Play("pudding");
+    const tool = createSwipe(play.bench);
+    tool.press(pixels([0, -300]));
+    let y = -300;
+    for (; play.pieces.length === 1 && y < 300; y += 40) {
+      tool.drag(pixels([0, y]));
+      play.wait(FRAME, tool, [0, y]);
+    }
+    expect(y).toBeLessThan(60);
+  });
+
+  test("leaves crumbs alone", () => {
+    const play = new Play("pudding");
+    for (let i = 0; i < 9; i++) for (const x of [-120, 0, 120]) draw(play, [[x, -300], [x + 9 * i, 300]], 60);
+    expect(Math.min(...play.pieces.map((piece) => piece.size))).toBeGreaterThan(0.001);
+    expect(play.pieces.length).toBeLessThan(30);
   });
 
   test("cuts level from left to right and leaves the top on", () => {
