@@ -1,10 +1,11 @@
 // Usage: node bench/cut-app.mjs [--rounds 5] [--mould Pudding] [--only now]
 // Plays the finished app in Chrome: a knife slices a fresh jelly four times, then a mallet smashes a new one. Every load
 // of the page is a new process, so the first slice is as slow as it is for a visitor. Times the work of the main thread
-// per frame, in the same app with three versions of the code that cuts:
+// per frame, in the same app with four versions of the code that cuts:
 // before  the frozen geometry and physics of bench/reference-geometry
 // now     src as it is
 // next    the same, and the renderer takes its seams from src/geometry/seams.ts
+// spread  the same as next, and the knife makes one cut per frame and the mallet spends 1 ms on cuts instead of 7
 import { createReadStream, existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
@@ -21,7 +22,7 @@ const option = (name, fallback) => (args.includes(name) ? args[args.indexOf(name
 const rounds = Number(option("--rounds", 5));
 const mould = option("--mould", "Pudding");
 const only = option("--only", null);
-const variants = only ? only.split(",") : ["before", "now", "next"];
+const variants = only ? only.split(",") : ["before", "now", "next", "spread"];
 
 /** Times what the app asks of geometry and physics. */
 const CLOCK = `
@@ -70,10 +71,21 @@ async function bundle(variant) {
         if (importer?.includes("/src/app/") && (id === "../geometry" || id === "../physics")) return `\0timed${id.slice(2)}`;
         if (importer?.endsWith("/src/render/stage.ts") && id === "./seams") return "\0timed/seams";
       },
+      transform(code, id) {
+        if (variant !== "spread") return;
+        const edits = {
+          "/src/app/mallet.ts": ["const CUT_BUDGET = 7;", "const CUT_BUDGET = 1;"],
+          "/src/app/knife.ts": ["      learned = true;\n    }\n  }", "      learned = true;\n      break;\n    }\n  }"],
+        };
+        const edit = Object.entries(edits).find(([file]) => id.endsWith(file))?.[1];
+        if (!edit) return;
+        if (!code.includes(edit[0])) throw new Error(`${id} has changed`);
+        return code.replace(...edit);
+      },
       load(id) {
         if (id === "\0clock") return CLOCK;
         if (id === "\0timed/geometry") return GEOMETRY(join(from, "geometry/index.ts"));
-        if (id === "\0timed/seams") return SEAMS(join(root, variant === "next" ? "src/geometry/seams.ts" : "src/render/seams.ts"));
+        if (id === "\0timed/seams") return SEAMS(join(root, variant === "next" || variant === "spread" ? "src/geometry/seams.ts" : "src/render/seams.ts"));
         if (id === "\0timed/physics") return PHYSICS(join(from, "physics/index.ts"));
       },
     }],
@@ -144,7 +156,7 @@ await takeTurn();
 const runs = Object.fromEntries(variants.map((variant) => [variant, []]));
 let version = "";
 for (let round = 0; round < rounds; round++) {
-  for (const variant of round % 2 ? [...variants].reverse() : variants) {
+  for (const variant of variants.map((_, i) => variants[(i + round) % variants.length])) {
     const browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] });
     version = browser.version();
     const page = await browser.newPage({ viewport: SCREEN, deviceScaleFactor: 2 });
@@ -163,21 +175,30 @@ server.close();
 
 const median = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
 const KEYS = ["cut", "split", "step", "deform", "seams"];
+const sum = (frames, key) => frames.reduce((s, frame) => s + frame[key], 0);
+const ms = (x) => +x.toFixed(1);
 const rows = {};
 for (const label of ["slice 1", "slice 2", "slice 3", "slice 4", "smash"]) {
   for (const variant of variants) {
-    const parts = runs[variant].map((frames) => frames.filter((frame) => frame.label === label));
-    // The longest of the frames in which something was cut.
-    const worst = parts.map((frames) => frames.filter((f) => f.cuts > 0).reduce((a, b) => (b.total > a.total ? b : a), { total: 0, cuts: 0, cut: 0, split: 0, step: 0, deform: 0, seams: 0 }));
-    const row = { cuts: median(parts.map((frames) => frames.reduce((s, f) => s + f.cuts, 0))), "cuts in it": median(worst.map((f) => f.cuts)) };
-    for (const key of KEYS) row[key] = +median(worst.map((f) => f[key])).toFixed(1);
-    row.rest = +median(worst.map((f) => f.total - KEYS.reduce((s, key) => s + f[key], 0))).toFixed(1);
-    row.longest = +median(worst.map((f) => f.total)).toFixed(1);
-    row["over 8 ms"] = median(parts.map((frames) => frames.filter((f) => f.total > 8).length));
-    row["usual frame"] = +median(parts.map((frames) => median(frames.map((f) => f.total)))).toFixed(1);
-    rows[`${label} ${variant}`] = row;
+    const plays = runs[variant].map((all) => {
+      const frames = all.filter((frame) => frame.label === label);
+      const longest = frames.filter((f) => f.cuts > 0).reduce((a, b) => (b.total > a.total ? b : a), { total: 0, cuts: 0 });
+      return { frames, longest };
+    }).filter(({ longest }) => longest.cuts > 0).sort((a, b) => a.longest.total - b.longest.total);
+    // Now and then the processor runs a whole browser at half its speed, so the run at the lower quartile is shown.
+    const play = plays[plays.length >> 2];
+    if (!play) continue;
+    const { frames, longest } = play;
+    rows[`${label} ${variant}`] = {
+      cuts: sum(frames, "cuts"), "cuts in it": longest.cuts,
+      ...Object.fromEntries(KEYS.map((key) => [key, ms(longest[key])])),
+      rest: ms(longest.total - KEYS.reduce((s, key) => s + longest[key], 0)),
+      longest: ms(longest.total),
+      "over 8 ms": frames.filter((f) => f.total > 8).length,
+      "usual frame": ms(median(frames.map((f) => f.total))),
+    };
   }
 }
-console.log(`${mould} in Chrome ${version}, ${SCREEN.width}x${SCREEN.height} at 2 pixels. Median of ${rounds} fresh browsers, milliseconds on the main thread in the longest frame with a cut.`);
+console.log(`${mould} in Chrome ${version}, ${SCREEN.width}x${SCREEN.height} at 2 pixels. Lower quartile of ${rounds} fresh browsers, milliseconds on the main thread in the longest frame with a cut.`);
 console.table(rows);
 process.exit(0);
