@@ -2,7 +2,7 @@
 //! `Seams` in src/geometry/seams.ts says what this is for, and gives each face a block of memory.
 
 use crate::lane::{max, min, sqrt};
-use crate::number::{Vector, dot, floor, minus, round, wide};
+use crate::number::{Vector, dot, floor, minus, wide};
 use core::arch::wasm32::*;
 use core::slice::from_raw_parts_mut;
 
@@ -246,16 +246,16 @@ fn apart(a: &[Vector; 2], b: &[Vector; 2], reach: f64) -> bool {
     (0..3).any(|k| a[0][k] > b[1][k] + reach || b[0][k] > a[1][k] + reach)
 }
 
-/// Finds partners in face `b` for the spots of `a`, and the other way round.
+/// Finds partners in face `b` for the spots of `a`, and the other way round. `memory` has as much as `match_bytes` says.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn match_faces(a: usize, b: usize) {
+pub unsafe extern "C" fn match_faces(a: usize, b: usize, memory: *mut f32) {
     unsafe {
         let (one, two) = (&*FACES[a], &*FACES[b]);
         if apart(&one.now, &two.now, REACH) || apart(&one.rest, &two.rest, 1.01 * REST_TOLERANCE) {
             return;
         }
-        find_partners(a, b);
-        find_partners(b, a);
+        find_partners(a, b, memory);
+        find_partners(b, a, memory);
     }
 }
 
@@ -264,141 +264,210 @@ fn length(d: Vector) -> f64 {
     sqrt(dot(d, d))
 }
 
-/// Looks for the best partner of one spot.
-struct Seeker<'a> {
-    other: &'a Lists,
-    rest: Vector,
-    normal: Vector,
-    now: Vector,
-    /// Nothing farther off at rest can be the best.
-    reach: f64,
-    /// The sum of the distances at rest and now.
-    best: f64,
-    /// A sum that is known to be there. What is above it cannot be the best.
-    enough: f64,
-    found: Option<Partner>,
+/// The spots of a face that may be partners for those in one cell, copied together. The cells come in the order in which
+/// equals are taken: from high to low, along x first and along z last.
+struct Crowd {
+    count: usize,
+    rest: [*mut f32; 3],
+    rest_normal: [*mut f32; 3],
+    now: [*mut f32; 3],
+    scores: *mut f32,
+    spots: *mut u32,
 }
 
-impl Seeker<'_> {
-    /// Tries the spots of a cell in turn. Only a better one replaces another.
-    #[inline(always)]
-    unsafe fn try_cell(&mut self, [start, end]: [u32; 2]) {
-        unsafe {
-            let [at, facing, now] = [self.rest, self.normal, self.now].map(|v| v.map(|x| f32x4_splat(x as f32)));
-            let square_of = |d: [v128; 3]| f32x4_add(f32x4_add(f32x4_mul(d[0], d[0]), f32x4_mul(d[1], d[1])), f32x4_mul(d[2], d[2]));
-            let load = |axes: &Axes, k: usize, i: usize| v128_load(axes[k].as_ptr().add(i) as *const v128);
-            for four in (start as usize..end as usize).step_by(4) {
-                // Single precision is off by far less than these margins.
-                let away: [v128; 3] = core::array::from_fn(|k| f32x4_sub(load(&self.other.rest, k, four), at[k]));
-                let product: [v128; 3] = core::array::from_fn(|k| f32x4_mul(load(&self.other.rest_normal, k, four), facing[k]));
-                let square = square_of(away);
-                let along = f32x4_add(f32x4_add(product[0], product[1]), product[2]);
-                let limit = f32x4_splat((self.reach * self.reach * 1.0001) as f32 + 1e-20);
-                let good = v128_and(f32x4_le(square, limit), f32x4_le(along, f32x4_splat(FACING as f32 + 1e-4)));
-                if !v128_any_true(good) {
-                    continue;
+/// For each set of lanes, the bytes that bring them to the front in the same order.
+static TO_FRONT: [[u8; 16]; 16] = {
+    let mut table = [[0; 16]; 16];
+    let mut mask = 0;
+    while mask < 16 {
+        let (mut lane, mut to) = (0, 0);
+        while lane < 4 {
+            if mask >> lane & 1 == 1 {
+                let mut byte = 0;
+                while byte < 4 {
+                    table[mask][4 * to + byte] = (4 * lane + byte) as u8;
+                    byte += 1;
                 }
-                let gone: [v128; 3] = core::array::from_fn(|k| f32x4_sub(load(&self.other.now, k, four), now[k]));
-                let score = f32x4_add(f32x4_sqrt(square), f32x4_sqrt(square_of(gone)));
-                let good = v128_and(good, f32x4_le(score, f32x4_splat((min(self.best, self.enough) * 1.0001) as f32 + 1e-20)));
-                let mut left = i32x4_bitmask(good) as u32;
-                while left != 0 {
-                    let i = four + left.trailing_zeros() as usize;
-                    left &= left - 1;
-                    if i < end as usize {
-                        self.try_spot(i);
+                to += 1;
+            }
+            lane += 1;
+        }
+        mask += 1;
+    }
+    table
+};
+
+/// Floats and words per spot in the memory of a crowd.
+const CROWD_WORDS: usize = 11;
+
+/// Bytes that `match_faces` needs to work, for faces of at most this many spots.
+#[unsafe(no_mangle)]
+pub extern "C" fn match_bytes(count: usize) -> usize {
+    4 * CROWD_WORDS * (count + 4)
+}
+
+impl Crowd {
+    unsafe fn new(memory: *mut f32, most: usize) -> Crowd {
+        let list = |i: usize| unsafe { memory.add(i * (most + 4)) };
+        let axes = |i: usize| core::array::from_fn(|k| list(i + k));
+        Crowd { count: 0, rest: axes(0), rest_normal: axes(3), now: axes(6), scores: list(9), spots: list(10) as *mut u32 }
+    }
+
+    /// Takes the spots of `other` that are within reach of a box.
+    unsafe fn gather(&mut self, other: &Lists, low: Vector, high: Vector) {
+        unsafe {
+            self.count = 0;
+            let margin = 1.01 * REST_TOLERANCE + 1e-6;
+            let (low, high) = (low.map(|x| x - margin), high.map(|x| x + margin));
+            let (first, last) = (place_of(low), place_of(high));
+            let (low, high) = (low.map(|x| f32x4_splat(x as f32)), high.map(|x| f32x4_splat(x as f32)));
+            let from = [&other.rest, &other.rest_normal, &other.now].map(|axes| [axes[0].as_ptr(), axes[1].as_ptr(), axes[2].as_ptr()]);
+            let to = [self.rest, self.rest_normal, self.now];
+            for z in (first[2]..=last[2]).rev() {
+                for y in (first[1]..=last[1]).rev() {
+                    for x in (first[0]..=last[0]).rev() {
+                        let cell = &other.table[slot_of(other.table, key_of([x, y, z]))];
+                        for four in (cell.start..cell.end).step_by(4) {
+                            let inside: [v128; 3] = core::array::from_fn(|k| {
+                                let rest = v128_load(from[0][k].add(four as usize) as *const v128);
+                                v128_and(f32x4_ge(rest, low[k]), f32x4_le(rest, high[k]))
+                            });
+                            let among = (1 << (cell.end - four).min(4)) - 1;
+                            let mask = i32x4_bitmask(v128_and(v128_and(inside[0], inside[1]), inside[2])) as usize & among;
+                            // Those inside move to the front, and the next four go over the others.
+                            let order = v128_load(TO_FRONT[mask].as_ptr() as *const v128);
+                            for list in 0..3 {
+                                for k in 0..3 {
+                                    let values = v128_load(from[list][k].add(four as usize) as *const v128);
+                                    v128_store(to[list][k].add(self.count) as *mut v128, i8x16_swizzle(values, order));
+                                }
+                            }
+                            let spots = i32x4_add(u32x4_splat(four), i32x4(0, 1, 2, 3));
+                            v128_store(self.spots.add(self.count) as *mut v128, i8x16_swizzle(spots, order));
+                            self.count += mask.count_ones() as usize;
+                        }
                     }
                 }
+            }
+            for i in 0..3 {
+                *self.rest[0].add(self.count + i) = f32::INFINITY;
             }
         }
     }
 
+    /// Finds the partner of a spot for which the sum of the distances at rest and now is lowest and below `best`.
+    /// Among equals it is the first.
     #[inline(always)]
-    fn try_spot(&mut self, i: usize) {
-        if dot(self.normal, read(&self.other.rest_normal, i)) > FACING {
-            return;
+    unsafe fn find(&self, other: &Lists, rest: Vector, normal: Vector, now: Vector, best: f64) -> Option<Partner> {
+        unsafe {
+            let [at, facing, here] = [rest, normal, now].map(|v| v.map(|x| f32x4_splat(x as f32)));
+            let square_of = |d: [v128; 3]| f32x4_add(f32x4_add(f32x4_mul(d[0], d[0]), f32x4_mul(d[1], d[1])), f32x4_mul(d[2], d[2]));
+            let load = |axes: &[*mut f32; 3], k: usize, i: usize| v128_load(axes[k].add(i) as *const v128);
+            // Single precision is off by far less than these margins.
+            let above = |x: f64| f32x4_splat((x * 1.0001) as f32 + 1e-20);
+            let reach = min(best, REST_TOLERANCE);
+            let (near, faces, most) = (above(reach * reach), f32x4_splat(FACING as f32 + 1e-4), above(best));
+            let far = f32x4_splat(f32::INFINITY);
+            let mut lowest = far;
+            for four in (0..self.count).step_by(4) {
+                let away: [v128; 3] = core::array::from_fn(|k| f32x4_sub(load(&self.rest, k, four), at[k]));
+                let product: [v128; 3] = core::array::from_fn(|k| f32x4_mul(load(&self.rest_normal, k, four), facing[k]));
+                let gone: [v128; 3] = core::array::from_fn(|k| f32x4_sub(load(&self.now, k, four), here[k]));
+                let square = square_of(away);
+                let good = v128_and(f32x4_le(square, near), f32x4_le(f32x4_add(f32x4_add(product[0], product[1]), product[2]), faces));
+                let score = f32x4_add(f32x4_sqrt(square), f32x4_sqrt(square_of(gone)));
+                let score = v128_bitselect(score, far, v128_and(good, f32x4_le(score, most)));
+                v128_store(self.scores.add(four) as *mut v128, score);
+                lowest = f32x4_pmin(lowest, score);
+            }
+            let two = f32x4_pmin(lowest, i32x4_shuffle::<2, 3, 0, 1>(lowest, lowest));
+            let lowest = f32x4_extract_lane::<0>(f32x4_pmin(two, i32x4_shuffle::<1, 0, 3, 2>(two, two)));
+            if lowest == f32::INFINITY {
+                return None;
+            }
+            // Double precision may turn down what looked good, and then something behind it can be the best.
+            self.pick(other, rest, normal, now, best, lowest * 1.0002 + 1e-20)
+                .unwrap_or_else(|| self.pick(other, rest, normal, now, best, f32::MAX).flatten())
         }
-        let rest_distance = length(minus(read(&self.other.rest, i), self.rest));
-        if rest_distance > REST_TOLERANCE {
-            return;
-        }
-        let score = rest_distance + length(minus(read(&self.other.now, i), self.now));
-        if score < self.best {
-            self.best = score;
-            self.reach = min(self.reach, score);
-            self.found = Some(Partner { face: 0, vertex: self.other.vertices[i], rest_distance: rest_distance as f32 });
+    }
+
+    /// Tries the spots with a score up to `limit`. The outer Option is empty if one of them was no partner at all.
+    unsafe fn pick(&self, other: &Lists, rest: Vector, normal: Vector, now: Vector, mut best: f64, limit: f32) -> Option<Option<Partner>> {
+        unsafe {
+            let mut found = None;
+            for four in (0..self.count).step_by(4) {
+                let scores = v128_load(self.scores.add(four) as *const v128);
+                let mut left = i32x4_bitmask(f32x4_le(scores, f32x4_splat(limit))) as u32;
+                while left != 0 {
+                    let i = four + left.trailing_zeros() as usize;
+                    left &= left - 1;
+                    let spot = *self.spots.add(i) as usize;
+                    let rest_distance = length(minus(read(&other.rest, spot), rest));
+                    if dot(normal, read(&other.rest_normal, spot)) > FACING || rest_distance > REST_TOLERANCE {
+                        if limit < f32::MAX {
+                            return None;
+                        }
+                        continue;
+                    }
+                    let score = rest_distance + length(minus(read(&other.now, spot), now));
+                    if score < best {
+                        best = score;
+                        found = Some(Partner { face: 0, vertex: other.vertices[spot], rest_distance: rest_distance as f32 });
+                    }
+                }
+            }
+            Some(found)
         }
     }
 }
 
-/// The 27 cells around one, looked up when they are first needed.
-struct Around<'a> {
-    table: &'a [Cell],
-    place: [i32; 3],
-    ranges: [Option<[u32; 2]>; 27],
-}
-
-impl Around<'_> {
-    #[inline(always)]
-    fn range(&mut self, [i, j, k]: [i32; 3]) -> [u32; 2] {
-        let Around { table, place, .. } = *self;
-        *self.ranges[(13 + 9 * i + 3 * j + k) as usize].get_or_insert_with(|| {
-            let cell = &table[slot_of(table, key_of([place[0] + i, place[1] + j, place[2] + k]))];
-            [cell.start, cell.end]
-        })
-    }
-}
-
-unsafe fn find_partners(number: usize, other_number: usize) {
+unsafe fn find_partners(number: usize, other_number: usize, memory: *mut f32) {
     unsafe {
         let face = lists(number);
         let other = lists(other_number);
         let within = |p: &Vector, around: &[Vector; 2], reach: f64| (0..3).all(|k| !(p[k] < around[0][k] - reach || p[k] > around[1][k] + reach));
-        let mut around = Around { table: other.table, place: [0; 3], ranges: [None; 27] };
-        let (mut key, mut is_near) = (NONE, false);
-        for (i, partner) in face.partners.iter_mut().enumerate() {
-            if face.keys[i] != key {
-                key = face.keys[i];
-                let (word, bit) = bit_of(key);
-                let low = place_at(key).map(|x| x as f64 * CELL - 1.01 * REST_TOLERANCE - 1e-6);
-                is_near = other.nearby[word] & bit != 0
-                    && (0..3).all(|k| other.face.rest[1][k] >= low[k] && other.face.rest[0][k] <= low[k] + CELL + 2.02 * REST_TOLERANCE + 2e-6);
-                if is_near {
-                    around = Around { table: other.table, place: place_at(key), ranges: [None; 27] };
-                }
-            }
+        let mut crowd = Crowd::new(memory, other.vertices.len());
+        // The spots of a cell stand together.
+        let mut end = 0;
+        while end < face.keys.len() {
+            let (start, key) = (end, face.keys[end]);
+            end += face.keys[start..].iter().take_while(|&&k| k == key).count();
+            let (word, bit) = bit_of(key);
+            let low = place_at(key).map(|x| x as f64 * CELL - 1.01 * REST_TOLERANCE - 1e-6);
+            let is_near = other.nearby[word] & bit != 0
+                && (0..3).all(|k| other.face.rest[1][k] >= low[k] && other.face.rest[0][k] <= low[k] + CELL + 2.02 * REST_TOLERANCE + 2e-6);
             if !is_near {
                 continue;
             }
-            let (now, rest) = (read(&face.now, i), read(&face.rest, i));
-            if !within(&now, &other.face.now, REACH) || !within(&rest, &other.face.rest, 1.01 * REST_TOLERANCE) {
-                continue;
-            }
-            let mut best = f64::INFINITY;
-            if partner.face != NONE {
-                let known = position_of(partner);
-                best = partner.rest_distance as f64 + length(minus(known, now));
-            }
-            let normal = read(&face.rest_normal, i);
-            let mut seeker = Seeker { other: &other, rest, normal, now, reach: min(best, REST_TOLERANCE), best, enough: best, found: None };
-            // The best of the same cell is mostly the best of all.
-            seeker.try_cell(around.range([0; 3]));
-            // The eight cells around the nearest corner, less those that are out of reach.
-            let middle = rest.map(|x| round(x / CELL));
-            let is_far: [bool; 3] = core::array::from_fn(|k| (rest[k] - middle[k] * CELL).abs() > seeker.reach + 1e-6);
-            if is_far != [true; 3] {
-                // Equals are taken in the order of the cells, so all are tried again.
-                seeker.enough = seeker.best;
-                (seeker.best, seeker.found) = (best, None);
-                for corner in 0..8 {
-                    let step: [i32; 3] = core::array::from_fn(|k| middle[k] as i32 - (corner >> k & 1) - around.place[k]);
-                    if (0..3).all(|k| step[k] == 0 || !is_far[k]) {
-                        seeker.try_cell(around.range(step));
+            let mut gathered = false;
+            for i in start..end {
+                let (now, rest) = (read(&face.now, i), read(&face.rest, i));
+                if !within(&now, &other.face.now, REACH) || !within(&rest, &other.face.rest, 1.01 * REST_TOLERANCE) {
+                    continue;
+                }
+                let partner = &mut face.partners[i];
+                let mut best = f64::INFINITY;
+                if partner.face != NONE {
+                    best = partner.rest_distance as f64 + length(minus(position_of(partner), now));
+                    // Only a better one replaces another, and both sides of a cut that is still closed are at the same place.
+                    if best == 0.0 {
+                        continue;
                     }
                 }
-            }
-            if let Some(found) = seeker.found {
-                *partner = Partner { face: other_number as u32, ..found };
+                if !gathered {
+                    let [mut low, mut high] = [rest; 2];
+                    for j in i + 1..end {
+                        let rest = read(&face.rest, j);
+                        for k in 0..3 {
+                            (low[k], high[k]) = (min(low[k], rest[k]), max(high[k], rest[k]));
+                        }
+                    }
+                    crowd.gather(&other, low, high);
+                    gathered = true;
+                }
+                if let Some(found) = crowd.find(&other, rest, read(&face.rest_normal, i), now, best) {
+                    *partner = Partner { face: other_number as u32, ..found };
+                }
             }
         }
     }

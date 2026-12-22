@@ -10,7 +10,8 @@ interface Kernel {
   place_face(face: number, address: number): void;
   make_face(face: number, vertexCount: number, count: number, rest: number, normal: number, kind: number): void;
   measure_face(face: number): void;
-  match_faces(a: number, b: number): void;
+  match_bytes(count: number): number;
+  match_faces(a: number, b: number, memory: number): void;
   forget_face(face: number, gone: number): void;
   measure_gaps(face: number): number;
 }
@@ -27,6 +28,8 @@ const MOST_WASTE = 8 * 2 ** 20;
 /** The cut and torn faces of one body. */
 interface Face {
   readonly number: number;
+  /** Vertices on cut and torn faces. */
+  readonly count: number;
   readonly surface: DeformedSurface;
   readonly gap: Float32Array;
   readonly bytes: number;
@@ -40,6 +43,8 @@ interface Face {
 export class Seams {
   /** In the order of their addresses, because blocks are handed out one after another. */
   private readonly faces = new Map<number, Face>();
+  /** Faces that have not been matched with the others yet. */
+  private readonly fresh = new Set<Face>();
   private readonly kernel = instantiate() as unknown as Kernel;
   private top = this.kernel.__heap_base.value as number;
 
@@ -56,7 +61,7 @@ export class Seams {
     const { kernel } = this;
     this.tidy();
     const bytes = 64 * Math.ceil(kernel.face_bytes(kind.length, count) / 64);
-    const face: Face = { number, surface, gap, bytes, address: 64 * Math.ceil(this.top / 64) };
+    const face: Face = { number, count, surface, gap, bytes, address: 64 * Math.ceil(this.top / 64) };
     this.top = face.address + bytes;
     // Only `make_face` needs these, so the next block may go over them.
     const lists = this.top;
@@ -67,12 +72,7 @@ export class Seams {
     kernel.place_face(number, face.address);
     kernel.make_face(number, kind.length, count, lists, lists + 12 * kind.length, lists + 24 * kind.length);
     this.sendPositions(face);
-    kernel.measure_face(number);
-    for (const other of this.faces.values()) {
-      this.sendPositions(other);
-      kernel.measure_face(other.number);
-    }
-    for (const other of this.faces.values()) kernel.match_faces(number, other.number);
+    this.fresh.add(face);
     this.faces.set(id, face);
     return gap;
   }
@@ -81,6 +81,7 @@ export class Seams {
     const gone = this.faces.get(id);
     if (!gone) return;
     this.faces.delete(id);
+    this.fresh.delete(gone);
     for (const face of this.faces.values()) this.kernel.forget_face(face.number, gone.number);
   }
 
@@ -88,6 +89,7 @@ export class Seams {
   update(): number[] {
     const { kernel } = this;
     const changed: number[] = [];
+    this.matchFresh();
     for (const face of this.faces.values()) {
       const { position, normal } = face.surface;
       this.sendPositions(face);
@@ -100,6 +102,23 @@ export class Seams {
       changed.push(id);
     }
     return changed;
+  }
+
+  /**
+   * Finds what the new faces face. A face counts as being where it was when it was added or last measured. So those
+   * that a stroke cuts one after another are matched once, and those that it has cut again are not matched at all.
+   */
+  private matchFresh(): void {
+    const { kernel, fresh } = this;
+    if (fresh.size === 0) return;
+    const all = [...this.faces.values()];
+    this.makeRoom(this.top + kernel.match_bytes(Math.max(...all.map((face) => face.count))));
+    for (const { number } of all) kernel.measure_face(number);
+    all.forEach((face, i) => {
+      if (!fresh.has(face)) return;
+      for (let k = 0; k < i; k++) kernel.match_faces(face.number, all[k]!.number, this.top);
+    });
+    fresh.clear();
   }
 
   private sendPositions({ address, surface: { position } }: Face): void {

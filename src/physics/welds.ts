@@ -69,47 +69,56 @@ export class Welds {
 
   /** Must run after any change of the welds or of the pool layout. */
   rebuild(pool: Pool, bodies: readonly Body[]): void {
-    const parent = new Map<number, number>();
+    const { list } = this;
+    const { invMass } = pool;
+    // For each node one of the same cluster that is nearer to its root, which points to itself. -1 without a weld.
+    const parent = new Int32Array(invMass.length).fill(-1);
+    // Clusters, and nodes within them, are in the order in which the welds name them first.
+    const nodes = new Uint32Array(Math.min(2 * list.length, invMass.length));
+    let count = 0;
     const rootOf = (node: number): number => {
+      if (parent[node] < 0) {
+        nodes[count++] = node;
+        return (parent[node] = node);
+      }
       let root = node;
-      for (let up = parent.get(root); up !== undefined && up !== root; up = parent.get(root)) root = up;
-      parent.set(node, root);
-      return root;
+      while (parent[root] !== root) root = parent[root];
+      return (parent[node] = root);
     };
-    for (const weld of this.list) {
-      const a = weld.a.firstNode + weld.nodeA;
-      const b = weld.b.firstNode + weld.nodeB;
-      if (pool.invMass[a] > 0 && pool.invMass[b] > 0) parent.set(rootOf(a), rootOf(b));
-    }
-    const members = new Map<number, number[]>();
-    const nodes = [...parent.keys()];
-    for (const node of nodes) {
-      const root = rootOf(node);
-      const cluster = members.get(root);
-      if (cluster) cluster.push(node);
-      else members.set(root, [node]);
-    }
-    pool.reserve("clusterStart", members.size + 1);
-    pool.reserve("clusterNode", nodes.length);
-    pool.setCount("clusters", members.size);
-    let cluster = 0;
-    let at = 0;
-    for (const list of members.values()) {
-      for (const node of list) pool.clusterNode[at++] = node;
-      pool.clusterStart[++cluster] = at;
+    const joined = new Set<Body>();
+    for (const { a, nodeA, b, nodeB } of list) {
+      joined.add(a).add(b);
+      const one = a.firstNode + nodeA, two = b.firstNode + nodeB;
+      if (invMass[one] > 0 && invMass[two] > 0) parent[rootOf(one)] = rootOf(two);
     }
 
+    const clusterOf = new Int32Array(invMass.length).fill(-1);
+    const sizes: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const root = rootOf(nodes[i]);
+      if (clusterOf[root] < 0) clusterOf[root] = sizes.push(0) - 1;
+      sizes[clusterOf[root]]++;
+    }
+    pool.reserve("clusterStart", sizes.length + 1);
+    pool.reserve("clusterNode", count);
+    pool.setCount("clusters", sizes.length);
+    const { clusterStart, clusterNode } = pool;
+    const next: number[] = [];
+    let at = 0;
+    sizes.forEach((size, cluster) => {
+      next.push(at);
+      at += size;
+      clusterStart[cluster + 1] = at;
+    });
+    for (let i = 0; i < count; i++) clusterNode[next[clusterOf[rootOf(nodes[i])]]++] = nodes[i];
+
     pool.cellWelded.fill(0);
-    const joined = new Set(this.list.flatMap(({ a, b }) => [a, b]));
+    const { cells, cellWelded } = pool;
     for (const body of bodies) {
       if (body.welded && !joined.has(body)) body.slick = SLICK_TIME;
       body.welded = joined.has(body);
-    }
-    if (nodes.length === 0) return;
-    for (const body of bodies) {
-      for (let c = 8 * body.firstCell; c < 8 * (body.firstCell + body.cellCount); c++) {
-        if (parent.has(pool.cells[c])) pool.cellWelded[c >> 3] = 1;
-      }
+      if (!body.welded) continue;
+      for (let c = 8 * body.firstCell; c < 8 * (body.firstCell + body.cellCount); c++) if (parent[cells[c]] >= 0) cellWelded[c >> 3] = 1;
     }
   }
 }
