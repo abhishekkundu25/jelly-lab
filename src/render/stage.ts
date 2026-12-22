@@ -148,7 +148,6 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const nothingBehind = new THREE.DataTexture(new Float32Array([0, 0, 0, -NOTHING_IN_FRONT]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
   nothingBehind.needsUpdate = true;
 
-
   const vectors = (pick: (f: Flavour) => readonly number[]) => FLAVOURS.map((f) => new THREE.Vector3(...(pick(f) as [number, number, number])));
   const shared = {
     uStone: { value: marble.texture },
