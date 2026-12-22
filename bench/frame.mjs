@@ -34,6 +34,7 @@ const profile = flag("--profile"), raw = flag("--raw"), flat = flag("--flat");
 const patience = Number(option("--quiet", 0)), counting = Number(option("--busy", 0));
 const USUAL = ["idle", "moving", "stack", "pieces", "hand", "poke", "knife", "hammer", "spatula", "time"];
 const ACTIONS = ["slice", "tear", "smash", "drop", "mould"];
+const shot = flag("--shot");
 const scenes = args.length ? args : [...USUAL, ...ACTIONS];
 
 const OWN = ["app/finger.ts", "app/float.ts", "app/gadget.ts", "app/grinder.ts", "app/hand.ts", "app/hole.ts", "app/knife.ts", "app/lab.ts",
@@ -116,7 +117,7 @@ async function play(variant, scene, turn) {
   const found = profile && turn === 0 ? (await session.send("Profiler.stop")).profile : null;
   const [frames, markedAt, tally] = await page.evaluate(() => [window.frames_, window.markedAt, Object.entries(window.lab.partner?.tally ?? {}).map(([k, v]) => [k, v - window.tally[k]])]);
   const packed = flat ? await page.evaluate(() => window.flat()) : null;
-  if (args.includes("--shot")) await page.screenshot({ path: join(folder, `${variant}-${scene}.png`) });
+  if (shot) await page.screenshot({ path: join(folder, `${variant}-${scene}.png`) });
   await browser.close();
   const per = (name) => (1000 * (after[name] - before[name])) / frames.length;
   return { markedAt, cores, frames, tally: tally.filter(([, v]) => v > 0).map(([k, v]) => `${k} ${v}`).join(", "), packed, found, thread: per("TaskDuration"), all: per("ProcessTime"), style: per("RecalcStyleDuration") + per("LayoutDuration") };

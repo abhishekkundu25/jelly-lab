@@ -71,7 +71,7 @@ export function drive() {
   const pointer = (type, x, y) => document.querySelector("#scene").dispatchEvent(
     new PointerEvent(type, { pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: y, bubbles: true }));
   const click = (name) => {
-    const found = document.querySelector(`[aria-label="${name}"]`) ?? [...document.querySelectorAll("button")].find((b) => b.textContent === name);
+    const found = document.querySelector(`[aria-label="${name}"]`) ?? [...document.querySelectorAll("button")].find((b) => b.textContent.includes(name));
     found.click();
   };
   const wait = (count) => { for (let i = 0; i < count; i++) queue.push(() => {}); };
@@ -112,7 +112,13 @@ export function drive() {
       hand: tool("Grab"), poke: tool("Poke"), knife: tool("Slice", false), hammer: tool("Smash", false), spatula: tool("Lift"),
       time: { before: () => { click("Rewind"); kick(); setTimeout(() => { pointer("pointermove", X, Y); pointer("pointerdown", X, Y); }, 1500); }, pause: 100, during: () => circle(90, X, Y, 20) },
       hole: { before() {}, during() { queue.push(() => click("Black hole")); wait(500); } },
-      grinder: { before: () => { click("Grinder"); }, pause: 90, during() { queue.push(() => { const id = [...window.lab.pieces.keys()][0]; window.lab.remove(id); window.lab.drop(mould.toLowerCase(), [...window.lab.pieces.values()][0]?.flavour ?? window.flavour_); }); wait(400); } },
+      grinder: {
+        before() {},
+        during() {
+          queue.push(() => click("Grinder")); wait(90);
+          queue.push(() => { const { lab } = window; lab.spawn(mould.toLowerCase(), [...lab.pieces.values()][0].flavour, [-2.1, 2.2, -0.3]); }); wait(600);
+        },
+      },
       float: { before: () => click("Zero gravity"), during: () => wait(240) },
       slice: {
         before: () => click("Slice"),

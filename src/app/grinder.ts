@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { GRINDER } from "../core/grinder";
-import type { BodyShape, ToolCollider, Vec3 } from "../core/types";
+import type { BodyShape, CutPlane, ToolCollider, Vec3 } from "../core/types";
 import { createNugget } from "../geometry";
 import type { Gadget } from "./gadget";
 import { type Piece, vec3 } from "./lab";
@@ -14,6 +14,8 @@ const ARRIVE_TIME = 0.5;
 const LINE = 1.42;
 const SLAB = 0.14;
 const CUT_INTERVAL = 0.3;
+/** A cut that is due within so many seconds may come in the next frame. */
+const SOON = 0.04;
 /** The teeth first rip larger pieces apart from top to bottom, since a whole jelly is wider than the throat. */
 const CHUNK = 0.7;
 /** Pieces up to this volume go through whole. */
@@ -81,6 +83,11 @@ function build(): ToolCollider[] {
     slab([X, 0.06, Z + 0.5], new THREE.Vector3(1, 0, 0), new THREE.Vector3().crossVectors(fall, new THREE.Vector3(1, 0, 0)), [inner, 0.06, 0.5]),
   ];
 }
+
+/** Between the rollers. */
+const SLICE: CutPlane = { origin: [X, LINE, Z], normal: [0, 1, 0], roughness: 0, seed: 1 };
+
+const goesWhole = (volume: number, { min, max }: THREE.Box3) => max.y < LINE + 0.1 || (volume < CRUMB && min.y < LINE - 0.05);
 
 /** Half the inner width of the machine at a height. */
 function halfWidth(y: number): number {
@@ -183,13 +190,21 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
     sinking.delete(id);
   }
 
+  const drawSeed = () => Math.floor(Math.random() * 1e6);
+  /** Of the next rip. */
+  let seed = drawSeed();
+
+  function ripPlane(box: THREE.Box3): CutPlane {
+    const { x, z } = box.getSize(new THREE.Vector3());
+    return { origin: vec3(box.getCenter(new THREE.Vector3())), normal: x > z ? [1, 0, 0] : [0, 0, 1], roughness: 0.06, seed };
+  }
+
   /** Rips a large piece in two, from top to bottom. */
   function rip(piece: Piece, box: THREE.Box3): boolean {
-    const { x, z } = box.getSize(new THREE.Vector3());
     const origin = box.getCenter(new THREE.Vector3());
-    const seed = Math.floor(Math.random() * 1e6);
-    const normal: Vec3 = x > z ? [1, 0, 0] : [0, 0, 1];
-    if (lab.cut(piece.state.id, { origin: vec3(origin), normal, roughness: 0.06, seed }, false).length === 0) return false;
+    const parts = lab.cut(piece.state.id, ripPlane(box), false);
+    seed = drawSeed();
+    if (parts.length === 0) return false;
     audio.tear(0.5 * piece.size, view.pan(origin));
     stage.splash([origin.x, box.max.y, origin.z], [0, 1, 0], 0.3, piece.flavour);
     return true;
@@ -197,7 +212,7 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
 
   /** Cuts off what is between the rollers. */
   function slice(piece: Piece): boolean {
-    const parts = lab.cut(piece.state.id, { origin: [X, LINE, Z], normal: [0, 1, 0], roughness: 0, seed: 1 }, false);
+    const parts = lab.cut(piece.state.id, SLICE, false);
     for (const part of parts) if (lab.centre(part.state.id).y < LINE) take(part);
     return parts.length > 0;
   }
@@ -334,7 +349,7 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
         const { volume } = piece.state.shape;
         const around = bounds(piece);
         waiting += volume;
-        if (around.max.y < LINE + 0.1 || (volume < CRUMB && around.min.y < LINE - 0.05)) take(piece);
+        if (goesWhole(volume, around)) take(piece);
         else {
           weigh(piece, dt);
           if (around.min.y >= box.min.y) continue;
@@ -361,6 +376,22 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
       // A cube that the heap outside keeps in the chute may come to rest there.
       if (nextPlop > -0.5) eject(dt);
       deliver(waiting, lab.pieces.size - sinking.size - queue.length);
+    },
+    expect() {
+      if (colliders.length === 0 || nextCut > SOON) return;
+      let next: Piece | null = null;
+      let box = new THREE.Box3();
+      box.min.y = REACH;
+      for (const piece of fed()) {
+        const around = bounds(piece);
+        if (goesWhole(piece.state.shape.volume, around) || around.min.y >= box.min.y) continue;
+        box = around;
+        next = piece;
+      }
+      if (!next) return;
+      const large = next.state.shape.volume > CHUNK;
+      if (large) audio.expect("tear", 0.5 * next.size);
+      if (large || box.min.y < LINE - SLAB) lab.expectCut(next.state.id, large ? ripPlane(box) : SLICE);
     },
     show(stage) {
       stage.setGrinder(presence > 0 ? { position: place, turn, load, presence } : null);
