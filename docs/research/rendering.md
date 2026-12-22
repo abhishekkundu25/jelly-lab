@@ -24,6 +24,23 @@ None of the techniques is new. What we add is the measurement of each on this re
 2. **Timer queries overlap.** `EXT_disjoint_timer_query_webgl2` measures command buffers, and passes overlap, so a query around each pass gives nearly cumulative times. We force a synchronisation between passes. The sum then agrees with the time of whole frames within about 2% on the old renderer. On the new one the pass after a scissored pass reports the scissored one again (`focus` in the listing), so we leave that entry out.
 3. **Small targets are slow.** A heavy loop per pixel on a 64x64 target took 1.14 ms, because a few tiles occupy only a few cores. In two steps, 256 and then 64, it takes 0.10 ms.
 
+### The first upload takes the blame
+
+A CPU profile without a frame limit shows milliseconds of `bufferSubData` per frame. They are not the price of the upload. The page is ahead of the GPU, and the first large call of a frame waits for it.
+
+Chrome on the M6, milliseconds of `bufferSubData` per frame, on High except for the last row, with other work on the machine:
+
+| Frames | Plain jelly, 260 KB | Honey pouring from 4 pieces, 1.1 MB |
+| --- | --- | --- |
+| No limit | 3 to 12 | 4 to 10 |
+| 60 per second | 0.01 | 0.05 |
+| 120 per second, GPU too late | 3 to 13 | 7 to 14 |
+| 120 per second, tiny canvas | 0.01 | 0.04 |
+
+Eight times the bytes cost 0.035 instead of 0.015 ms at 60 per second. Without any upload, and without a limit, about two thirds of the wait move to the calls that set uniforms and textures. So several buffers in turn, new storage for each frame or fewer bytes cannot win more than 0.1 ms.
+
+**Take CPU profiles at 60 frames per second**, and check that this rate was held. Where frames come later than asked for, time inside WebGL calls is mostly waiting, so list it apart from the script.
+
 ### Noise floor
 
 The old renderer against itself, in two runs: largest difference 9 to 29, mean 0.0001 to 0.002, over 2 in 0.001% to 0.012% of the pixels, all inside the jelly.
