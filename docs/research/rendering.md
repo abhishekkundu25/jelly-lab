@@ -4,7 +4,7 @@ How little can a frame cost if nobody can see the change?
 
 **Result.** On an Apple M6, a window of 1440x900 at double density and quality High, the GPU time of a moving jelly falls from 12.5 to 6.4 ms at the pace of an app, and from 6.1 to 4.1 ms at the full clock of the GPU. Many pieces fall from 15.2 to 8.7 ms, and from 7.9 to 6.3 ms. A scene at rest is not drawn at all: 0 ms instead of 12.5. On High, at most 0.12% of the pixels of any scene differ by more than 2/255.
 
-**The aim is missed for a moving jelly.** High was to cost no more than Low did, which is 4.0 ms (2.2 ms at full clock). It now costs less than Medium did (7.3 ms) at the pace of an app, but more at full clock (4.1 against 3.7 ms). Half of what remains is the shading of the jelly itself, and every shortcut we tried there shows in the picture.
+**The aim is missed for a moving jelly.** High was to cost no more than Low did, which is 4.0 ms (2.2 ms at full clock). It now costs less than Medium did (7.3 ms) at the pace of an app, but more at full clock (4.1 against 3.7 ms). Two fifths of what remains is the shading of the jelly itself, and more in scenes with several jellies. Every shortcut we tried there changes far more than 2/255.
 
 None of the techniques is new. What we add is the measurement of each on this renderer, with the dead ends.
 
@@ -14,7 +14,7 @@ None of the techniques is new. What we add is the measurement of each on this re
 
 - **Scenes.** The frozen solver and the frozen deformation in `bench/reference` make a tape of 40 frames that is played forwards and backwards. Camera, tools, time steps and random numbers are fixed. `pudding` rests but is redrawn in every frame, `still` rests, `orbit` rests while the camera turns, `wobble` moves, `halt` stops in the middle of a wobble, `pieces` has about 30 bodies and crumbs, `hole`, `grinder` and `knife` show the gadgets and a tool, and `flavours` shows the milky, the dark and a pale jelly from close by.
 - **Machine.** Apple M6 with 12 GPU cores, macOS, Chrome 159 headless with ANGLE on Metal. High draws 2592x1620 pixels, Medium 1918x1199, Low 1386x866. Other partners used the CPU at the same time. All timing holds the lock in `bench/lock.ts`.
-- **Pictures.** Frame 33 of each scene is compared pixel by pixel. "Over 2" is the share of pixels where any channel differs by more than 2/255, "isolated" the share of those with no more than a few such neighbours, and SSIM is the structural similarity, of which we also give the lowest value of any window.
+- **Pictures.** Frame 33 of each scene is compared pixel by pixel. "Over 2" is the share of pixels where any channel differs by more than 2/255, "isolated" the share of those with at most two such pixels among their eight neighbours, and "low SSIM" the structural similarity that only 1 in 1000 windows of 8x8 pixels stay below.
 
 ### Three traps in timing a tile-based GPU
 
@@ -48,7 +48,7 @@ The main thread spends 0.1 to 0.3 ms per frame on uploads and draw calls, and ab
 
 ### Differences
 
-| Scene | High: largest | over 2 | isolated | lowest SSIM | Low: over 2 | lowest SSIM |
+| Scene | High: largest | over 2 | isolated | low SSIM | Low: over 2 | low SSIM |
 | --- | --- | --- | --- | --- | --- | --- |
 | pudding | 27 | 0.027% | 95% | 0.996 | 0.081% | 0.996 |
 | still | 27 | 0.028% | 95% | 0.996 | 0.078% | 0.996 |
@@ -78,7 +78,7 @@ Milliseconds on High, passes measured one by one.
 | Peeling the surfaces, and packing their depths | 0.44 | 0.57 | 0.86 |
 | Light through jelly (photons) | 0.58 | 0.48 | 0.31 |
 | Direct light with soft shadows | 0.70 | 0.32 | 0.35 |
-| Other light maps and the film | 0.19 | 0.22 | 0.36 |
+| Other light maps and the film | about 0.2 | 0.23 | 0.38 |
 | Table, backdrop and what jelly refracts | 0.64 | 0.24 | 0.23 |
 | Reflection in the table | 0.14 | 0.08 | 0.15 |
 | Focus, bloom, grading, edges | about 1.0 | about 0.8 | about 0.9 |
@@ -104,9 +104,9 @@ Gains are for `wobble` on High unless stated. Differences were checked after eve
 
 ## Dead ends
 
-- **Skinning on the GPU.** Not built. Deforming one pudding took 0.66 ms in JavaScript, but the [WebAssembly kernel](exact-cpu.md) needs 0.16 ms, and 0.43 ms for 28 pieces. Seams, the hole, the spatula, the mallet, the knife and dropping read the surface on the CPU, and up to 17 passes per frame would each skin it again or need it written out first. At most 0.2 to 0.6 ms of CPU time remains to be won.
+- **Skinning on the GPU.** Not built. Deforming one pudding took 0.66 ms in JavaScript (Node), but the [WebAssembly kernel](exact-cpu.md) needs 0.16 ms, and 0.43 ms for 28 pieces. Seams, the hole, the spatula, the mallet, the knife and dropping a jelly read the surface on the CPU, and up to 17 passes per frame would each skin it again or need it written out first. At most 0.2 to 0.6 ms of CPU time remains to be won.
 - **Shading jelly at half size where it is smooth.** Estimated from the finished pictures: with a threshold of 5/255, 37% to 54% of the jelly must be shaded at full size anyway, and among all its pixels 2% to 4% end up more than 2/255 off, by as much as 32. Not built.
-- **All four depths of two layers in one texture.** 6.6 to 6.1 ms in `pieces`, nothing in `wobble`. The depths behind are at half size, and filtering them twice moves every edge: 0.67% over 2, lowest SSIM 0.75.
+- **All four depths of two layers in one texture.** 6.6 to 6.1 ms in `pieces`, nothing in `wobble`. The depths behind are at half size, and filtering them twice moves every edge: 0.67% over 2, low SSIM 0.75.
 - **The two depths behind in their own packed texture.** Exact, and 0.16 ms faster in `pieces` and 0.05 in `wobble`. It needs a 17th texture, and WebGL grants 16.
 - **Guessing the exit of a ray** instead of bisecting. At most 0.06 ms. Rays that leave the jelly more than once end elsewhere: 0.68% over 2 in `pieces`.
 - **A coarser second bounce.** Fewer steps save nothing. No blending at jumps in depth saves 0.4 ms in `pieces`, with 1.2% over 2. Skipping the bounce where it adds less than a tenth saves 0.3 ms, with 1.5% over 2.
