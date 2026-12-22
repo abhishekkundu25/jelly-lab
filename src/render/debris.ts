@@ -55,6 +55,8 @@ export class Debris {
   /** The furthest moment that has happened, ahead of the clock while time is turned back. */
   private latest = 0;
   private rewound = false;
+  /** Set when anything shows that did not before, or shows somewhere else. */
+  changed = false;
   /** No crumb or drop that shows is higher than this. */
   top = 0;
   /** Holds every crumb and drop that shows. */
@@ -158,6 +160,7 @@ export class Debris {
     });
     this.mesh.visible = any;
     if (!changed) return;
+    this.changed = true;
     this.position.needsUpdate = true;
     this.normal.needsUpdate = true;
   }

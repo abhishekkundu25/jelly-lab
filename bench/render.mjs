@@ -19,7 +19,7 @@ import { decode, encode } from "./render/png.mjs";
 const REFERENCE = "4422fbe";
 /** `full` is a large laptop screen. The committed pictures are small, because history keeps them for good. */
 const SCREENS = { full: { width: 1440, height: 900 }, small: { width: 720, height: 450 } };
-const ALL = ["pudding", "wobble", "pieces", "hole", "grinder", "knife"];
+const ALL = ["pudding", "still", "orbit", "wobble", "halt", "pieces", "hole", "grinder", "knife"];
 const PORT = 5182;
 /** Frames before the picture is taken, enough for the light, the film on the table and the focus to follow the jelly. */
 const SHOT_AT = 33;

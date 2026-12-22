@@ -28,6 +28,9 @@ const WET_SIZE = 768;
 const WET_HALF = 7.5;
 const DRYING_SECONDS = 7;
 const CREEP_RATE = 6;
+/** Seconds between two looks at the film while nothing moves, and the longest step it takes. */
+const FILM_INTERVAL = 0.1;
+const FILM_STEP = 1 / 30;
 const TIGHT_BLUR = 0.055;
 const WIDE_BLUR = 0.42;
 /** Table area covered by the light maps never shrinks below this half size. */
@@ -88,6 +91,10 @@ export class LightMaps {
   private readonly dryPass: ScreenPass;
   private readonly camera = new THREE.Camera();
   private grids = { sharp: 1, soft: 1 };
+  /** Seconds since anything moved. */
+  private quiet = 0;
+  /** Seconds that the film is behind, and how much of them it dries. */
+  private due = { time: 0, drying: 0 };
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
     const uRegion = { value: this.region };
@@ -169,8 +176,32 @@ export class LightMaps {
     clear(this.renderer, this.wetBefore, 0);
   }
 
+  /**
+   * Lets the film dry for as long as it takes when nothing moves, now and then. Returns whether it has changed.
+   * Call `cast` first when something has moved.
+   */
+  dry(jelly: THREE.Scene, moved: boolean, dt: number, drying: number): boolean {
+    this.quiet = moved ? 0 : this.quiet + dt;
+    if (this.quiet > DRYING_SECONDS) return false;
+    this.due.time += dt;
+    this.due.drying += drying;
+    if (!moved && this.due.time < FILM_INTERVAL) return false;
+    const steps = Math.max(1, Math.ceil(this.due.time / FILM_STEP - 0.01));
+    const { uFilm, uCreep, uDried } = this.dryPass.uniforms;
+    uCreep!.value = 1 - Math.exp((-CREEP_RATE * this.due.time) / steps);
+    uDried!.value = this.due.drying / steps / DRYING_SECONDS;
+    for (let i = 0; i < steps; i++) {
+      [this.wet, this.wetBefore] = [this.wetBefore, this.wet];
+      uFilm!.value = this.wetBefore.texture;
+      this.dryPass.draw(this.renderer, this.wet);
+    }
+    this.drawScene(jelly, this.contactMaterial);
+    this.due = { time: 0, drying: 0 };
+    return true;
+  }
+
   /** Nothing that casts a shadow is higher than `top`. */
-  update(jelly: THREE.Scene, tools: THREE.Scene, bounds: Bounds, top: number, dt: number, drying: number): void {
+  cast(jelly: THREE.Scene, tools: THREE.Scene, bounds: Bounds, top: number): void {
     this.fit(bounds);
     this.light.value.copy(this.keyLight);
     this.drawInto(this.depth, 0, 1, [[jelly, this.depthMaterial], [tools, this.blockMaterial]]);
@@ -189,14 +220,6 @@ export class LightMaps {
     this.blur(this.overhead, this.tight, TIGHT_BLUR, true);
     this.blur(this.tight, this.wide, WIDE_BLUR, false);
     this.mixPass.draw(this.renderer, this.ambient);
-
-    [this.wet, this.wetBefore] = [this.wetBefore, this.wet];
-    const { uFilm, uCreep, uDried } = this.dryPass.uniforms;
-    uFilm!.value = this.wetBefore.texture;
-    uCreep!.value = 1 - Math.exp(-CREEP_RATE * dt);
-    uDried!.value = drying / DRYING_SECONDS;
-    this.dryPass.draw(this.renderer, this.wet);
-    this.drawScene(jelly, this.contactMaterial);
   }
 
   private findCover(target: THREE.WebGLRenderTarget, first: boolean, block: number): void {

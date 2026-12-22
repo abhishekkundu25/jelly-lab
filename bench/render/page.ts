@@ -32,13 +32,15 @@ const stage = createStage(canvas);
 stage.setQuality((query.get("quality") ?? "high") as Quality);
 stage.resize(innerWidth, innerHeight, devicePixelRatio);
 
-const { yaw, pitch, distance, target } = scene.camera;
-stage.camera.position
-  .set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
-  .multiplyScalar(distance)
-  .add(new THREE.Vector3(...target));
-stage.camera.lookAt(...target);
-stage.camera.updateMatrixWorld();
+function look(turned: number): void {
+  const { pitch, distance, target } = scene.camera, yaw = scene.camera.yaw + turned;
+  stage.camera.position
+    .set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
+    .multiplyScalar(distance)
+    .add(new THREE.Vector3(...target));
+  stage.camera.lookAt(...target);
+  stage.camera.updateMatrixWorld();
+}
 
 const surfaces = scene.actors.map(({ shape }): DeformedSurface => {
   const length = shape.surface.rest.length;
@@ -74,11 +76,12 @@ scene.actors.forEach(({ shape, flavour }, i) => {
 state = 1;
 if (scene.splash) stage.splash([0, 0.5, 0], [0, 1, 0.3], scene.splash, FLAVOURS[0]!);
 
-const moves = scene.actors.some(({ nodes }) => nodes.length > 1);
 let frame = 0;
 let uploads = 0;
 function draw(): void {
+  const moves = frame < (scene.restsAfter ?? Infinity);
   if (moves) scene.actors.forEach((_, i) => deform(i, frame));
+  look(frame * (scene.turnPerFrame ?? 0));
   const start = performance.now();
   if (moves) scene.actors.forEach((_, i) => stage.updateBody(i));
   stage.setHole(scene.hole ?? null);

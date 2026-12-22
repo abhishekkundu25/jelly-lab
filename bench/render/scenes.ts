@@ -16,6 +16,10 @@ export interface Scene {
   readonly hole?: { center: Vec3; radius: number; feeding: number };
   readonly grinder?: { load: number; turnPerFrame: number };
   readonly knife?: { edge: Vec3 };
+  /** From this frame on the jelly rests, and nobody says otherwise. */
+  readonly restsAfter?: number;
+  /** How far the camera turns around the table in a frame. */
+  readonly turnPerFrame?: number;
   /** Crumbs thrown before the first frame. */
   readonly splash?: number;
 }
@@ -66,15 +70,22 @@ function wobbling(length = LENGTH, camera = NEAR): Scene {
   return record(world, length, () => 0, camera);
 }
 
+function resting(): Scene {
+  const world = createPhysics();
+  put(world, "pudding", [0, 0.02, 0]);
+  run(world, 240);
+  return record(world, 1, () => 0);
+}
+
 export const SCENES: Record<string, () => Scene> = {
-  /** One pudding at rest: nothing changes from one frame to the next. */
-  pudding() {
-    const world = createPhysics();
-    put(world, "pudding", [0, 0.02, 0]);
-    run(world, 240);
-    return record(world, 1, () => 0);
-  },
+  /** One pudding that hardly moves any more: every frame looks alike, but is drawn anew. */
+  pudding: resting,
+  /** The same pudding asleep. */
+  still: () => ({ ...resting(), restsAfter: 0 }),
+  orbit: () => ({ ...resting(), restsAfter: 0, turnPerFrame: 0.01 }),
   wobble: () => wobbling(),
+  /** Stops in the middle of a wobble. The picture is taken a while later. */
+  halt: () => ({ ...wobbling(), restsAfter: 8 }),
   pieces() {
     const world = createPhysics();
     put(world, "pudding", [0, 0.02, 0]);

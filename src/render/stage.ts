@@ -6,6 +6,7 @@ import { FLAVOURS, flavourIndex, type Flavour } from "./flavours";
 import { Hole, type HoleVisual } from "./hole";
 import type { GrinderVisual } from "./grinder";
 import { jellyGeometry } from "./jellyGeometry";
+import { alike } from "./alike";
 import { areaOf } from "./area";
 import { LightMaps, type Bounds, type LightDetail } from "./lightmaps";
 import { clear, floatTarget, screenMesh, ScreenPass, screenShader, shader, type Uniforms } from "./passes";
@@ -80,6 +81,10 @@ const DETAIL: Record<Quality, Detail> = {
   low: { maxPixels: 1.2e6, minPixelRatio: 1, layers: 2, bloomLevels: 4, mirror: 0.4, map: 512, photons: 288, softPhotons: 96 },
 };
 const NOTHING_IN_FRONT = 100;
+/** Jelly that stands beside other jelly shows it as it was in the last picture, so a few more settle it. */
+const SETTLING = 4;
+/** Changes below these cannot be seen: a tool or the machine, the matrix of the camera, the focus. */
+const TOOL_TOLERANCE = 5e-5, CAMERA_TOLERANCE = 5e-5, FOCUS_TOLERANCE = 2e-3;
 /** The window in which the picture has its full size reaches this many pixels past the jelly and the tools. */
 const WINDOW_MARGIN = 28;
 /** Pixels at its border that are there for the sake of others: smoothing an edge reads this far. */
@@ -264,6 +269,14 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   let grinder: GrinderVisual | null = null;
   /** Seconds that the wet marks dry on top of the time that passes. */
   let drying = 0;
+  let toolsMoved = true;
+  /** The tool and the machine when they last moved, and the view of the last picture. */
+  let shownTool: ToolVisual = { type: "none" };
+  let shownGrinder: GrinderVisual | null = null;
+  let shownView: number[] = [], shownFocus: number[] = [];
+  /** Pictures still to draw until nothing changes any more. */
+  let pending = SETTLING;
+  let wasAnimated = false;
 
   let detail = DETAIL.high;
   let layersInUse: readonly Layer[] = layers;
@@ -283,10 +296,12 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     bloomInUse = bloom.slice(0, detail.bloomLevels);
     grade.uniforms.uBloomGain!.value = bloom.length / detail.bloomLevels;
     if (wanted) resize(...wanted);
+    toolsMoved = true;
   }
 
   function resize(width: number, height: number, wantedRatio: number): void {
     wanted = [width, height, wantedRatio];
+    pending = SETTLING;
     const pixelRatio = Math.min(Math.max(wantedRatio, detail.minPixelRatio), Math.sqrt(detail.maxPixels / (width * height)));
     renderer.setPixelRatio(1);
     const w = Math.max(1, Math.round(width * pixelRatio));
@@ -493,8 +508,23 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     bodiesMoved = true;
   }
 
+  /** Whether the picture would differ from the last one, apart from the film on the table. */
+  function looksDifferent(moved: boolean): boolean {
+    // Those two never rest.
+    const animated = hole.visual !== null || stone.visual !== null;
+    const view = shared.uViewProjection.value.elements, focusNow = [shared.uFocusZ.value, shared.uFocusShift.value];
+    const same = !moved && !animated && !wasAnimated && alike(view, shownView, CAMERA_TOLERANCE) && alike(focusNow, shownFocus, FOCUS_TOLERANCE);
+    wasAnimated = animated;
+    if (same) return false;
+    shownView = [...view];
+    shownFocus = focusNow;
+    return true;
+  }
+
   function render(dt: number): void {
     debris.update(Math.min(dt, 0.05), jellyMoves());
+    const moved = bodiesMoved || toolsMoved || debris.changed;
+    toolsMoved = debris.changed = false;
     tools.grinder.set(grinder, dt);
     if (bodiesMoved) {
       seams.update();
@@ -506,12 +536,20 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     updateCamera(bounds);
     const jellyCentre = bounds.min.clone().add(bounds.max).multiplyScalar(0.5);
     updateGlow(jellyCentre);
-    const lit = new THREE.Box3(bounds.min, bounds.max);
-    tools.grinder.extend(lit);
-    // The bounds are taken from a part of the vertices. Of a tool in the hand the height is not known.
-    const top = tools.inHand ? Infinity : Math.max(lit.max.y + 0.05, debris.top);
-    lights.update(jelly, tools.scene, lit, top, dt, dt + drying);
+    if (moved) {
+      const lit = new THREE.Box3(bounds.min, bounds.max);
+      tools.grinder.extend(lit);
+      // The bounds are taken from a part of the vertices. Of a tool in the hand the height is not known.
+      const top = tools.inHand ? Infinity : Math.max(lit.max.y + 0.05, debris.top);
+      lights.cast(jelly, tools.scene, lit, top);
+    }
+    const dried = lights.dry(jelly, moved, dt, dt + drying);
     drying = 0;
+    if (looksDifferent(moved)) pending = SETTLING;
+    else if (dried) pending = Math.max(pending, 1);
+    if (pending === 0) return;
+    pending--;
+
     shared.uWetMap.value = lights.wet.texture;
     drawMirror();
     drawBehind();
@@ -533,6 +571,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     tools.set({ type: "none" });
     lights.clearWet();
     focus = null;
+    toolsMoved = true;
   }
 
   setQuality("high");
@@ -564,15 +603,27 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       bodiesMoved = true;
     },
     removeBody,
-    setTool: (tool) => tools.set(tool),
+    setTool(tool) {
+      if (alike(tool, shownTool, TOOL_TOLERANCE)) return;
+      shownTool = structuredClone(tool);
+      tools.set(tool);
+      toolsMoved = true;
+    },
     setHole: (visual) => void (hole.visual = visual),
-    setGrinder: (visual) => void (grinder = visual),
+    setGrinder(visual) {
+      // It shakes while it works.
+      if (alike(visual, shownGrinder, TOOL_TOLERANCE) && !visual?.load) return;
+      shownGrinder = structuredClone(visual);
+      grinder = visual;
+      toolsMoved = true;
+    },
     setStone: (visual) => void (stone.visual = visual),
     setQuality,
     splash: (point, direction, amount, flavour) => debris.spawn(point, direction, amount, flavourIndex(flavour)),
     clearDebris() {
       debris.clear();
       lights.clearWet();
+      pending = SETTLING;
     },
     rewindDebris(seconds) {
       debris.rewind(seconds);
