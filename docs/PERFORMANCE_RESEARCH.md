@@ -99,3 +99,7 @@ The five obvious routes are compiled SIMD code, a GPU port with graph colouring,
 | --- | --- | --- | --- | --- |
 | 1 | speculation | An untouched future can be computed ahead and replayed exactly | Replay is exact in 7 of 7 scenes. Showing a frame costs a copy of under 0.001 ms instead of a step of 0.9 to 4.1 ms while jelly moves. Same total work. | Survives the kill test, not built |
 | 2 | prior art | Our own protocol is sound | It was not: the floor test hid chaos in `chop`, and "replaced" substeps have no upper limit | Protocol corrected |
+| 3 | exact CPU | Level order plus SIMD speeds up the solver without changing a bit | Exact in 7 scenes and 5 held-out scenes. Physics 2.0 to 2.6 times faster on one core, surface deformation 4.4 to 5.0 times (within 3.6e-7 units, not exact). 114 M cell-substeps/s on 12 workers with one jelly each, 12.4 times the reference on one core. Details in [exact CPU](research/exact-cpu.md) | In the app, one core |
+| 4 | exact CPU | One jelly can be spread over several threads | Exact, but only 1.15 to 1.39 times faster at these sizes. The dependency chain is too long. | Dropped |
+| 5 | exact CPU | Single precision doubles the lanes and so the speed | 7 to 10% slower with state in doubles, about 1.2 times faster without. Gathering nodes eats the wider lanes. | Dropped |
+| 6 | rendering | The same picture can be drawn for less | High, 1440x900 at 2x: 12.4 to 6.4 ms GPU for one jelly, 15.1 to 9.0 ms for many pieces. Fewer than 0.08% of pixels differ by more than 2/255. Work goes on. | In the app |
