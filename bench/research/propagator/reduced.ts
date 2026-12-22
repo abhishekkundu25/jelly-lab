@@ -4,7 +4,7 @@
 //   z' = L z + Q q(z),   x = x0 + Dᵀ z + Eᵀ K q(z),
 // where q(z) are the products of pairs of the leading coordinates. Everything about contacts, damping and the order of
 // the sweep enters through the data only.
-import type { MouldId } from "../../../src/core/types.ts";
+import type { Material, MouldId } from "../../../src/core/types.ts";
 import {
   apply, applyTransposed, axpy, cholesky, dot, fromRows, gram, type Matrix, multiply, principal, row, solveCholesky, symmetricEigen, transpose, zeros,
 } from "./linalg.ts";
@@ -12,6 +12,8 @@ import { FRAME, type Kick, kick, load, only, type Open, random, save, settled, t
 
 /** Brings velocity and creep strain to the scale of a displacement. */
 const SPEED = 1 / 25, STRAIN = 0.2;
+/** From bench/reference/physics/contacts.ts, which does not export them. */
+const TOUCHING = 0.001, FILM_TIME = 0.8;
 
 export interface Options {
   readonly modes: number;
@@ -24,9 +26,11 @@ export interface Options {
   /** Strongest training kick, in units per second. */
   readonly speed: number;
   readonly seed: number;
+  /** Kicks in a row before the jelly is put back into its first state. More than 1 trains on a worn foot too. */
+  readonly row: number;
 }
 
-export const DEFAULTS: Options = { modes: 128, products: 16, bend: 16, runs: 300, frames: 60, speed: 10, seed: 11 };
+export const DEFAULTS: Options = { modes: 128, products: 16, bend: 16, runs: 300, frames: 60, speed: 10, seed: 11, row: 1 };
 
 /** A settled jelly whose sleep is switched off, ready to be kicked again and again from the same state. */
 export interface Stand {
@@ -34,8 +38,8 @@ export interface Stand {
   readonly start: Snapshot;
 }
 
-export function stand(id: MouldId): Stand {
-  const world = settled(id);
+export function stand(id: MouldId, material: Partial<Material> = {}): Stand {
+  const world = settled(id, 2.5, material);
   for (let f = 0; f < 60; f++) awake(world);
   return { world, start: save(world) };
 }
@@ -109,7 +113,7 @@ export function collect(on: Stand, options: Options): Runs {
   const visit = (see: (at: number) => void) => {
     const next = random(options.seed);
     for (let r = 0; r < runs; r++) {
-      load(world, start);
+      if (r % options.row === 0) load(world, start);
       kick(world, randomKick(on, next, options.speed));
       for (let f = 0; f < frames; f++) {
         awake(world);
@@ -205,6 +209,9 @@ function fit(a: Matrix, b: Matrix, linear: number): Matrix {
   return transpose(right);
 }
 
+/** Frames over which the defect of the reduced step is averaged. */
+const WATCHED = 8;
+
 /** The reduced jelly at run time. */
 export class Fast {
   readonly model: Model;
@@ -213,6 +220,11 @@ export class Fast {
   private readonly next: Float64Array;
   private readonly state: Float64Array;
   private readonly moved: Float32Array;
+  /** What the modes cannot show at take-over. It is carried along unchanged. */
+  private readonly rest: Float64Array;
+  /** Mean defect of the reduced step over the last watched frames. */
+  private readonly bias: Float64Array;
+  private readonly seen: Float64Array[] = [];
 
   constructor(model: Model) {
     const { modes, products } = model.options;
@@ -222,33 +234,80 @@ export class Fast {
     this.next = new Float64Array(modes);
     this.state = new Float64Array(model.size);
     this.moved = new Float32Array(model.x0.length);
+    this.rest = new Float64Array(model.size);
+    this.bias = new Float64Array(modes);
   }
 
-  /** Takes over from the real solver. */
+  /** Takes the state of the real solver, as far as the modes can show it. */
   read(world: Open, start: Snapshot): void {
     const { basis, scale } = this.model;
+    this.rest.fill(0);
+    this.bias.fill(0);
     apply(basis, encodeState(world, start, this.state), this.next);
-    for (let k = 0; k < scale.length; k++) this.z[k] = this.next[k] / scale[k];
-    this.square();
+    for (let k = 0; k < scale.length; k++) this.next[k] /= scale[k];
+    this.set(this.next);
   }
 
-  private square(): void {
+  /** The jelly got an input: the frames watched so far say nothing about those to come. */
+  forget(): void {
+    this.seen.length = 0;
+  }
+
+  /** Looks at a frame of the real solver. */
+  watch(world: Open, start: Snapshot): void {
+    this.read(world, start);
+    this.seen.push(this.z.slice());
+    if (this.seen.length > WATCHED + 1) this.seen.shift();
+  }
+
+  /**
+   * Gets ready to go on from the frame just watched. A jelly that was hit stands on a foot that slipped, so its rest
+   * state is not the trained one. The leftover of the projection holds the part of the shift outside the modes. The mean
+   * defect of the step holds the part inside.
+   */
+  correct(world: Open): void {
+    const { basis, scale, x0 } = this.model;
+    const { seen, rest, bias, state } = this;
+    const now = seen[seen.length - 1], n = x0.length;
+    const defect = new Float64Array(bias.length);
+    for (let i = 1; i < seen.length; i++) {
+      this.set(seen[i - 1]);
+      this.step();
+      for (let k = 0; k < bias.length; k++) defect[k] += (seen[i][k] - this.z[k]) / (seen.length - 1);
+    }
+    this.set(now);
+    const shown = new Float64Array(n);
+    this.place(shown);
+    applyTransposed(basis, now.map((value, k) => value * scale[k]), rest);
+    for (let i = 0; i < rest.length; i++) rest[i] = i < n ? world.pool.x[i] - shown[i] : state[i] - rest[i];
+    bias.set(defect);
+  }
+
+  /** Takes over from another reduced jelly of the same model. */
+  copy(other: Fast): void {
+    this.rest.set(other.rest);
+    this.bias.set(other.bias);
+    this.set(other.z);
+  }
+
+  /** Continues from known coordinates. */
+  set(z: Float64Array): void {
+    this.z.set(z);
     pairs(this.z, this.model.options.products, this.wide, this.z.length);
   }
 
   /** One frame. */
   step(): void {
-    const { wide, next, model } = this;
+    const { wide, next, bias, model } = this;
     const w = wide.length;
-    for (let k = 0; k < next.length; k++) next[k] = dot(model.step.subarray(k * w, (k + 1) * w), wide);
-    this.z.set(next);
-    this.square();
+    for (let k = 0; k < next.length; k++) next[k] = bias[k] + dot(model.step.subarray(k * w, (k + 1) * w), wide);
+    this.set(next);
   }
 
   /** Node positions. */
-  place(out: Float32Array): void {
+  place(out: Float32Array | Float64Array): void {
     const { shapes, bending, bend, x0 } = this.model;
-    const { z, wide, moved } = this;
+    const { z, wide, moved, rest } = this;
     const m = z.length, n = x0.length, extra = wide.length - m;
     const weight = (k: number) => (k < m ? z[k] : dot(bending.subarray((k - m) * extra, (k - m + 1) * extra), wide.subarray(m)));
     moved.fill(0);
@@ -259,20 +318,30 @@ export class Fast {
       if (k + 3 < m + bend) for (let o = 0; o < n; o++) moved[o] += a * shapes[p + o] + b * shapes[q + o] + c * shapes[r + o] + d * shapes[s + o];
       else for (let o = 0; o < n; o++) moved[o] += a * shapes[p + o] + (b && b * shapes[q + o]) + (c && c * shapes[r + o]) + (d && d * shapes[s + o]);
     }
-    for (let o = 0; o < n; o++) out[o] = x0[o] + moved[o];
+    for (let o = 0; o < n; o++) out[o] = x0[o] + rest[o] + moved[o];
   }
 
-  /** Gives the state back to the real solver, which kept its contacts. */
-  write(world: Open, start: Snapshot, placed: Float32Array): void {
-    const { pool } = world;
-    const { basis, scale } = this.model;
-    applyTransposed(basis, this.z.map((value, k) => value * scale[k]), this.state);
+  /**
+   * Gives the state back to the real solver after `elapsed` seconds. Its contact points kept their anchors. The film
+   * under those that still touch went on growing, at the rate the solver has for it.
+   */
+  write(world: Open, start: Snapshot, elapsed: number): void {
+    const { pool } = world, body = only(world);
+    const { basis, scale } = this.model, { state, rest } = this;
     const n = start.x.length;
-    for (let i = 0; i < n; i++) {
-      pool.x[i] = placed[i];
-      pool.v[i] = this.state[n + i] / SPEED;
+    applyTransposed(basis, this.z.map((value, k) => value * scale[k]), state);
+    this.place(pool.x);
+    for (let i = 0; i < n; i++) pool.v[i] = (state[n + i] + rest[n + i]) / SPEED;
+    for (let i = 0; i < start.creep.length; i++) pool.creep[i] = start.creep[i] + (state[2 * n + i] + rest[2 * n + i]) / STRAIN;
+    for (let i = 0; i < pool.tableGrip.length; i++) {
+      if (!(pool.tableGrip[i] > 0)) continue;
+      let height = 0;
+      for (let k = 0; k < 8; k++) height += pool.contactWeight[8 * i + k] * pool.x[3 * pool.cells[8 * pool.contactCell[i] + k] + 1];
+      if (height <= TOUCHING) pool.tableGrip[i] = Math.min(1, pool.tableGrip[i] + elapsed / FILM_TIME);
     }
-    for (let i = 0; i < start.creep.length; i++) pool.creep[i] = start.creep[i] + this.state[2 * n + i] / STRAIN;
-    only(world).velocity.set(pool.v);
+    // The next step takes whatever differs in the public velocity for a push.
+    body.position.set(pool.x);
+    body.velocity.set(pool.v);
+    body.wake();
   }
 }

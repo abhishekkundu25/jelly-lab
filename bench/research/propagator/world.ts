@@ -1,5 +1,5 @@
 // Access to the inside of the frozen reference solver, plus the scenes used by all experiments in this folder.
-import type { BodyShape, BodyState, MouldId, Physics, Vec3 } from "../../../src/core/types.ts";
+import type { BodyShape, BodyState, Material, MouldId, Physics, Vec3 } from "../../../src/core/types.ts";
 import type { Body } from "../../reference/physics/body.ts";
 import { createPhysics } from "../../reference/physics/index.ts";
 import type { Stiffness } from "../../reference/physics/material.ts";
@@ -21,8 +21,9 @@ export const reference = (): Open => createPhysics() as unknown as Open;
 export const only = (p: Physics): Body => p.bodies.values().next().value as unknown as Body;
 
 /** A body that stood on the table for `seconds`, so that its foot has a film and its creep strain is settled. */
-export function settled(id: MouldId, seconds = 2.5): Open {
+export function settled(id: MouldId, seconds = 2.5, material: Partial<Material> = {}): Open {
   const world = reference();
+  Object.assign(world.material, material);
   world.addBody(mould(id), [0, 0.02, 0]);
   for (let f = 0; f < seconds / FRAME; f++) world.step(FRAME);
   return world;

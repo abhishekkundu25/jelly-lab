@@ -137,7 +137,8 @@ export function leaping(world: Open, leap: Leap, tolerance: number, changes: num
     const { pool } = world, { x, v } = pool;
     if (at > 0 && past[0].length !== x.length) at = 0;
     if (at === 0) {
-      refuse = inside.list.length === 0;
+      // A leap moves standing points by a hair, which is enough to keep a jelly awake for ever.
+      refuse = inside.list.length === 0 || inside.list.every((body) => body.quietTime > 0.1);
       if (past.length === 0) for (let i = 0; i < inner + 2; i++) past.push(new Float64Array(0));
       if (past[0].length !== x.length) past.forEach((_, i) => (past[i] = new Float64Array(x.length)));
       for (let o = 0; o < x.length; o++) past[0][o] = x[o] - TAU * v[o];
