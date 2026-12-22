@@ -14,6 +14,11 @@ export const PARTICLE = GAP ** 3;
 export const REACH = 2.1 * GAP;
 /** There are never more. An opening waits when there is no room. */
 export const MOST = 4096;
+/**
+ * The particles in one place when a pocket becomes particles. `Loose.add` would divide 1.5 in one place into two on top of
+ * each other, which burst apart.
+ */
+export const HEAVY = 1.2;
 /** Of the grid for `spread`. */
 const MOST_CORNERS = 28 ** 3;
 /** More would only make rounding errors. */
@@ -58,22 +63,43 @@ interface Kernel {
 
 let compiled: WebAssembly.Module | undefined;
 
+/** How finely loose liquid is divided. */
+export interface Level {
+  /** How many times larger particles are than `GAP` says. */
+  readonly scale: number;
+  /** How many times longer the steps of the compiled code are. */
+  readonly pace: number;
+  /** No more particles than this. */
+  readonly most: number;
+}
+export const FINEST: Level = { scale: 1, pace: 1, most: MOST };
+/** The volume of a particle. */
+export const particleOf = ({ scale }: Level): number => (scale * GAP) ** 3;
+
 /**
  * Liquid outside the pockets that has not joined a puddle yet, as particles. The compiled code in native/loose moves
- * them. All lists are views on its memory, which never grows.
+ * them. All lists are views on its memory, which never grows, but for `place`, `volume` and `wall` while particles are
+ * larger than `GAP`.
  */
 export class Loose {
   count = 0;
-  readonly place: Float32Array;
-  readonly volume: Float32Array;
+  place: Float32Array;
+  volume: Float32Array;
   readonly kind: Uint8Array;
   /** The wall next to each: its normal, or 0, and its place along that. */
-  readonly wall: Float32Array;
+  wall: Float32Array;
+  /** How far two particles in liquid at rest are apart now, and the volume of one. */
+  gap = GAP;
+  particle = PARTICLE;
   /** The pairs of the last step: two numbers for each, and 1 less their distance by `REACH`, or 0 for more. */
   pairs = 0;
   readonly pair: Uint16Array;
   readonly close: Float32Array;
   private readonly kernel: Kernel;
+  private now = FINEST;
+  /** `place`, `volume` and `wall` as the compiled code has them. */
+  private readonly inner: readonly [place: Float32Array, volume: Float32Array, wall: Float32Array];
+  private readonly thickness: Float32Array;
   private readonly speed: Float32Array;
   private readonly floor: Float32Array;
   /** How much of each is to run off a jelly now, as it is too thin to move. */
@@ -91,11 +117,10 @@ export class Loose {
     const kernel = (this.kernel = new WebAssembly.Instance(compiled).exports as unknown as Kernel);
     const { buffer } = kernel.memory;
     kernel.prepare();
-    this.place = new Float32Array(buffer, kernel.place(), 3 * MOST);
     this.speed = new Float32Array(buffer, kernel.speed(), 3 * MOST);
-    this.volume = new Float32Array(buffer, kernel.volume(), MOST);
     this.kind = new Uint8Array(buffer, kernel.kind(), MOST);
-    this.wall = new Float32Array(buffer, kernel.wall(), 4 * MOST);
+    this.inner = [new Float32Array(buffer, kernel.place(), 3 * MOST), new Float32Array(buffer, kernel.volume(), MOST), new Float32Array(buffer, kernel.wall(), 4 * MOST)];
+    [this.place, this.volume, this.wall] = this.inner;
     this.floor = new Float32Array(buffer, kernel.floor(), MOST);
     this.dry = new Float32Array(buffer, kernel.dry(), MOST);
     this.pair = new Uint16Array(buffer, kernel.pair(), 60 * MOST);
@@ -105,7 +130,56 @@ export class Loose {
     this.taken = new Float64Array(buffer, kernel.taken(), MOST_SOLIDS);
     this.form = new Float32Array(buffer, kernel.form(), 17);
     this.shares = new Float32Array(buffer, kernel.shares(), MOST_CORNERS);
-    new Float32Array(buffer, kernel.kinds(), 2 * kinds.length).set(kinds.flatMap(({ thick, tension }) => [thick, tension]));
+    this.thickness = new Float32Array(buffer, kernel.kinds(), 2 * kinds.length);
+    this.tellKinds();
+  }
+
+  get level(): Level {
+    return this.now;
+  }
+
+  /**
+   * Divides liquid more or less finely from now on. There must be none. The compiled code is made for one size of
+   * particles. It gets everything in units that are as much larger, in which only gravity and the liquid are others. In the
+   * same way it takes longer steps with a longer unit of time.
+   */
+  refine(level: Level): void {
+    if (level === this.now) return;
+    if (this.count > 0) throw new RangeError("particles cannot change their size");
+    this.now = level;
+    this.gap = level.scale * GAP;
+    this.particle = particleOf(level);
+    [this.place, this.volume, this.wall] = this.isFinest ? this.inner : (this.inner.map(({ length }) => new Float32Array(length)) as unknown as typeof this.inner);
+    this.moulds.clear();
+    this.tellKinds();
+  }
+
+  /** Whether the lists here are those of the compiled code. */
+  private get isFinest(): boolean {
+    return this.now === FINEST;
+  }
+
+  private tellKinds(): void {
+    const { scale, pace } = this.now;
+    this.thickness.set(this.kinds.flatMap(({ thick, tension }) => [(thick * pace) / scale ** 2, (tension * pace ** 2) / scale ** 3]));
+  }
+
+  /** Tells the compiled code where the particles are, if it does not share the lists. */
+  private tell(): void {
+    if (this.isFinest) return;
+    const { count, now: { scale }, inner: [place, volume] } = this, much = scale ** 3;
+    for (let i = 0; i < 3 * count; i++) place[i] = this.place[i]! / scale;
+    for (let i = 0; i < count; i++) volume[i] = this.volume[i]! / much;
+  }
+
+  /** The other way round. What rests must not creep by rounding. */
+  private hear(): void {
+    if (this.isFinest) return;
+    const { count, now: { scale }, inner: [place, volume, wall] } = this, much = scale ** 3;
+    for (let i = 0; i < 3 * count; i++) if (Math.fround(this.place[i]! / scale) !== place[i]) this.place[i] = place[i]! * scale;
+    for (let i = 0; i < count; i++) if (Math.fround(this.volume[i]! / much) !== volume[i]) this.volume[i] = volume[i]! * much;
+    this.wall.set(wall.subarray(0, 4 * count));
+    for (let i = 3; i < 4 * count; i += 4) this.wall[i]! *= scale;
   }
 
   clear(): void {
@@ -120,14 +194,15 @@ export class Loose {
 
   /** Returns whether there was room for it. More than fits into one particle becomes several, next to each other. */
   add(kind: number, volume: number, x: number, y: number, z: number, vx: number, vy: number, vz: number): boolean {
-    if (this.count >= MOST) return false;
-    const parts = Math.min(Math.max(1, Math.round(volume / PARTICLE)), MOST - this.count), wide = parts === 1 ? 0 : GAP * Math.cbrt(parts);
+    if (this.count >= this.now.most) return false;
+    const parts = Math.min(Math.max(1, Math.round(volume / this.particle)), this.now.most - this.count), wide = parts === 1 ? 0 : this.gap * Math.cbrt(parts);
+    const { scale, pace } = this.now, fast = pace / scale;
     for (let k = 0; k < parts; k++) {
       const i = this.count++;
       this.kind[i] = kind;
       this.volume[i] = volume / parts;
       this.place.set([x + wide * this.random(), y + wide * this.random(), z + wide * this.random()], 3 * i);
-      this.speed.set([vx, vy, vz], 3 * i);
+      this.speed.set([vx * fast, vy * fast, vz * fast], 3 * i);
       this.wall.fill(0, 4 * i, 4 * i + 4);
       this.kernel.forget(i);
     }
@@ -142,15 +217,37 @@ export class Loose {
       this.pairs = 0;
       return taken;
     }
-    const near = this.describe(solids);
+    const near = this.describe(solids), { scale, pace } = this.now;
     for (let i = 0; i < this.count; i++) {
       const y = this.place[3 * i + 1]!;
-      this.floor[i] = y < 0.5 ? puddle.depthAt(this.place[3 * i]!, this.place[3 * i + 2]!) : 0;
+      this.floor[i] = y < 0.5 ? puddle.depthAt(this.place[3 * i]!, this.place[3 * i + 2]!) / scale : 0;
     }
-    this.count = this.kernel.step(this.count, near.length, dt, weight);
+    this.tell();
+    this.count = this.kernel.step(this.count, near.length, dt / pace, (weight * pace ** 2) / scale);
+    this.hear();
     this.pairs = this.kernel.pair_count();
-    near.forEach((number, k) => (taken[number] = this.taken[k]!));
+    near.forEach((number, k) => (taken[number] = this.taken[k]! * scale ** 3));
     return taken;
+  }
+
+  /** Moves so many particles that nobody sees, while there are no others. Returns how many milliseconds that took. */
+  rehearse(count: number, weight: number, puddle: Puddle): number {
+    const wide = Math.ceil(Math.cbrt(count)), { gap, particle, seed } = this;
+    let start = 0;
+    for (let i = 0; i < count; i++) {
+      const x = (i % wide) * gap, y = (Math.floor(i / wide) % wide) * gap, z = Math.floor(i / wide ** 2) * gap;
+      // Turns and shears, so that thickness has something to do.
+      this.add(0, particle, x, 1 + y, z, 6 * y, -3 * x, 2 * y);
+    }
+    this.seed = seed;
+    // The first step wakes the processor up, and would seem slow.
+    for (let i = 0; i < 2; i++) {
+      start = performance.now();
+      this.step(1 / 60, weight, [], puddle);
+    }
+    const took = performance.now() - start;
+    this.clear();
+    return took;
   }
 
   /**
@@ -161,19 +258,20 @@ export class Loose {
   spread(to: readonly number[], size: readonly [number, number, number], wide: number, much: number): Float32Array {
     const corners = size[0] * size[1] * size[2];
     if (corners > MOST_CORNERS) throw new RangeError("grid too large");
-    this.form.set([...to, ...size, wide, much]);
+    const { scale } = this.now;
+    this.form.set([...to.map((a, i) => (i % 4 === 3 ? a : a * scale)), ...size, wide, much * scale ** 3]);
     this.kernel.spread(this.count);
     return this.shares.subarray(0, corners);
   }
 
   save(): Int16Array {
-    const shot = new Int16Array(WORDS * this.count);
+    const shot = new Int16Array(WORDS * this.count), { scale, pace } = this.now, fast = scale / pace;
     for (let i = 0; i < this.count; i++) {
       for (let k = 0; k < 3; k++) {
         shot[WORDS * i + k] = this.place[3 * i + k]! / PLACE;
-        shot[WORDS * i + 3 + k] = Math.max(-32000, Math.min(32000, this.speed[3 * i + k]! / SPEED));
+        shot[WORDS * i + 3 + k] = Math.max(-32000, Math.min(32000, (this.speed[3 * i + k]! * fast) / SPEED));
       }
-      shot[WORDS * i + 6] = Math.min(32000, Math.round(this.volume[i]! / VOLUME));
+      shot[WORDS * i + 6] = Math.min(32000, Math.round(this.volume[i]! / (VOLUME * scale ** 3)));
       shot[WORDS * i + 7] = this.kind[i]!;
     }
     return shot;
@@ -182,15 +280,17 @@ export class Loose {
   load(shot: Int16Array): void {
     this.count = shot.length / WORDS;
     this.wall.fill(0);
+    const { scale, pace } = this.now, fast = pace / scale;
     for (let i = 0; i < this.count; i++) {
       for (let k = 0; k < 3; k++) {
         this.place[3 * i + k] = shot[WORDS * i + k]! * PLACE;
-        this.speed[3 * i + k] = shot[WORDS * i + 3 + k]! * SPEED;
+        this.speed[3 * i + k] = shot[WORDS * i + 3 + k]! * SPEED * fast;
       }
-      this.volume[i] = shot[WORDS * i + 6]! * VOLUME;
+      this.volume[i] = shot[WORDS * i + 6]! * VOLUME * scale ** 3;
       this.kind[i] = shot[WORDS * i + 7]!;
       this.kernel.forget(i);
     }
+    this.tell();
     this.kernel.find_pairs(this.count);
     this.pairs = this.kernel.pair_count();
   }
@@ -203,11 +303,16 @@ export class Loose {
   /** The last one takes its place. */
   private drop(i: number): void {
     this.kernel.remove(i, this.count--);
+    if (this.isFinest) return;
+    const last = this.count;
+    this.place.copyWithin(3 * i, 3 * last, 3 * last + 3);
+    this.volume[i] = this.volume[last]!;
+    this.wall.copyWithin(4 * i, 4 * last, 4 * last + 4);
   }
 
   /** Writes down the pieces that liquid is near to, and returns their numbers. */
   private describe(solids: readonly Solid[]): number[] {
-    const { place, count } = this, near: number[] = [];
+    const { place, count, now: { scale, pace } } = this, near: number[] = [];
     const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < 3 * count; i++) low[i % 3] = Math.min(low[i % 3]!, place[i]!), high[i % 3] = Math.max(high[i % 3]!, place[i]!);
     let sides = 0;
@@ -225,43 +330,45 @@ export class Loose {
         return pose === last ? 0 : ((i === j ? 1 : 0) - was) / took;
       }));
       const drift = last.place.toArray().map((p, k) => (pose === last ? 0 : (middle[k]! - p) / took));
-      this.solids.set([...middle, reach, ...rows, ...pose.middle.toArray(), ...turning, ...drift, this.mould(pocket.mould), !takes ? 0 : pocket.openings.length > 0 && pocket.volume < roomIn(pocket) ? 1 : 2, sides, pocket.sides.length], at);
-      for (const { normal, reach: far } of pocket.sides) this.sides.set([normal.x, normal.y, normal.z, far], 4 * sides++);
+      const inner = (a: number) => a / scale;
+      this.solids.set([...middle.map(inner), reach / scale, ...rows, ...pose.middle.toArray().map(inner), ...turning.map((a) => a * pace), ...drift.map((a) => (a * pace) / scale), this.mould(pocket.mould), !takes ? 0 : pocket.openings.length > 0 && pocket.volume < roomIn(pocket) ? 1 : 2, sides, pocket.sides.length], at);
+      for (const { normal, reach: far } of pocket.sides) this.sides.set([normal.x, normal.y, normal.z, far / scale], 4 * sides++);
       near.push(number);
     });
     return near;
   }
 
   /** The number of a mould for the compiled code, which gets its shape when it is first needed. */
-  private mould(id: MouldId): number {
+  mould(id: MouldId): number {
     const known = this.moulds.get(id);
     if (known !== undefined) return known;
     const number = this.moulds.size, at = this.kernel.moulds() + number * this.kernel.mould_size(), { buffer } = this.kernel.memory;
-    const { field, low, high } = MOULD_FIELDS[id], from = low.map((a) => a - REACH), blobs = CORES[id];
-    const size = low.map((a, k) => Math.ceil((high[k]! - a + 2 * REACH) / CELL) + 1) as [number, number, number], [nx, ny, nz] = size;
-    new Float32Array(buffer, at, HEAD).set([...from, CELL, ...size, blobs.length, ...blobs.flatMap(({ at, radii, major = 0 }) => [...at, ...radii, major])]);
+    const { field, low, high } = MOULD_FIELDS[id], { scale } = this.now, reach = scale * REACH, from = low.map((a) => a - reach), blobs = CORES[id];
+    const size = low.map((a, k) => Math.ceil((high[k]! - a + 2 * reach) / CELL) + 1) as [number, number, number], [nx, ny, nz] = size;
+    new Float32Array(buffer, at, HEAD).set([...from, CELL].map((a) => a / scale));
+    new Float32Array(buffer, at + 16, HEAD - 4).set([...size, blobs.length, ...blobs.flatMap(({ at, radii, major = 0 }) => [...at, ...radii, major].map((a) => a / scale))]);
     const grid = new Int16Array(buffer, at + 4 * HEAD, nx * ny * nz);
     for (let z = 0, c = 0; z < nz; z++)
       for (let y = 0; y < ny; y++)
-        for (let x = 0; x < nx; x++) grid[c++] = STEPS * Math.max(-1, Math.min(1, field(from[0]! + CELL * x, from[1]! + CELL * y, from[2]! + CELL * z)));
+        for (let x = 0; x < nx; x++) grid[c++] = STEPS * Math.max(-1, Math.min(1, field(from[0]! + CELL * x, from[1]! + CELL * y, from[2]! + CELL * z) / scale));
     this.moulds.set(id, number);
     return number;
   }
 
   /** What lies on the table, or is too thin on a jelly, goes over into the puddle. */
   private settle(dt: number, puddle: Puddle): void {
-    const { place, volume, kind, dry } = this, edge = PUDDLE_HALF - 0.5, stays = this.kinds.map((one) => Math.exp(-soak(one) * dt));
+    const { place, volume, kind, dry, gap, particle, now: { scale, pace } } = this, whole = pace * scale ** 3, edge = PUDDLE_HALF - 0.5, stays = this.kinds.map((one) => Math.exp(-soak(one) * dt));
     for (let i = this.count - 1; i >= 0; i--) {
       // Nobody sees what lands farther away, but it must not be lost.
       const x = Math.max(-edge, Math.min(edge, place[3 * i]!)), z = Math.max(-edge, Math.min(edge, place[3 * i + 2]!));
-      const lies = place[3 * i + 1]! < 0.5 && place[3 * i + 1]! < puddle.depthAt(x, z) + 0.9 * GAP;
-      let gone = dry[i]!;
+      const lies = place[3 * i + 1]! < 0.5 && place[3 * i + 1]! < puddle.depthAt(x, z) + 0.9 * gap;
+      let gone = dry[i]! * whole;
       if (lies) gone += volume[i]! * (1 - stays[kind[i]!]!);
       if (gone === 0) continue;
       volume[i] = volume[i]! - gone;
-      const crumb = volume[i]! < CRUMB * PARTICLE;
+      const crumb = volume[i]! < CRUMB * particle;
       if (crumb) gone += volume[i]!;
-      puddle.add(kind[i]!, x, z, gone, 0.8 * GAP);
+      puddle.add(kind[i]!, x, z, gone, 0.8 * gap);
       if (crumb) this.drop(i);
     }
   }

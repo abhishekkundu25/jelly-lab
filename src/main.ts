@@ -18,6 +18,7 @@ import { View } from "./app/view";
 import { createAudio } from "./audio";
 import { GRINDER } from "./core/grinder";
 import type { MouldId } from "./core/types";
+import { Thermostat } from "./liquid/thermostat";
 import { createStage, FLAVOURS, LIQUIDS, type Flavour, type Quality } from "./render";
 import { createTrail } from "./ui/trail";
 import { createUi, type GadgetId, type QualityChoice, type ToolId } from "./ui";
@@ -50,6 +51,8 @@ const stage = createStage(canvas);
 const view = new View(stage.camera, canvas);
 const audio = createAudio();
 const lab = new Lab(stage, audio, view);
+const thermostat = (lab.liquids.thermostat = new Thermostat());
+if (new URLSearchParams(location.search).has("liquid")) void import("./app/gauge").then(({ showGauge }) => showGauge(thermostat));
 const bench: Bench = { lab, view, stage, audio };
 
 const stone = createStone(bench);
@@ -242,7 +245,7 @@ let pieceCount = 0;
 let opening: ReturnType<typeof openUp> | null = openUp(stage.camera, canvas);
 function frame(now: number): void {
   requestAnimationFrame(frame);
-  if (quality === "auto" && governor.watch((now - last) / 1000)) applyQuality();
+  if (quality === "auto" && governor.watch((now - last) / 1000, thermostat.isOver)) applyQuality();
   const real = Math.min(LONGEST_FRAME, Math.max(0, (now - last) / 1000));
   last = now;
   const dt = real * (slowMotion ? SLOW : 1);
