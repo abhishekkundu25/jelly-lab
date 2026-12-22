@@ -18,9 +18,22 @@ const float WET_HALF = 7.5;
 
 vec2 regionUv(vec2 xz) { return (xz - uRegion.xy) / (2.0 * uRegion.z) + 0.5; }
 
-vec3 keyAt(vec2 xz, float lod) { return textureLod(uKeyMap, regionUv(xz), lod).rgb; }
+// The light maps end at the region. Beyond it a crumb on the border would be smeared into a long line,
+// so the light fades to open sky just before.
+vec3 openOutside(vec3 light, vec2 uv) {
+  vec2 edge = smoothstep(0.5, 0.47, abs(uv - 0.5));
+  return mix(vec3(1.0), light, edge.x * edge.y);
+}
 
-vec3 ambientAt(vec2 xz) { return texture(uAmbientMap, regionUv(xz)).rgb; }
+vec3 keyAt(vec2 xz, float lod) {
+  vec2 uv = regionUv(xz);
+  return openOutside(textureLod(uKeyMap, uv, lod).rgb, uv);
+}
+
+vec3 ambientAt(vec2 xz) {
+  vec2 uv = regionUv(xz);
+  return openOutside(texture(uAmbientMap, uv).rgb, uv);
+}
 
 vec3 stoneAlbedo(vec2 xz, float bias) {
   vec3 fine = texture(uStone, xz / STONE_SIZE, bias).rgb;

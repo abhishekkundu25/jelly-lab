@@ -15,6 +15,7 @@ import { createHole } from "./app/hole";
 import type { Bench, Pointer, Tool } from "./app/tool";
 import { View } from "./app/view";
 import { createAudio } from "./audio";
+import { GRINDER } from "./core/grinder";
 import type { MouldId } from "./core/types";
 import { createStage, FLAVOURS, type Flavour, type Quality } from "./render";
 import { createUi, type GadgetId, type QualityChoice, type ToolId } from "./ui";
@@ -97,7 +98,7 @@ const ui = createUi(document.querySelector<HTMLElement>("#ui")!, { flavours: FLA
   onMuted: (muted) => audio.setMuted(muted),
   onGadget(id, on) {
     gadgets[id].on = on;
-    if (on && id !== "float") view.widen();
+    if (on && id !== "float") view.widen(id === "grinder" ? 10.5 : 8.8);
   },
   onQuality(choice) {
     quality = choice;
@@ -105,7 +106,10 @@ const ui = createUi(document.querySelector<HTMLElement>("#ui")!, { flavours: FLA
     applyQuality();
   },
   onReset: startOver,
-  onDrop: () => lab.drop(mould, flavour),
+  onDrop() {
+    lab.drop(mould, flavour);
+    view.widen(9.5);
+  },
 });
 
 function startOver(): void {
@@ -199,6 +203,13 @@ applyQuality();
 addEventListener("resize", fit);
 fit();
 
+/** Keeps the jelly in the picture, and the grinder too while it stands there. */
+function follow(dt: number): void {
+  if (!gadgets.grinder.on) return view.follow(lab.middle, dt);
+  const middle = lab.middle.clampLength(0, 2.5).lerp(new Vector3(...GRINDER.place), 0.6);
+  view.follow(middle, dt, 1.15);
+}
+
 let last = performance.now();
 let pieceCount = 0;
 function frame(now: number): void {
@@ -207,7 +218,7 @@ function frame(now: number): void {
   const real = Math.min(LONGEST_FRAME, Math.max(0, (now - last) / 1000));
   last = now;
   const dt = real * (slowMotion ? SLOW : 1);
-  if (pointers.size === 0) view.follow(lab.middle, real);
+  if (pointers.size === 0) follow(real);
   view.update(real);
   const tool = tools[toolId];
   tool.update(dt, hover);

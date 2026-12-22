@@ -20,12 +20,25 @@ Open the address that Vite prints. You need a browser with WebGL2.
 | Slice | 3 | Swipe across the jelly in any direction. Stop halfway to leave a half-cut. |
 | Smash | 4 | Click the jelly. |
 | Lift | 5 | Press a piece and drag up. Flick to toss it. |
+| Rewind | 6 | Hold to turn back time. Drag left to go faster, or right to slow down and run forwards again. |
+
+These stay on while you use any tool:
+
+| Switch | Key | What it does |
+| --- | --- | --- |
+| Black hole | B or 7 | Rips jelly into strands and eats it. Drag the hole to move it. |
+| Grinder | G | Turns the jelly you put in the hopper into small cubes. |
+| Zero gravity | Z | Lets everything float. |
+
+Rewind also brings back what the hole ate and what the grinder ground. It remembers up to 45 seconds of movement.
 
 Drag the table to turn the camera. With the knife, use the right mouse button instead. Scroll or pinch to zoom.
 
 `R` starts over, `D` drops another jelly on top, `S` turns on slow motion, and `M` mutes the sound.
 
 A flavour applies to the newest jelly, so drop another one and then pick a flavour to mix colours. The sliders set how firm the jelly is and how long it wobbles.
+
+The settings have a Graphics choice. Auto starts at High and steps down when the frame rate drops. Pick Low on a slow machine.
 
 ## Work on it
 

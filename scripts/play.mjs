@@ -205,8 +205,47 @@ const scenarios = {
     await page.mouse.down();
     await glide(page, at, [cx + 60, cy - 190], 900);
     await shot();
-    for (const ms of [700, 1200, 1800, 3000, 4000]) await page.waitForTimeout(ms), await shot();
+    for (const ms of [700, 1200, 3500]) await page.waitForTimeout(ms), await shot();
     await page.mouse.up();
+    await page.keyboard.press("6");
+    await page.mouse.move(cx + 150, cy + 80);
+    await page.mouse.down();
+    for (const ms of [900, 700, 2500]) await page.waitForTimeout(ms), await shot();
+    await page.keyboard.press("b");
+    await page.waitForTimeout(700);
+    await page.mouse.up();
+    await page.waitForTimeout(800);
+    await shot();
+  },
+  async grinder({ page, shot }) {
+    await page.keyboard.press("g");
+    await page.waitForTimeout(1500);
+    await shot();
+    const [from, over] = await page.evaluate(() =>
+      [[0, 0.5, 0], [-2.15, 2.9, -0.35]].map((at) => {
+        const p = window.project(...at);
+        return [((p.x + 1) / 2) * innerWidth, ((1 - p.y) / 2) * innerHeight];
+      }),
+    );
+    await page.keyboard.press("5");
+    await page.mouse.move(...from);
+    await page.waitForTimeout(200);
+    await page.mouse.down();
+    await glide(page, from, [from[0], over[1]], 900);
+    await glide(page, [from[0], over[1]], over, 900);
+    await page.waitForTimeout(400);
+    await shot();
+    await page.mouse.up();
+    for (const ms of [700, 1000, 1500, 5000]) await page.waitForTimeout(ms), await shot();
+    await page.keyboard.press("6");
+    await page.mouse.move(cx + 200, cy - 100);
+    await page.mouse.down();
+    await page.waitForTimeout(1500);
+    await shot();
+    await page.waitForTimeout(6000);
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    await shot();
   },
   async stack({ page, shot }) {
     await page.keyboard.press("d");

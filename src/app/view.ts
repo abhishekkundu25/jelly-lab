@@ -32,8 +32,8 @@ export class View {
   }
 
   /** Steps back, if need be, so that things standing at the sides are in the picture. */
-  widen(): void {
-    this.goal.distance = Math.max(this.goal.distance, 8.8);
+  widen(distance: number): void {
+    this.goal.distance = Math.max(this.goal.distance, distance);
   }
 
   jolt(amount: number): void {
@@ -41,8 +41,8 @@ export class View {
   }
 
   /** Drifts towards the jelly. Call it only while nobody is dragging, or the drag plane moves too. */
-  follow(middle: THREE.Vector3, dt: number): void {
-    const goal = new THREE.Vector3(middle.x * FOLLOW, TARGET_HEIGHT, middle.z * FOLLOW);
+  follow(middle: THREE.Vector3, dt: number, height = TARGET_HEIGHT): void {
+    const goal = new THREE.Vector3(middle.x * FOLLOW, height, middle.z * FOLLOW);
     this.target.lerp(goal, 1 - Math.exp(-1.8 * dt));
   }
 
