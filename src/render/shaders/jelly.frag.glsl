@@ -23,7 +23,7 @@ uniform vec3 uRayY;
 uniform vec2 uClip;
 uniform float uFocusZ;
 uniform vec3 uToKey;
-uniform bool uToolPresent;
+uniform vec4 uToolArea; // lowest and highest corner of the tools on screen, empty without any
 uniform vec3 uAbsorb[FLAVOURS];
 uniform vec3 uScatter[FLAVOURS];
 uniform vec4 uTexture[FLAVOURS]; // haze, bubbles, anisotropy, unused
@@ -61,8 +61,17 @@ vec2 project(vec3 p) {
   return clip.xy / clip.w * 0.5 + 0.5;
 }
 
+// Whether the ray in hand comes near a tool on screen. All others need no look at the opaque depth.
+bool nearTool = false;
+
+void lookForTool(Track track, float reach) {
+  vec3 end = track.start + track.change * reach;
+  vec2 a = track.start.xy / track.start.z, b = end.xy / end.z;
+  nearTool = end.z < 0.1 || (all(lessThan(min(a, b), uToolArea.zw)) && all(greaterThan(max(a, b), uToolArea.xy)));
+}
+
 float opaqueZ(vec2 uv) {
-  if (!uToolPresent) return 90.0;
+  if (!nearTool) return 90.0;
   float d = textureLod(uOpaqueDepth, uv, 0.0).r * 2.0 - 1.0;
   return 2.0 * uClip.x * uClip.y / (uClip.y + uClip.x - d * (uClip.y - uClip.x)) - uFocusZ;
 }
@@ -115,6 +124,7 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
   }
   float low = 0.0, high = reach;
   Track track = trackOf(origin, dir);
+  lookForTool(track, reach);
   vec3 at = screenAt(track, 0.0);
   vec2 texel = 1.0 / vec2(textureSize(uBackNormal, 0));
   vec2 stride = normalize((screenAt(track, 0.1).xy - at.xy) / texel + 1e-4) * STRIP * texel;
@@ -187,6 +197,7 @@ vec3 traceOutside(vec3 origin, vec3 dir, float blur, float roomBlur) {
   // Only a ray that was in front of a neighbour can hit its face. This also keeps a thin slice from
   // seeing itself, which would darken with every frame.
   Track track = trackOf(origin, dir);
+  lookForTool(track, 1.1);
   vec3 at = screenAt(track, 0.0);
   bool ahead = at.z < textureLod(uFaces, at.xy, 0.0).x + 0.02;
   for (int i = 0; i < 8; i++) {

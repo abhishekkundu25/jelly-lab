@@ -89,6 +89,8 @@ const TOOL_TOLERANCE = 5e-5, CAMERA_TOLERANCE = 5e-5, FOCUS_TOLERANCE = 2e-3;
 const WINDOW_MARGIN = 28;
 /** Pixels at its border that are there for the sake of others: smoothing an edge reads this far. */
 const WINDOW_BORDER = 18;
+/** How far mirrorblur.frag reaches, as a part of the height. */
+const MIRROR_BLUR = 0.027;
 /** Wet marks dry this much faster than time is turned back. */
 const DRYING_BACK = 4;
 /** Jelly that moves less than this counts as still, like in the timeline of the app. */
@@ -178,6 +180,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     uTargetSize: { value: new THREE.Vector2() },
     uAspect: { value: 1 },
     uToolPresent: { value: false },
+    uToolArea: { value: new THREE.Vector4() },
     uGlowAt: { value: [new THREE.Vector3(), new THREE.Vector3()] },
     uGlow: { value: [new THREE.Color(0), new THREE.Color(0)] },
     uPull: { value: new THREE.Vector4() },
@@ -400,6 +403,19 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     shared.uPull.value.set(jellyCentre.x, jellyCentre.z, (-(stone.visual?.turn ?? 0) * 0.075) % 1, stone.power);
   }
 
+  /** Where everything is that stands on the table or above it. */
+  function* things(): Iterable<THREE.Box3> {
+    for (const { bounds } of bodies.values()) yield bounds;
+    if (!debris.bounds.isEmpty()) yield debris.bounds;
+    yield* tools.boxes();
+  }
+
+  function markTools(): void {
+    const { width, height } = graded;
+    const { x, y, z, w } = areaOf(tools.boxes(), shared.uViewProjection.value, width, height, 4) ?? new THREE.Vector4(0, 0, width, height);
+    shared.uToolArea.value.set(x / width, y / height, (x + z) / width, (y + w) / height);
+  }
+
   function drawMirror(): void {
     clear(renderer, mirror, 0);
     draw(jelly, mirror, mirrorMaterial);
@@ -410,7 +426,10 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       aboveTable.normal.y = 1;
       tools.scene.scale.y = 1;
     }
-    mirrorBlur.draw(renderer, mirrorSoft);
+    const { width, height } = mirrorSoft;
+    const boxes = [...things()].map(({ min, max }) => new THREE.Box3(new THREE.Vector3(min.x, -max.y, min.z), new THREE.Vector3(max.x, -min.y, max.z)));
+    clear(renderer, mirrorSoft, 0);
+    mirrorBlur.draw(renderer, mirrorSoft, areaOf(boxes, shared.uViewProjection.value, width, height, Math.ceil(MIRROR_BLUR * height) + 4));
   }
 
   function drawBehind(): void {
@@ -432,9 +451,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   function findWindow(): THREE.Vector4 | null {
     // Bent light and sparks can be anywhere.
     if (hole.visual || stone.visual) return null;
-    const boxes = [...[...bodies.values()].map(({ bounds }) => bounds), ...tools.boxes()];
-    if (!debris.bounds.isEmpty()) boxes.push(debris.bounds);
-    return areaOf(boxes, shared.uViewProjection.value, graded.width, graded.height, WINDOW_MARGIN);
+    return areaOf(things(), shared.uViewProjection.value, graded.width, graded.height, WINDOW_MARGIN);
   }
 
   function peel(target: THREE.WebGLRenderTarget, previous: THREE.WebGLRenderTarget | null, material: THREE.Material, empty: number): void {
@@ -551,6 +568,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     pending--;
 
     shared.uWetMap.value = lights.wet.texture;
+    markTools();
     drawMirror();
     drawBehind();
     const area = findWindow();
