@@ -70,6 +70,26 @@ What follows:
 
 The first version of this protocol nudged a single node, found that the reference converged back to itself in every scene without a pile, and listed `chop` as calm. That test measured rounding of the recording. The literature track found the mistake, and `bench/floor.ts` confirmed it.
 
+## The reference blew up
+
+The renormalise partner saw it first: in rough play the reference blew up in 42 of 120 runs. No rough play is needed. Two jellies dropped on each other blow up from firmness 0.6, three nearly always above 0.8, and a single bear, heart, cube or dome does at firmness 1 after a fall of 2 units. Players could reach this with the firmness slider. It is as old as the solver.
+
+**Cause.** The hourglass modes H of a cell get a force c H with c = 1.5 + 150 |H|⁴. The implicit step divides by 1 + q w c (shear + viscous), which takes c for the slope of the force. But the slope of |H|⁴ H along H is 5 |H|⁴. So a cell that folds overshoots by up to five times, and every sweep adds energy.
+
+**Fix.** The divisor uses 1.5 + 5 · 150 |H|⁴. The force itself stays the same, and so does the resting shape.
+
+| Runs that go wild | Before | After |
+| --- | --- | --- |
+| Rough play, three jellies (`bench/research/renormalise/soak.ts 120`) | 42 of 120 | 0 of 120 |
+| Seven moulds, alone and in pairs, firmness 0.6 to 1 | 41 of 126 | 0 of 126 |
+| Random piles of three, firmness 0.6 to 0.8 | 65 of 80 | 0 of 80 |
+| The same, 0.8 to 1 | 80 of 80 | 4 of 80 |
+| The same, 0.8 to 0.95 | not run | 2 of 320 |
+
+What is left comes from cells under high pressure. Adding the pressure beyond the shear modulus to the main divisor gives 2 of 320 up to firmness 1, but moves `land` by 0.0076 units and costs work in every cell. Instead the slider now stops at 0.95. This remains open.
+
+**What it changes.** Largest distance to the old reference: `land` 0.0030, `wobble` 0.0034, `rest` 0, `stretch` 0.049 (rms 0.005), `poke` 0.031 (rms 0.001). `stack` and `chop` are chaotic. Error figures from before this fix (ledger rows 1 to 23) were measured against the old reference. The seven scenes, the WebAssembly solver and the checks of the GPU solver were repeated against the new one: the first is exact, with 2.1 to 2.4 times the speed. `tests/physics.firm.test.ts` guards the fix; the old solver fails three of its four cases.
+
 ## Ideas from far away
 
 The five obvious routes are compiled SIMD code, a GPU port with graph colouring, modal reduction, level of detail and a neural surrogate. The field gravitates to them because the tools exist. They are tested in their own tracks, but were banned while looking for new mechanisms. Three candidates survived the check for concrete mechanism. None of them is new as a mechanism: see [prior art](research/prior-art.md) for the closest known work and for what may be claimed.
@@ -152,3 +172,7 @@ Untested: grabs, tools, cuts, tears, piles, other firmness and damping, and whet
 | 18 | arithmetic | Handing a face from cell to cell saves memory traffic and so time | Exact, but 18 to 24% slower: the kept numbers occupy registers | Dropped |
 | 19 | arithmetic | Carrying the error of rare or 16-bit terms hides it (idea F) | Carrying never lowered the error. Rarer or 16-bit terms miss the tolerance in about half of 70 random scenes. | Dropped |
 | 20 | arithmetic | Five Tracking scenes are enough to accept a kernel | They are not: four variants passed all five and failed about half of 70 random scenes. Repeated independently for one of them: 0.0026 on the five, 38 of 70 random scenes missed. | Protocol extended |
+| 21 | renormalise | A coarse jelly with derived constants passes Lookalike | It fails: 11 of 28 lone scenes, 0 of 5 held-out ones, no pile, slice or drop. The old constants pass 1 of 28, the reference with 8 substeps 7 of 28. 3.5 times faster on one core, not 12, because contacts do not shrink with the cells. Details in [renormalise](research/renormalise.md) | Fails its rule. Waits for the blind test |
+| 22 | webgpu | The foot shortcut can be made safe | A search picks the shortest schedule that covers every contact found. 1792 kicked jellies end with the same bits as with all points tested (partner's figure). 1050 M cell-substeps/s for pudding, 740 M for bear, 114 times the reference. Repeated independently for other moulds: heart 1044 M, bear 739 M. | Survives. In `field.html`, not in the lab |
+| 23 | cutting | No frame with a cut takes over 8 ms | Missed. Longest frame in Chrome, before and now: first slice 60.6 to 20.5 ms, later slices 24 to 33 ms down to 13 to 15 ms, smash 25.4 to 15.5 ms, with the same pieces to the bit. Details in [cutting](research/cutting.md) | In the app |
+| 24 | reference | The reference is stable | It was not. See [The reference blew up](#the-reference-blew-up). | Fixed in every solver |
