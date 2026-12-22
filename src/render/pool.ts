@@ -20,7 +20,6 @@ const TILE = 4;
 const AROUND = 5;
 /** Liquid climbs this much where it meets jelly, and rings of cells under the jelly that carry its surface on. */
 const CLIMB = 0.05, RINGS = 2;
-
 /** Loose liquid lifts the puddle from as far above it, by a part of its volume. */
 const FOOT = 0.16, LIFT = 0.6;
 /** As in optics.glsl. */
@@ -170,7 +169,10 @@ export class Pool {
 
 const depthOf = (cells: Float32Array, at: number): number => cells[at]! + cells[at + 1]! + cells[at + 2]! + cells[at + 3]!;
 
-/** Blends each cell with the two beside it, `step` numbers away, in a row of `length`, of which there are `rows`. Fronts move from cell to cell, which would show as ripples. */
+/**
+ * Blends each cell with the two beside it, `step` numbers away, in `rows` rows of `length` cells. Fronts move from cell
+ * to cell, which would show as ripples.
+ */
 function smooth(cells: Float32Array, step: number, length: number, rows: number): void {
   const between = step === 4 ? 4 * length : 4;
   for (let row = 0; row < rows; row++)

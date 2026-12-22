@@ -92,7 +92,6 @@ float opennessAt(vec2 xz) {
   return luminance(min(ambientAt(xz), vec3(1.0))) * mix(1.0, luminance(min(keyAt(xz, 2.0), vec3(1.0))), 0.35);
 }
 
-
 float shineOf(vec3 view, vec3 normal) { return schlickOf(max(-dot(view, normal), 0.1)); }
 
 // The surface over what is seen through it. A pale room would lay a milky veil over the colour, so only bright things and

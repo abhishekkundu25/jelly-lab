@@ -25,6 +25,8 @@ A ray through jelly needs the mean colour along its way. The colours lie in eigh
 - **On its way down** (`index.ts`). A cut divides points and liquid by where they are. An opening lets out only what stands above its lowest edge, as fast as the depth there presses it out, and nothing while the two sides touch. What leaves is a thread of beads that drag each other, crawl along jelly and fall into open pockets (`src/render/flow.ts` draws it).
 - **On the table** (`puddle.ts`). A grid of depths follows the thin film equation, with a depth below which the liquid stands. It goes around jelly.
 
+`src/render/pool.ts` turns that grid into maps that cover just the puddles: a smooth depth with slopes, the colour, and the light that the surface bends onto the stone. The table shader follows rays to this surface at half size (`shaders/puddle.glsl`), which is what jelly and tools show of it. `shaders/liquid.frag.glsl` draws puddles and loose liquid once more at full size over the finished jelly, alike, so that they blend where they meet. A table without puddles uses a shader that knows nothing of them.
+
 How thick each liquid is stands in `kinds.ts`. Physics uses the lattice of the solid jelly, in which the cells with liquid are softer (`Lattice.liquid`). The timeline keeps a snapshot of all liquid with its frames.
 
 ## Time

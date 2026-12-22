@@ -14,7 +14,7 @@ const NEAR = 2 / 3, FAR = 1 / 6;
 /** When no more than this goes between any two cells in a step, nobody sees it move any more. */
 const STILL = 1.5e-5;
 /** How much may go between two cells before the picture of it is out of date. */
-const SEEN = 1e-4;
+const SEEN = 3e-4;
 /** Cells around the puddle in which it may spread before the next look. */
 const MARGIN = 2;
 
