@@ -103,7 +103,8 @@ export class Lab {
     this.physics.drainTears();
   }
 
-  reset(mould: MouldId, flavour: Flavour): void {
+  /** Starts over with one jelly, `height` above the table. */
+  reset(mould: MouldId, flavour: Flavour, height = 0.55): void {
     this.resets++;
     this.moment = null;
     this.timeline.clear();
@@ -114,7 +115,7 @@ export class Lab {
     this.torn = [];
     this.stage.clearDebris();
     this.jellies = 0;
-    this.spawn(mould, flavour, [0, 0.55, 0]);
+    this.spawn(mould, flavour, [0, height, 0]);
   }
 
   drop(mould: MouldId, flavour: Flavour): void {

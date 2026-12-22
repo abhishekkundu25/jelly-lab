@@ -12,6 +12,7 @@ import type { Gadget } from "./app/gadget";
 import { Governor } from "./app/governor";
 import { createGrinder } from "./app/grinder";
 import { createHole } from "./app/hole";
+import { fillUp, openUp } from "./app/loading";
 import type { Bench, Pointer, Tool } from "./app/tool";
 import { View } from "./app/view";
 import { createAudio } from "./audio";
@@ -33,6 +34,8 @@ const SLOW = 0.18;
 const LONGEST_FRAME = 1 / 30;
 const MOST_PIECES: Record<Quality, number> = { high: 36, medium: 28, low: 18 };
 const QUALITY_KEY = "jelly-lab.quality";
+
+await fillUp();
 
 const canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
 const stage = createStage(canvas);
@@ -213,6 +216,7 @@ function follow(dt: number): void {
 
 let last = performance.now();
 let pieceCount = 0;
+let opening: ReturnType<typeof openUp> | null = openUp(stage.camera, canvas);
 function frame(now: number): void {
   requestAnimationFrame(frame);
   if (quality === "auto" && governor.watch((now - last) / 1000)) applyQuality();
@@ -242,9 +246,15 @@ function frame(now: number): void {
   if (pieceCount !== lab.pieces.size) ui.setPieces((pieceCount = lab.pieces.size));
   canvas.style.cursor = tool.visual.type === "none" && toolId !== "time" ? (working === null ? "grab" : "grabbing") : "none";
   stage.render(dt);
+  if (opening) {
+    const [jelly] = lab.pieces.values();
+    if (!opening(real, jelly?.surface.position ?? new Float32Array())) opening = null;
+  }
 }
 
-lab.reset(mould, flavour);
+// The first jelly stands where the loading screen has drawn it, hops, and lands with a wobble.
+lab.reset(mould, flavour, 0.01);
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches) for (const id of lab.pieces.keys()) lab.push(id, new Vector3(0.5, 14, 0));
 showHint();
 requestAnimationFrame(frame);
 

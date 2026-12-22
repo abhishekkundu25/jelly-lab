@@ -5,10 +5,205 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <link rel="icon" href="data:," />
     <title>Jelly Lab</title>
+    <style>
+      /* A mould that fills with jelly while the page loads. Everything that moves is a transform or an opacity, because
+         the browser goes on with those while the start of the app keeps the main thread busy. */
+      #loading {
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        overflow: hidden;
+        pointer-events: none;
+        color: #1c3557;
+        font: 600 19px/1.35 "Avenir Next", Avenir, "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif;
+      }
+      #loading div,
+      #loading svg {
+        position: absolute;
+      }
+      #loading .stone {
+        inset: 0;
+        background: radial-gradient(120% 90% at 50% 55%, #e9e5dc, #d3ccbf);
+      }
+      /* As large as the pudding in a window 900 pixels high. The script scales it and puts it where that will stand. */
+      #loading .place {
+        left: 0;
+        top: 0;
+        width: 530px;
+        height: 428px;
+        transform-origin: 0 0;
+      }
+      #loading .shade {
+        left: 60px;
+        top: 330px;
+        width: 620px;
+        height: 130px;
+        background: radial-gradient(closest-side, rgb(214 60 90 / 0.42), rgb(120 90 90 / 0.16) 60%, transparent);
+        transform: rotate(5deg);
+      }
+      #loading .mould {
+        inset: 0;
+        transform-origin: 50% 97%;
+        animation: jiggle 1.5s ease-in-out infinite alternate;
+        will-change: transform;
+      }
+      #loading .inside {
+        inset: 0;
+        clip-path: path("M260 0.2C275.8 0.2 298.3 1.2 312.7 2.5C327 3.9 337.7 6.5 346 8.2C354.3 10 357.5 11.2 362.7 13C367.8 14.8 372.6 16.7 377 19.1C381.4 21.4 385.8 24.5 389 26.9C392.2 29.4 393.9 31.3 396.2 34C398.6 36.7 400.2 38.6 403.1 43.3C405.9 48.1 409.3 56.6 413.4 62.3C417.6 68.1 424.3 73.4 428 78C431.6 82.6 433.1 85.2 435.3 90C437.5 94.8 438.4 96.6 441.2 106.7C444 116.8 447.9 141.4 451.9 150.6C455.9 159.8 461.8 157.4 465.4 161.7C468.9 165.9 469.1 172.8 473 176.2C476.8 179.5 484.3 180.1 488.3 181.8C492.3 183.6 494.5 184.9 497 186.7C499.5 188.6 501.7 190.6 503.6 193C505.6 195.4 507 197.6 508.7 201C510.4 204.4 512.2 208.3 513.8 213.7C515.4 219.1 516.1 222.3 518.3 233.3C520.5 244.4 525.3 267.5 527.2 280C529.2 292.5 530.1 299.3 529.9 308.3C529.6 317.4 527.2 328.5 525.9 334.3C524.6 340.2 523.8 339.9 521.8 343.3C519.9 346.7 518.7 349.8 514.3 354.7C509.9 359.5 503.7 366.5 495.3 372.5C487 378.5 476.2 385.2 464.3 390.8C452.4 396.5 436.9 402.2 424 406.4C411.1 410.5 402.2 412.7 387 415.6C371.8 418.6 352.5 422.1 333 424.1C313.5 426.1 290.4 427.4 270 427.7C249.6 427.9 228.6 426.9 210.7 425.5C192.8 424.1 177.5 421.7 162.7 419.3C147.8 416.8 136.7 415 121.7 410.8C106.7 406.6 83.9 398.4 72.7 394.2C61.4 389.9 59.9 388.2 54.3 385.2C48.7 382.1 43.5 378.7 39 375.7C34.5 372.6 30.9 369.9 27.3 366.8C23.8 363.7 20.5 360.2 17.9 357.3C15.3 354.4 13.7 352.7 11.6 349.3C9.5 346 6.7 340.7 5.2 337.3C3.7 334 3.6 333.7 2.7 329.3C1.8 324.9 0.3 317.7 0 311C-0.3 304.3 0.5 295.6 1.2 289.3C1.8 283.1 1.8 284.3 3.8 273.7C5.8 263.1 10.5 237.6 13.3 225.7C16 213.8 18.4 207.6 20.4 202.3C22.5 197.1 23.4 196.6 25.6 194C27.8 191.4 28.4 189.4 33.7 186.5C38.9 183.5 51.8 180.4 57 176.3C62.2 172.2 61.2 165.8 64.6 161.7C68.1 157.5 73.3 161.2 77.5 151.2C81.7 141.3 87 112.3 89.9 102C92.7 91.7 92.6 93.6 94.6 89.7C96.6 85.7 98.1 82.8 101.7 78.3C105.3 73.8 111 69.8 116.1 62.7C121.2 55.5 128.1 41.4 132.4 35.3C136.6 29.3 138.5 28.8 141.7 26.3C144.8 23.7 145.6 22.6 151.3 19.9C157.1 17.3 165.3 13.1 176.3 10.2C187.4 7.3 203.7 4.2 217.7 2.5C231.6 0.8 244.2 0.2 260 0.2Z");
+        background: rgb(252 253 253 / 0.62);
+      }
+      #loading .jelly {
+        inset: 0;
+        transform: translateY(calc((1 - var(--fill, 0)) * 440px - 14px));
+        transition: transform 0.7s cubic-bezier(0.3, 0.6, 0.35, 1);
+        will-change: transform;
+      }
+      #loading .jelly > * {
+        will-change: transform;
+      }
+      #loading .wave {
+        left: 0;
+        top: -22px;
+        width: 1060px;
+        height: 24px;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 265 24' preserveAspectRatio='none'%3E%3Cpath d='M0 12C44 -4 88 -4 132.5 12S221 28 265 12V24H0Z' fill='%23e8294a'/%3E%3C/svg%3E") 0 0 / 265px 24px;
+        animation: wave 1.5s linear infinite;
+      }
+      #loading .wave.far {
+        top: -30px;
+        height: 34px;
+        background-size: 265px 34px;
+        opacity: 0.45;
+        animation: wave 2.3s linear infinite reverse;
+      }
+      #loading .body {
+        inset: 0 0 -40px;
+        background: linear-gradient(#e8294a, #d8162f 35%, #a90d25);
+      }
+      #loading .bubble {
+        bottom: -20px;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: rgb(255 255 255 / 0.34);
+        animation: rise 1.9s ease-in infinite;
+      }
+      #loading svg {
+        left: 0;
+        top: 0;
+        overflow: visible;
+        fill: none;
+        stroke-linecap: round;
+      }
+      #loading p {
+        position: absolute;
+        left: 0;
+        right: 0;
+        margin: 0;
+        padding: 0 max(24px, calc(50% - 210px));
+        text-align: center;
+      }
+      @keyframes jiggle {
+        from { transform: skewX(-1.6deg) scale(1.012, 0.985); }
+        to { transform: skewX(1.6deg) scale(0.99, 1.014); }
+      }
+      @keyframes wave {
+        to { transform: translateX(-265px); }
+      }
+      @keyframes rise {
+        from { transform: translateY(0) scale(0.5); }
+        to { transform: translateY(-440px) scale(1.1); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #loading .mould,
+        #loading .wave,
+        #loading .bubble {
+          animation: none;
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="loading">
+      <div class="stone"></div>
+      <div class="place">
+        <div class="shade"></div>
+        <div class="mould">
+          <div class="inside">
+            <div class="jelly">
+              <div class="wave far"></div>
+              <div class="wave"></div>
+              <div class="body"></div>
+              <div class="bubble" style="left: 118px"></div>
+              <div class="bubble" style="left: 236px; animation-delay: -0.7s; width: 9px; height: 9px"></div>
+              <div class="bubble" style="left: 312px; animation-delay: -1.3s"></div>
+              <div class="bubble" style="left: 402px; animation-delay: -0.4s; width: 10px; height: 10px"></div>
+            </div>
+          </div>
+          <svg width="530" height="428" aria-hidden="true">
+            <g stroke="#1c3557" stroke-opacity="0.2" stroke-width="4">
+              <ellipse cx="260" cy="33" rx="82" ry="17" />
+              <path d="M66 168C120 214 200 224 262 224S410 212 464 166" />
+              <path d="M152 84C140 116 134 146 132 172M222 98C218 130 216 160 216 188M300 98C304 130 306 160 306 188M372 84C384 116 390 146 392 172" />
+              <path d="M84 238C70 278 66 320 72 358M172 262C164 304 164 346 170 384M262 268V402M354 262C362 304 362 346 356 384M444 238C458 278 462 320 456 358" />
+            </g>
+            <g stroke="#fff" stroke-opacity="0.8" stroke-width="13">
+              <path d="M118 96C108 114 104 130 101 144" />
+              <path d="M46 232C38 258 34 282 33 300" />
+              <path d="M352 40C366 44 376 50 384 58" />
+            </g>
+            <path stroke="#1c3557" stroke-width="5" d="M260 0.2C275.8 0.2 298.3 1.2 312.7 2.5C327 3.9 337.7 6.5 346 8.2C354.3 10 357.5 11.2 362.7 13C367.8 14.8 372.6 16.7 377 19.1C381.4 21.4 385.8 24.5 389 26.9C392.2 29.4 393.9 31.3 396.2 34C398.6 36.7 400.2 38.6 403.1 43.3C405.9 48.1 409.3 56.6 413.4 62.3C417.6 68.1 424.3 73.4 428 78C431.6 82.6 433.1 85.2 435.3 90C437.5 94.8 438.4 96.6 441.2 106.7C444 116.8 447.9 141.4 451.9 150.6C455.9 159.8 461.8 157.4 465.4 161.7C468.9 165.9 469.1 172.8 473 176.2C476.8 179.5 484.3 180.1 488.3 181.8C492.3 183.6 494.5 184.9 497 186.7C499.5 188.6 501.7 190.6 503.6 193C505.6 195.4 507 197.6 508.7 201C510.4 204.4 512.2 208.3 513.8 213.7C515.4 219.1 516.1 222.3 518.3 233.3C520.5 244.4 525.3 267.5 527.2 280C529.2 292.5 530.1 299.3 529.9 308.3C529.6 317.4 527.2 328.5 525.9 334.3C524.6 340.2 523.8 339.9 521.8 343.3C519.9 346.7 518.7 349.8 514.3 354.7C509.9 359.5 503.7 366.5 495.3 372.5C487 378.5 476.2 385.2 464.3 390.8C452.4 396.5 436.9 402.2 424 406.4C411.1 410.5 402.2 412.7 387 415.6C371.8 418.6 352.5 422.1 333 424.1C313.5 426.1 290.4 427.4 270 427.7C249.6 427.9 228.6 426.9 210.7 425.5C192.8 424.1 177.5 421.7 162.7 419.3C147.8 416.8 136.7 415 121.7 410.8C106.7 406.6 83.9 398.4 72.7 394.2C61.4 389.9 59.9 388.2 54.3 385.2C48.7 382.1 43.5 378.7 39 375.7C34.5 372.6 30.9 369.9 27.3 366.8C23.8 363.7 20.5 360.2 17.9 357.3C15.3 354.4 13.7 352.7 11.6 349.3C9.5 346 6.7 340.7 5.2 337.3C3.7 334 3.6 333.7 2.7 329.3C1.8 324.9 0.3 317.7 0 311C-0.3 304.3 0.5 295.6 1.2 289.3C1.8 283.1 1.8 284.3 3.8 273.7C5.8 263.1 10.5 237.6 13.3 225.7C16 213.8 18.4 207.6 20.4 202.3C22.5 197.1 23.4 196.6 25.6 194C27.8 191.4 28.4 189.4 33.7 186.5C38.9 183.5 51.8 180.4 57 176.3C62.2 172.2 61.2 165.8 64.6 161.7C68.1 157.5 73.3 161.2 77.5 151.2C81.7 141.3 87 112.3 89.9 102C92.7 91.7 92.6 93.6 94.6 89.7C96.6 85.7 98.1 82.8 101.7 78.3C105.3 73.8 111 69.8 116.1 62.7C121.2 55.5 128.1 41.4 132.4 35.3C136.6 29.3 138.5 28.8 141.7 26.3C144.8 23.7 145.6 22.6 151.3 19.9C157.1 17.3 165.3 13.1 176.3 10.2C187.4 7.3 203.7 4.2 217.7 2.5C231.6 0.8 244.2 0.2 260 0.2Z" />
+          </svg>
+        </div>
+      </div>
+      <p role="status">Mixing</p>
+    </div>
     <canvas id="scene" aria-label="A wobbling jelly on a stone table"></canvas>
     <div id="ui"></div>
+    <script>
+      // Fills the mould by a step for every file that has arrived. src/app/loading.ts takes over from there.
+      (() => {
+        const root = document.getElementById("loading");
+        const place = root.querySelector(".place");
+        const label = root.querySelector("p");
+        const loading = (window.loading = {
+          root,
+          /** Where the mould stands: its left and top edge, and its scale. */
+          rest: null,
+          step(fill, text) {
+            root.style.setProperty("--fill", fill);
+            if (text) label.textContent = text;
+          },
+          stop() {
+            files.disconnect();
+            removeEventListener("resize", stand);
+            for (const type of ["error", "unhandledrejection"]) removeEventListener(type, fail, true);
+          },
+        });
+        function stand() {
+          // The camera steps back in a narrow window, see MIN_HORIZONTAL_TANGENT in src/render/stage.ts.
+          const scale = Math.min(innerHeight / 900, innerWidth / 812);
+          const left = innerWidth / 2 - 265 * scale, top = innerHeight * 0.533 - 214 * scale;
+          loading.rest = { left, top, scale };
+          place.style.transform = `translate(${left}px, ${top}px) scale(${scale})`;
+          label.style.top = `${top + 428 * scale + 44}px`;
+        }
+        function fail() {
+          loading.step(0.2, "The jelly did not set. It needs a recent browser with WebGL 2. Reload the page to try again.");
+        }
+        const wanted = document.querySelectorAll("script[src], link[rel=modulepreload], link[rel=stylesheet]").length;
+        let come = 0;
+        const files = new PerformanceObserver((list) => {
+          come += list.getEntries().filter(({ initiatorType: by }) => by === "script" || by === "link" || by === "other").length;
+          loading.step(0.12 + 0.5 * Math.min(1, come / wanted));
+        });
+        addEventListener("resize", stand);
+        for (const type of ["error", "unhandledrejection"]) addEventListener(type, fail, true);
+        stand();
+        requestAnimationFrame(() => loading.step(0.12));
+        files.observe({ type: "resource", buffered: true });
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
