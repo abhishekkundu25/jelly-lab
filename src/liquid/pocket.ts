@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { BodyState, MouldId, Vec3 } from "../core/types";
+import type { BodyState, CutPlane, MouldId, Vec3 } from "../core/types";
 import { CORES, coreField } from "../geometry/core";
 import type { Air } from "./air";
 
@@ -96,6 +96,15 @@ export const toRest = ({ place, back, middle }: Pose, x: number, y: number, z: n
 export interface Side {
   readonly normal: THREE.Vector3;
   readonly reach: number;
+}
+
+/** What each part of a jelly is behind after a cut, at rest. The first pose is that of the whole, the others are those of the parts. */
+export function sidesOf(whole: Pose, { origin, normal: [x, y, z] }: CutPlane, parts: readonly Pose[]): Side[] {
+  const normal = new THREE.Vector3(x, y, z).applyMatrix3(whole.turn.clone().transpose()).normalize(), reach = toRest(whole, ...origin).dot(normal);
+  return parts.map(({ place }) => {
+    const sign = (place.x - origin[0]) * x + (place.y - origin[1]) * y + (place.z - origin[2]) * z > 0 ? -1 : 1;
+    return { normal: normal.clone().multiplyScalar(sign), reach: sign * reach };
+  });
 }
 
 /** Where a cut has opened the pocket of a piece. Both sides of the cut have one with the same key. */

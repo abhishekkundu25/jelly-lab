@@ -123,10 +123,15 @@ test("two halves that stay together lose nothing and come to rest", () => {
   expect(liquids.moves).toBe(false);
 });
 
-test("two halves apart run out onto the table as one mass, and nothing is lost on the way", () => {
-  const lab = filled("cube"), { liquids } = lab, all = liquids.volume, ids = halve(lab);
+test("two halves that stand apart run out onto the table, and nothing is lost on the way", () => {
+  const lab = filled("cube"), { liquids } = lab, all = liquids.volume;
+  const ids = cut(lab, only(lab).state.id, [0, 0.6, 0], [1, 0, 0]);
+  for (const id of ids) {
+    const { position } = lab.pieces.get(id)!.state, side = 0.5 * Math.sign(lab.centre(id).x);
+    for (let i = 0; i < position.length; i += 3) position[i]! += side;
+  }
+  run(lab, 0.1);
   expect(liquids.loose.count).toBeGreaterThan(500);
-  expect(total(lab, ids)).toBeGreaterThan(0.7 * all);
   for (let i = 0; i < 12; i++) {
     run(lab, 0.5);
     expect(liquids.volume).toBeCloseTo(all, 6);
@@ -135,6 +140,33 @@ test("two halves apart run out onto the table as one mass, and nothing is lost o
   expect(liquids.puddle.volume).toBeGreaterThan(0.9 * all);
   // Only the puddle still creeps.
   expect(liquids.loose.count).toBe(0);
+});
+
+test("two halves that fall on their backs are bowls, and keep what is left in them", () => {
+  const lab = filled("cube"), { liquids } = lab, all = liquids.volume, ids = halve(lab);
+  expect(total(lab, ids)).toBeGreaterThan(0.6 * all);
+  run(lab, 5);
+  const kept = total(lab, ids);
+  expect(kept).toBeGreaterThan(0.3 * all);
+  expect(kept).toBeLessThan(0.9 * all);
+  run(lab, 5);
+  expect(total(lab, ids)).toBeCloseTo(kept, 3);
+  expect(liquids.volume).toBeCloseTo(all, 6);
+  expect(liquids.loose.count).toBeLessThan(20);
+});
+
+test("liquid runs down the outside of a solid jelly", () => {
+  const lab = filled("cube"), { liquids } = lab;
+  lab.fill(null);
+  lab.reset("cube", flavour!);
+  run(lab, 1.5);
+  const top = Math.max(...only(lab).state.position.filter((_, i) => i % 3 === 1));
+  for (let i = 0; i < 40; i++) liquids.loose.add(0, 1e-4, 0.1 * Math.sin(i), top + 0.1 + 0.02 * i, 0.1 * Math.cos(i), 0, 0, 0);
+  run(lab, 0.5);
+  const { count, place } = liquids.loose;
+  expect(count).toBeGreaterThan(10);
+  // Without a wall it would be on the table by now.
+  expect(Math.max(...place.slice(0, 3 * count).filter((_, i) => i % 3 === 1))).toBeGreaterThan(0.9 * top);
 });
 
 test("a cup that is knocked sloshes, and has the same level again", () => {
