@@ -6,16 +6,18 @@ import { spawnSync } from "node:child_process";
 import { cpus } from "node:os";
 import { fileURLToPath } from "node:url";
 import * as geometry from "../src/geometry/index.ts";
+import { Seams } from "../src/geometry/seams.ts";
 import { createPhysics } from "../src/physics/index.ts";
 import { Bench, type Engine, type Frame, MOULDS, SCENES, STAGES } from "./cut-scenes.ts";
 import { differences } from "./cut-same.ts";
 import { takeTurn } from "./lock.ts";
 import * as oldGeometry from "./reference-geometry/geometry/index.ts";
 import { createPhysics as createOldPhysics } from "./reference-geometry/physics/index.ts";
+import { Seams as OldSeams } from "./reference-geometry/seams.ts";
 
 const ENGINES: Record<string, Engine> = {
-  before: { ...oldGeometry, createPhysics: createOldPhysics },
-  now: { ...geometry, createPhysics },
+  before: { ...oldGeometry, createPhysics: createOldPhysics, createSeams: () => new OldSeams() },
+  now: { ...geometry, createPhysics, createSeams: () => new Seams() },
 };
 
 const args = process.argv.slice(2);
@@ -89,7 +91,7 @@ if (only) {
     for (const engine of ["before", "now"]) {
       const cuts = frames[engine].reduce((sum, f) => sum + f.cuts, 0);
       const row: Record<string, number | string> = { cuts: cuts / rounds };
-      for (const stage of ["cut", "split", "show"] as const) row[`${stage}/cut`] = ms(frames[engine].reduce((s, f) => s + f[stage], 0) / cuts);
+      for (const stage of ["cut", "split", "show", "seams"] as const) row[`${stage}/cut`] = ms(frames[engine].reduce((s, f) => s + f[stage], 0) / cuts);
       row["step/frame"] = ms(mean(frames[engine].map((f) => f.step)));
       row["frame, mean"] = ms(mean(frames[engine].map(total)));
       row["frame, worst"] = ms(longest[engine]);

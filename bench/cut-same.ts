@@ -32,5 +32,7 @@ export function differences(a: Bench, b: Bench): string[] {
   const nodes = (bench: Bench) => [...bench.physics.bodies.values()].map(({ id, position, velocity }) => ({ id, position, velocity }));
   const found = firstDifference(nodes(a), nodes(b), "bodies at the end");
   if (found) out.push(found);
+  const open = firstDifference([...a.gaps], [...b.gaps], "gaps at the end");
+  if (open) out.push(open);
   return out;
 }

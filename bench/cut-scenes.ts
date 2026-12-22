@@ -9,10 +9,18 @@ export interface Engine {
   cutBody(state: BodyState, plane: CutPlane): CutResult | null;
   deformSurface(shape: BodyShape, nodes: Float32Array, out: DeformedSurface): void;
   createPhysics(): Physics;
+  /** What the renderer keeps to close the seams of cuts. */
+  createSeams(): Seams;
 }
 
-/** What a cut makes the page do: cut the geometry, make the bodies, show the pieces, and step the world. */
-export const STAGES = ["cut", "split", "show", "step"] as const;
+interface Seams {
+  add(id: number, shape: BodyShape, surface: DeformedSurface): Float32Array;
+  remove(id: number): void;
+  update(): number[];
+}
+
+/** What a cut makes the page do: cut the geometry, make the bodies, deform their skin, find what faces what, and step the world. */
+export const STAGES = ["cut", "split", "show", "seams", "step"] as const;
 export type Stage = (typeof STAGES)[number];
 
 /** The work of one frame of a scene, in milliseconds. */
@@ -20,22 +28,27 @@ export interface Frame extends Record<Stage, number> {
   cuts: number;
 }
 
+const NOTHING: Frame = { cuts: 0, cut: 0, split: 0, show: 0, seams: 0, step: 0 };
+
 /** A deterministic source of numbers from 0 to 1. */
 export function randomOf(seed: number): () => number {
   let state = seed;
   return () => (state = (state * 48271) % 2147483647) / 2147483647;
 }
 
-/** The part of `Lab` in src/app that touches geometry and physics, with a clock on every stage. */
+/** The parts of `Lab` in src/app and of the renderer that touch geometry and physics, with a clock on every stage. */
 export class Bench {
   readonly physics: Physics;
   readonly surfaces = new Map<number, DeformedSurface>();
+  readonly gaps = new Map<number, Float32Array>();
   readonly frames: Frame[] = [];
   readonly results: (CutResult | null)[] = [];
-  private now: Frame = { cuts: 0, cut: 0, split: 0, show: 0, step: 0 };
+  private now: Frame = { ...NOTHING };
   readonly engine: Engine;
+  private readonly seams: Seams;
 
   constructor(engine: Engine) {
+    this.seams = engine.createSeams();
     this.engine = engine;
     this.physics = engine.createPhysics();
   }
@@ -69,7 +82,9 @@ export class Bench {
     this.now.cuts++;
     const pieces = this.clock("split", () => this.physics.splitBody(id, result, welded));
     this.surfaces.delete(id);
-    this.clock("show", () => pieces.forEach((piece) => this.show(piece)));
+    this.gaps.delete(id);
+    this.clock("seams", () => this.seams.remove(id));
+    pieces.forEach((piece) => this.show(piece));
     return pieces;
   }
 
@@ -81,16 +96,18 @@ export class Bench {
           if (body.velocity.some((v) => v !== 0)) this.engine.deformSurface(body.shape, body.position, this.surfaces.get(body.id)!);
         }
       });
+      this.clock("seams", () => this.seams.update());
       this.frames.push(this.now);
-      this.now = { cuts: 0, cut: 0, split: 0, show: 0, step: 0 };
+      this.now = { ...NOTHING };
     }
   }
 
   private show(body: BodyState): void {
     const size = body.shape.surface.rest.length;
     const surface = { position: new Float32Array(size), normal: new Float32Array(size) };
-    this.engine.deformSurface(body.shape, body.position, surface);
+    this.clock("show", () => this.engine.deformSurface(body.shape, body.position, surface));
     this.surfaces.set(body.id, surface);
+    this.gaps.set(body.id, this.clock("seams", () => this.seams.add(body.id, body.shape, surface)));
   }
 
   private clock<T>(stage: Stage, run: () => T): T {

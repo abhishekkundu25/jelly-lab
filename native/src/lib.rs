@@ -16,6 +16,7 @@ mod deform;
 mod lane;
 mod nodes;
 mod number;
+mod seams;
 mod search;
 mod surface;
 mod world;
