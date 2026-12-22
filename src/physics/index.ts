@@ -114,7 +114,7 @@ class World implements Movable {
   }
 
   follow(bodies: readonly { readonly id: number; readonly shape: BodyShape }[], moment: Moment): void {
-    if (bodies.length !== this.list.length || bodies.some(({ id }, i) => this.list[i].id !== id)) {
+    if (this.stale || bodies.length !== this.list.length || bodies.some(({ id }, i) => this.list[i].id !== id)) {
       this.clear();
       for (const { id, shape } of bodies) {
         const body = new Body(id, shape);

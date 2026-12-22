@@ -125,3 +125,16 @@ describe("a step worked out in another world equals one worked out here", () => 
     expect(used).toBeGreaterThan(200);
   }, 60_000);
 });
+
+test("a world that has just cut a body can take the place of the uncut one again", () => {
+  const world = createPhysics(), other = createPhysics();
+  const { id } = world.addBody(createMould("cube"), [0, 0.3, 0]);
+  world.step(12 * SUBSTEP);
+  other.follow([...world.bodies.values()], world.save());
+  other.splitBody(id, cutBody(other.bodies.get(id)!, { origin: [0, 0.5, 0], normal: [1, 0, 0], roughness: 0, seed: 1 })!, false);
+  // Nothing has laid out the two halves yet.
+  other.follow([...world.bodies.values()], world.save());
+  expect([...other.bodies.keys()]).toEqual([id]);
+  for (const w of [world, other]) w.step(12 * SUBSTEP);
+  expect(same(world, other)).toBe(true);
+});
