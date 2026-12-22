@@ -12,6 +12,8 @@ pub const FAR: f32 = 4.0;
 /// How far the kernel reaches, and how far the one with which particles look around, in cells.
 const REACH: f32 = 3.46;
 const LOOK: f32 = 3.87;
+/// Nodes next to a cell with liquid nearly always have at least so much, of `away` and of the field.
+const CLOSE: [f32; 2] = [-1.2, -0.38];
 /// Walls are nearly flat, so their planes are kept at every second node only, and blended in between.
 const COARSE: usize = EDGE / 2;
 /// Particles farther than this from their wall need not tell others about it, in cells.
@@ -174,7 +176,7 @@ unsafe fn spread_wall(field: &mut Field, at: [f32; 3], [nx, ny, nz, far]: [f32; 
 /// Turns the sums into how far above the level the field is, and finds the nodes in the liquid.
 unsafe fn finish(field: &mut Field, block: usize, off: f32) {
     unsafe {
-        let Block { at, wall, inside, .. } = &mut *field.grid.blocks.add(block);
+        let Block { at, wall, sheets: [free, ends], .. } = &mut *field.grid.blocks.add(block);
         // Those at the table need to know where it is.
         if at[1] <= 0 {
             field.wall(block);
@@ -184,13 +186,15 @@ unsafe fn finish(field: &mut Field, block: usize, off: f32) {
             return;
         }
         let values = field.grid.values.add(block) as *mut f32;
-        let (level, zero) = (F::all(LEVEL), F::all(0.0));
-        for (row, bits) in inside.iter_mut().enumerate() {
+        let (level, zero, close) = (F::all(LEVEL), F::all(0.0), F::all(CLOSE[1]));
+        (free.near, ends.inside) = ([255; 64], [255; 64]);
+        for row in 0..EDGE * EDGE {
             let at = values.add(EDGE * row);
             let (a, b) = (F::load(at) - level, F::load(at.add(4)) - level);
             a.store(at);
             b.store(at.add(4));
-            *bits = a.above(zero).bits() | b.above(zero).bits() << 4;
+            free.inside[row] = a.above(zero).bits() | b.above(zero).bits() << 4;
+            ends.near[row] = a.above(close).bits() | b.above(close).bits() << 4;
         }
     }
 }
@@ -199,7 +203,7 @@ unsafe fn finish(field: &mut Field, block: usize, off: f32) {
 /// the field grows by as much as is missing.
 unsafe fn finish_walled(field: &mut Field, block: usize, off: f32) {
     unsafe {
-        let Block { at, wall, inside, .. } = &mut *field.grid.blocks.add(block);
+        let Block { at, wall, sheets: [free, ends], .. } = &mut *field.grid.blocks.add(block);
         let corner = at.map(|v| (v * EDGE as i32) as f32);
         let planes = around(field, *at);
         let values = field.grid.values.add(block) as *mut f32;
@@ -225,7 +229,7 @@ unsafe fn finish_walled(field: &mut Field, block: usize, off: f32) {
                     (zero - level).store(values.add(4 * v));
                     F::all(FAR).store(away.add(4 * v));
                 }
-                inside[row] = 0;
+                [free.inside[row], free.near[row], ends.inside[row], ends.near[row]] = [0, 255, 255, 0];
                 continue;
             }
             let table = F::all(corner[1] + y as f32);
@@ -239,7 +243,7 @@ unsafe fn finish_walled(field: &mut Field, block: usize, off: f32) {
                 let far = (a * here).sum() - b.at::<0>();
                 F(core::arch::wasm32::i32x4_shuffle::<0, 1, 4, 5>(a.0, F::new(far, b.at::<1>(), 0.0, 0.0).0))
             });
-            let mut bits = 0;
+            let mut bits = [0; 4];
             for v in 0..2 {
                 let (a, b, c) = (five[2 * v], five[2 * v + 1], five[2 * v + 2]);
                 let [much, slope, far, liquid] = F::turn([a, (a + b) * half, b, (b + c) * half]);
@@ -254,9 +258,11 @@ unsafe fn finish_walled(field: &mut Field, block: usize, off: f32) {
                 let left = (far - end).min(table - F::all(0.1)).min(F::all(FAR));
                 value.store(values.add(4 * v));
                 left.store(away.add(4 * v));
-                bits |= (value.above(zero) & left.above(zero)).bits() << (4 * v);
+                for (bits, mask) in bits.iter_mut().zip([value.above(zero), left.above(F::all(CLOSE[0])), left.above(zero), value.above(F::all(CLOSE[1]))]) {
+                    *bits |= mask.bits() << (4 * v);
+                }
             }
-            inside[row] = bits;
+            [free.inside[row], free.near[row], ends.inside[row], ends.near[row]] = bits;
         }
     }
 }

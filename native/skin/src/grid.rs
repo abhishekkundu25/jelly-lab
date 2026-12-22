@@ -21,12 +21,24 @@ pub struct Block {
     pub wall: u32,
     /// The rows of nodes that any kernel reaches.
     rows: u64,
-    /// For each row of nodes, which are in the liquid.
+    /// The free surface of the liquid, and where it ends at walls.
+    pub sheets: [Sheet; 2],
+}
+
+/// A surface in a block, by rows of eight.
+#[derive(Clone, Copy)]
+pub struct Sheet {
+    /// The nodes on the inner side of it, and those near enough to the inner side of the other one to matter.
     pub inside: [u8; 64],
-    /// For each row of cells, which have a vertex, which of them have a second one for the wall, and the first vertex.
+    pub near: [u8; 64],
+    /// The cells that have a vertex, and the number of the first of those.
     pub active: [u8; 64],
-    pub twin: [u8; 64],
     pub first: [u32; 64],
+}
+
+impl Sheet {
+    /// Both sheets where there is no block.
+    pub const NONE: [Sheet; 2] = [Sheet { inside: [0; 64], near: [255; 64], active: [0; 64], first: [0; 64] }, Sheet { inside: [255; 64], near: [0; 64], active: [0; 64], first: [0; 64] }];
 }
 
 type Values = [f32; NODES];
