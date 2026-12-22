@@ -160,6 +160,21 @@ describe("under weight", () => {
   });
 });
 
+test("spreads its volume over a grid", () => {
+  const { loose } = new Scene(0).fill(ball(0.2, 0.05, 1)), size = [9, 7, 8] as const, wide = 1.5, cell = 0.08;
+  // From x = -0.2 on, so that a part of the liquid lies beyond the grid.
+  const found = loose.spread([1 / cell, 0, 0, 0.2 / cell, 0, 1 / cell, 0, -0.8 / cell, 0, 0, 1 / cell, 0.3 / cell], size, wide, 2);
+  for (let c = 0; c < found.length; c++) {
+    const x = (c % 9) * cell - 0.2, y = (Math.floor(c / 9) % 7) * cell + 0.8, z = Math.floor(c / 63) * cell - 0.3;
+    let sum = 0;
+    for (let i = 0; i < loose.count; i++) {
+      const far = Math.hypot(loose.place[3 * i]! - x, loose.place[3 * i + 1]! - y, loose.place[3 * i + 2]! - z) / cell / wide;
+      if (far < 1) sum += 2 * loose.volume[i]! * (1 - far * far) ** 3;
+    }
+    expect(Math.abs(found[c]! - sum)).toBeLessThan(1e-6);
+  }
+});
+
 test("a snapshot brings everything back, and what is drawn with it", () => {
   const scene = new Scene(WEIGHT).fill(ball(0.2), 1).run(0.1), { loose } = scene;
   const shot = loose.save(), { count, pairs, total } = loose, place = loose.place.slice(0, 3 * count);

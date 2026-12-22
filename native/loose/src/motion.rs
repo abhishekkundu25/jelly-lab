@@ -28,6 +28,8 @@ const RELIEF: f32 = 0.1;
 const STICK: f32 = 1.5;
 /// The jelly behind a wall presses back about as much as the particle does itself.
 const BACK: f32 = 1.5;
+/// The part of the pull that is left without gravity.
+const WEIGHTLESS: f32 = 0.4;
 /// How fast a particle that got into a wall comes out of it, at most, by step.
 const OUT: f32 = 0.2 * GAP;
 /// Twice as fast as what falls from the top of the room. Only liquid between two pieces that hit each other gets there.
@@ -81,7 +83,7 @@ unsafe fn measure<const ANEW: bool>(w: &mut World) {
     unsafe {
         let lumps = lumps();
         // Small drops have to hold together against gravity. Without it, `tension` does most of the work.
-        let pull = PULL * if w.weight == 0.0 { 0.4 } else { 1.0 };
+        let pull = PULL * if w.weight == 0.0 { WEIGHTLESS } else { 1.0 };
         for i in 0..w.count {
             let m = at!(w.mass, i);
             let kind = &w.kinds[w.kind[i] as usize];
@@ -168,13 +170,15 @@ unsafe fn meet_walls(w: &mut World, h: f32, anew: bool) {
     unsafe {
         let lumps = lumps();
         let fall = V::new(0.0, -w.weight * h, 0.0);
+        // Walls that pull harder than the liquid itself does would draw all of it out along them.
+        let hold = if w.weight == 0.0 { WEIGHTLESS } else { 1.0 };
         for i in 0..w.count {
             let x = at!(w.x, i);
             let kind = &w.kinds[w.kind[i] as usize];
             let m = at!(w.mass, i);
             let v = at!(w.v, i) + fall;
             let mut solid = V::ZERO;
-            let mut hold = V::ZERO;
+            let mut grip = V::ZERO;
             let mut force = at!(w.force, i) + at!(w.round, i) * (m * kind.tension);
             for k in 0..WALLS {
                 let Wall { plane, speed } = at!(w.walls, i)[k];
@@ -188,19 +192,19 @@ unsafe fn meet_walls(w: &mut World, h: f32, anew: bool) {
                 let (along, across) = (along * kind.thick * STICK, across * kind.thick * STICK);
                 solid += with(n * slope, dense);
                 let slide = v - speed;
-                force += (n * (BACK * slope * at!(w.press, i) - pull * kind.tension - (across - along) * n.dot(slide)) - slide * along) * m;
+                force += (n * (BACK * slope * at!(w.press, i) - hold * pull * kind.tension - (across - along) * n.dot(slide)) - slide * along) * m;
                 at!(w.meets, i)[k] = V(core::arch::wasm32::f32x4(slope, along, across, 1.0));
-                hold += V::all(along) + n.by(n) * (across - along);
+                grip += V::all(along) + n.by(n) * (across - along);
             }
             let grad = at!(w.grad, i);
             at!(w.dense, i) = grad.w() + solid.w();
             at!(w.stiff, i) = 1.0 / ((grad + solid).dot(grad + solid * BACK).max(0.0) + at!(w.force, i).w() + 0.5 * SLOPE * SLOPE);
             at!(w.v, i) = v;
             at!(w.a, i) = with(force * h, 0.0);
-            let hold = hold * (h * m);
-            at!(w.alone, i) = (at!(w.alone, i) * h + hold + V::all(m)).over_one();
+            let grip = grip * (h * m);
+            at!(w.alone, i) = (at!(w.alone, i) * h + grip + V::all(m)).over_one();
             if anew {
-                lumps.add_own(i, m, hold);
+                lumps.add_own(i, m, grip);
             }
         }
         if anew {

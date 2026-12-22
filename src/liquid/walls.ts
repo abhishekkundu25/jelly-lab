@@ -11,7 +11,7 @@ export interface Solid {
   took: number;
   /** No part of it is farther from its middle. */
   readonly reach: number;
-  /** Whether liquid that comes into its pocket joins the level there. If not, it runs along the wall of the pocket. */
+  /** Whether liquid that comes into its pocket joins the level there, until it is full. If not, it runs along the wall of the pocket. */
   takes: boolean;
 }
 

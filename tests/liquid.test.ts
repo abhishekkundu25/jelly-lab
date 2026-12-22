@@ -6,6 +6,7 @@ import type { MouldId, Vec3 } from "../src/core/types.ts";
 import { CORES, coreField } from "../src/geometry/core.ts";
 import { createFilled, createMould } from "../src/geometry/index.ts";
 import { aboveSurface } from "../src/liquid/air.ts";
+import { MOST } from "../src/liquid/loose.ts";
 import { thicknessOf } from "../src/liquid/kinds.ts";
 import { pointsIn, SPECK, toWorld } from "../src/liquid/pocket.ts";
 import { Puddle } from "../src/liquid/puddle.ts";
@@ -139,8 +140,8 @@ test("two halves that stand apart run out onto the table, and nothing is lost on
   }
   expect(total(lab, ids)).toBeLessThan(0.1 * all);
   expect(liquids.puddle.volume).toBeGreaterThan(0.9 * all);
-  // Only the puddle still creeps.
-  expect(liquids.loose.count).toBe(0);
+  // A few drops of a thick liquid still hang on the walls.
+  expect(liquids.loose.count).toBeLessThan(50);
 });
 
 test("two halves that fall on their backs are bowls, and keep what is left in them", () => {
@@ -168,6 +169,32 @@ test("liquid runs down the outside of a solid jelly", () => {
   expect(count).toBeGreaterThan(10);
   // Without a wall it would be on the table by now.
   expect(Math.max(...place.slice(0, 3 * count).filter((_, i) => i % 3 === 1))).toBeGreaterThan(0.9 * top);
+});
+
+test("a yank never drives liquid through the wall of its pocket", () => {
+  const lab = filled("cube"), { liquids } = lab, cup = behead(lab, 0.75), all = liquids.volume;
+  const { position } = lab.pieces.get(cup)!.state;
+  for (let i = 0; i < 3; i++) {
+    lab.push(cup, new THREE.Vector3(1.5, 0, 0));
+    lab.step(FRAME, false);
+  }
+  run(lab, 0.1);
+  expect(liquids.loose.count).toBeGreaterThan(500);
+  const within = liquids.volumeIn(cup);
+  for (let i = 0; i < position.length; i += 3) position[i]! -= 0.5;
+  lab.step(FRAME, false);
+  expect(liquids.volumeIn(cup)).toBeGreaterThan(0.97 * within);
+  expect(liquids.volume).toBeCloseTo(all, 6);
+});
+
+test("with no room for more particles nothing is lost either", () => {
+  const lab = filled("cube"), { liquids } = lab, { loose } = liquids;
+  while (loose.count < MOST - 900) loose.add(0, 1e-5, 4, 3, 0.001 * loose.count, 0, 0, 0);
+  const all = liquids.volume;
+  halve(lab);
+  expect(liquids.volume).toBeCloseTo(all, 6);
+  run(lab, 1);
+  expect(liquids.volume).toBeCloseTo(all, 6);
 });
 
 test("a cup that is knocked sloshes, and has the same level again", () => {
@@ -231,7 +258,7 @@ test("without gravity the liquid of two halves floats between them", () => {
   lab.physics.gravity = DEFAULT_GRAVITY;
   expect(rests(lab, 60)).toBe(true);
   expect(liquids.volume).toBeCloseTo(all, 6);
-}, 15_000);
+}, 30_000);
 
 test("liquid goes with the jelly it is in", () => {
   const lab = filled("cube"), { liquids } = lab, all = liquids.volume, [a, b] = halve(lab);

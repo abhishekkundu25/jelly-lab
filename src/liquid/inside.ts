@@ -5,7 +5,7 @@ import type { Pocket, Pose } from "./pocket";
 import { aboveSurface, type Surface } from "./air";
 
 /** Edge of the cells, and how far the kernel of a particle reaches. */
-const CELL = 0.08, WIDE = 0.17;
+const CELL = 0.08, WIDE = 0.12;
 /** The integral of (1 - r²)³ over a ball of radius 1. */
 const KERNEL = 0.6383;
 /** Less of the kernel than this inside the pocket tells nothing about the liquid there. */
@@ -75,27 +75,14 @@ export class Inside {
   }
 
   /** Fills the grid with the particles in and near the pocket. Less than a `mix` of 1 blends it with what lies below the surface. */
-  fill({ count, place, volume }: Pick<Loose, "count" | "place" | "volume">, pose: Pose, reach: number, surface: Surface, mix: number): void {
-    const { share, room, from, size: [nx, ny, nz] } = this, { place: at, middle } = pose;
-    const [a, b, c, d, e, f, g, h, k] = pose.back.elements as [number, number, number, number, number, number, number, number, number];
-    share.fill(0);
-    const wide = WIDE / CELL, part = 1 / (KERNEL * WIDE ** 3), near = (reach + WIDE) ** 2;
-    for (let i = 0; i < count && mix > 0; i++) {
-      const u = place[3 * i]! - at.x, v = place[3 * i + 1]! - at.y, w = place[3 * i + 2]! - at.z;
-      if (u * u + v * v + w * w > near) continue;
-      const x = (a * u + d * v + g * w + middle.x - from.x) / CELL, y = (b * u + e * v + h * w + middle.y - from.y) / CELL, z = (c * u + f * v + k * w + middle.z - from.z) / CELL;
-      const x0 = Math.max(0, Math.ceil(x - wide)), x1 = Math.min(nx - 1, Math.floor(x + wide)), much = mix * part * volume[i]!;
-      for (let r = Math.max(0, Math.ceil(z - wide)); r <= Math.min(nz - 1, Math.floor(z + wide)); r++)
-        for (let q = Math.max(0, Math.ceil(y - wide)); q <= Math.min(ny - 1, Math.floor(y + wide)); q++) {
-          const line = wide * wide - (q - y) ** 2 - (r - z) ** 2;
-          if (line <= 0) continue;
-          for (let p = x0, n = x0 + nx * (q + ny * r); p <= x1; p++, n++) {
-            const left = (line - (p - x) ** 2) / (wide * wide);
-            if (left > 0) share[n]! += much * left * left * left;
-          }
-        }
-    }
-    for (let n = 0; n < share.length; n++) share[n]! *= room[n]!;
+  fill(loose: Loose, pose: Pose, surface: Surface, mix: number): void {
+    const { share, room, from, size } = this, { place, middle, back: { elements: m } } = pose;
+    const to = [0, 1, 2].flatMap((k) => {
+      const row = [m[k]!, m[k + 3]!, m[k + 6]!].map((a) => a / CELL);
+      return [...row, (middle.getComponent(k) - from.getComponent(k)) / CELL - row[0]! * place.x - row[1]! * place.y - row[2]! * place.z];
+    });
+    const found = loose.spread(to, size, WIDE / CELL, mix / (KERNEL * WIDE ** 3));
+    for (let n = 0; n < share.length; n++) share[n] = found[n]! * room[n]!;
     this.before.set(share);
     this.finish(pose, surface, 1 - mix);
   }

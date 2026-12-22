@@ -38,6 +38,18 @@ export function pointsIn(mould: MouldId): Float32Array {
   return packed;
 }
 
+/** Tells whether a point at rest lies in the pocket of a mould, for most points without the whole formula. */
+export function pocketTest(mould: MouldId): (x: number, y: number, z: number) => boolean {
+  const blobs = CORES[mould], field = coreField(blobs);
+  return (x, y, z) => {
+    for (const { at, radii, major } of blobs) {
+      const u = (x - at[0]) / radii[0], v = (y - at[1]) / radii[1], w = (z - at[2]) / radii[2];
+      if (!major && u * u + v * v + w * w < 1) return true;
+    }
+    return field(x, y, z) < 0;
+  };
+}
+
 /** Points on a plane, given at rest, where it goes through the pocket. */
 export function pointsOn(mould: MouldId, origin: THREE.Vector3, normal: THREE.Vector3): Float32Array {
   const field = coreField(CORES[mould]), found: number[] = [];
@@ -128,6 +140,9 @@ export interface Pocket {
   volume: number;
   readonly air: Air;
 }
+
+/** The most liquid that a pocket takes in. */
+export const roomIn = ({ points }: Pocket): number => (0.97 * SPECK * points.length) / 3;
 
 /** The cubes of the lattice that a body fills, which tells to which piece a point belongs. */
 export function cubesOf({ shape: { lattice } }: Pick<BodyState, "shape">): Set<number> {

@@ -21,12 +21,24 @@ pub struct Block {
     pub wall: u32,
     /// The rows of nodes that any kernel reaches.
     rows: u64,
-    /// For each row of nodes, which are in the liquid.
+    /// The free surface of the liquid, and where it ends at walls.
+    pub sheets: [Sheet; 2],
+}
+
+/// A surface in a block, by rows of eight.
+#[derive(Clone, Copy)]
+pub struct Sheet {
+    /// The nodes on the inner side of it, and those near enough to the inner side of the other one to matter.
     pub inside: [u8; 64],
-    /// For each row of cells, which have a vertex, which of them have a second one for the wall, and the first vertex.
+    pub near: [u8; 64],
+    /// The cells that have a vertex, and the number of the first of those.
     pub active: [u8; 64],
-    pub twin: [u8; 64],
     pub first: [u32; 64],
+}
+
+impl Sheet {
+    /// Both sheets where there is no block.
+    pub const NONE: [Sheet; 2] = [Sheet { inside: [0; 64], near: [255; 64], active: [0; 64], first: [0; 64] }, Sheet { inside: [255; 64], near: [0; 64], active: [0; 64], first: [0; 64] }];
 }
 
 type Values = [f32; NODES];
@@ -44,7 +56,7 @@ pub struct Grid {
 
 /// The spline and its second derivative at some distances from its middle.
 #[inline(always)]
-fn spline(off: F) -> (F, F) {
+pub fn spline(off: F) -> (F, F) {
     let (zero, one, two, four) = (F::all(0.0), F::all(1.0), F::all(2.0), F::all(4.0));
     let far = off.max(zero - off);
     let (a, b) = ((two - far).max(zero), (one - far).max(zero));
@@ -103,8 +115,8 @@ impl Spot<'_> {
 
 impl Grid {
     pub unsafe fn new(room: &mut Room, most: usize) -> Grid {
-        // One more block takes what has no place.
-        unsafe { Grid { map: room.take(WIDE * HIGH * WIDE), blocks: room.take(most + 1), values: room.take(most + 1), raw: room.take(most + 1), count: 0, most } }
+        // There are two more blocks: one that stays empty, and one that takes what has no place.
+        unsafe { Grid { map: room.take(WIDE * HIGH * WIDE), blocks: room.take(most + 2), values: room.take(most + 2), raw: room.take(most + 2), count: 0, most } }
     }
 
     #[inline(always)]
@@ -117,16 +129,16 @@ impl Grid {
         unsafe { (*self.map.add(Self::slot(at)) as usize).checked_sub(1) }
     }
 
-    /// The block at a place, a new one if need be. The extra one if there is no room, or another is there from far away.
+    /// The block at a place, a new one if need be. The last one if there is no room, or another is there from far away.
     #[inline(always)]
     unsafe fn block(&mut self, at: [i32; 3]) -> usize {
         unsafe {
             if let Some(known) = self.find(at) {
                 let there = (*self.blocks.add(known)).at;
-                return if there[0] == at[0] && there[1] == at[1] && there[2] == at[2] { known } else { self.most };
+                return if there[0] == at[0] && there[1] == at[1] && there[2] == at[2] { known } else { self.most + 1 };
             }
             if self.count == self.most {
-                return self.most;
+                return self.most + 1;
             }
             let new = self.count;
             self.count += 1;
@@ -145,8 +157,6 @@ impl Grid {
                 *self.map.add(Self::slot((*self.blocks.add(i)).at)) = 0;
             }
             self.count = 0;
-            core::ptr::write_bytes(self.raw.add(self.most), 0, 1);
-            core::ptr::write_bytes(self.values.add(self.most), 0, 1);
         }
     }
 
@@ -230,7 +240,7 @@ impl Grid {
         }
     }
 
-    /// The numbers of the blocks before and after one along an axis. The extra block is empty where there is none.
+    /// The numbers of the blocks before and after one along an axis. The empty one where there is none.
     unsafe fn beside(&self, block: usize, axis: usize) -> [usize; 2] {
         unsafe {
             [-1, 1].map(|step| {

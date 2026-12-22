@@ -12,6 +12,7 @@ mod lumps;
 mod motion;
 mod pairs;
 mod rest;
+mod spread;
 mod tension;
 mod thread;
 mod turn;
@@ -42,7 +43,7 @@ macro_rules! addresses {
         }
     )* };
 }
-addresses!(place, speed, volume, kind, wall, floor, pair, close, dry, kinds, solids, sides, taken, moulds);
+addresses!(place, speed, volume, kind, wall, floor, pair, close, dry, kinds, solids, sides, taken, moulds, form, shares);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mould_size() -> usize {
@@ -196,6 +197,13 @@ fn stay_in_room(w: &mut World, dt: f32) {
         };
         w.v[i] += V::new(turn(x.x(), v.x(), -ROOM, ROOM), turn(x.y(), v.y(), 0.0, ROOF), turn(x.z(), v.z(), -ROOM, ROOM)) * dt;
     }
+}
+
+/// Fills `shares` from the first `count` particles, as `form` says.
+#[unsafe(no_mangle)]
+pub extern "C" fn spread(count: usize) {
+    world().count = count;
+    spread::spread(world());
 }
 
 #[unsafe(no_mangle)]
