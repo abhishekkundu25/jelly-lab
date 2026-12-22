@@ -1,9 +1,10 @@
-// Usage: node bench/render.mjs <shots|time|passes> [scene ...] [--quality high,medium,low] [--at <revision>] [--rounds 3] [--small] [--save] [--out folder]
+// Usage: node bench/render.mjs <shots|time|passes> [scene ...] [--quality high,medium,low] [--at <revision>] [--from <folder>] [--rounds 3] [--small] [--save] [--refresh] [--out folder]
 // shots   compares pictures with those of the reference, and writes the pictures and the differences to .shots/render.
 //         --small compares with the smaller pictures in bench/render/reference, and --save replaces those.
+//         Pictures of the reference are kept in .builds. --refresh makes them again, after a change of the scenes.
 // time    milliseconds per frame, on the GPU and on the CPU, of the working tree and of the reference in turn.
 // passes  GPU time of every pass.
-// --at    draws with the renderer of that revision instead of the working tree.
+// --at    draws with the renderer of that revision instead of the one in src. --from takes it from another folder.
 import { execFileSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -36,9 +37,11 @@ const has = (name) => {
 };
 const qualities = option("quality", "high").split(",");
 const revision = option("at", null);
+const draft = option("from", null);
 const rounds = +option("rounds", 3);
 const out = resolve(option("out", join(root, ".shots/render")));
 const save = has("save");
+const refresh = has("refresh");
 const small = has("small") || save;
 const scenes = rest.length ? rest : ALL;
 const folder = join(root, ".builds/rendering");
@@ -48,9 +51,8 @@ const images = small ? join(root, "bench/render/reference") : join(folder, `pict
 async function bundle(at) {
   const name = at ?? "work";
   const outDir = join(folder, name);
-  let src = join(root, "src");
+  let src = at ? null : resolve(draft ?? join(root, "src"));
   if (at) {
-    if (existsSync(join(outDir, "bench/render/page.html"))) return outDir;
     const source = join(folder, `source-${at}`);
     mkdirSync(source, { recursive: true });
     execFileSync("tar", ["-x", "-C", source], { input: execFileSync("git", ["-C", root, "archive", at, "src"], { maxBuffer: 1e9 }) });
@@ -122,7 +124,7 @@ if (mode === "shots") {
   for (const quality of qualities)
     for (const scene of scenes) {
       const file = `${scene}-${quality}.png`;
-      if (!small && !existsSync(join(images, file))) writeFileSync(join(images, file), encode(await shoot(nameOf(reference), scene, quality)));
+      if (!small && (refresh || !existsSync(join(images, file)))) writeFileSync(join(images, file), encode(await shoot(nameOf(reference), scene, quality)));
       const picture = await shoot(nameOf(work), scene, quality);
       writeFileSync(join(save ? images : out, file), encode(picture));
       if (save) continue;

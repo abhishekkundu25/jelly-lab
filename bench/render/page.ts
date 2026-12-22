@@ -11,10 +11,19 @@ const query = new URLSearchParams(location.search);
 const canvas = document.querySelector("canvas")!;
 
 let state = 1;
-/** Crumbs take their paths from Math.random. */
+/**
+ * Crumbs and painted textures take their numbers from Math.random, but so does three.js for its ids. The seed
+ * is set again before every use, or one more material would change the grain of the steel.
+ */
 Math.random = () => {
   state = (Math.imul(state, 48271) >>> 0) % 0x7fffffff;
   return state / 0x7fffffff;
+};
+
+const createElement = document.createElement.bind(document);
+document.createElement = (tag: string) => {
+  state = 1;
+  return createElement(tag);
 };
 
 install();
@@ -62,6 +71,7 @@ scene.actors.forEach(({ shape, flavour }, i) => {
   deform(i, 0);
   stage.addBody(i, shape, surfaces[i]!, FLAVOURS[flavour]!);
 });
+state = 1;
 if (scene.splash) stage.splash([0, 0.5, 0], [0, 1, 0.3], scene.splash, FLAVOURS[0]!);
 
 const moves = scene.actors.some(({ nodes }) => nodes.length > 1);
