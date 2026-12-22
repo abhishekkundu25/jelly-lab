@@ -51,8 +51,7 @@ pub struct Lists {
 pub struct Skin {
     pub lists: Lists,
     pub most_vertices: usize,
-    /// Room for the directions of all vertices, twice.
-    pub ways: [*mut lane::F; 2],
+    pub work: net::Work,
     /// Edge of a cell.
     pub cell: f32,
     pub count: usize,
@@ -102,7 +101,7 @@ pub unsafe extern "C" fn make(particles: usize, vertices: usize, blocks: usize) 
         l.normal = room.take(vertices + 4);
         l.code = room.take(vertices);
         l.index = room.take(6 * vertices);
-        skin.ways = [room.take(vertices + 4), room.take(vertices + 4)];
+        skin.work = net::Work { ways: [room.take(vertices), room.take(vertices)], kept: room.take(vertices), quads: room.take(3 * vertices) };
         skin.most_vertices = vertices;
         skin.near = weigh::Near::new(&mut room, particles);
         skin.groups = field::Groups::new(&mut room, particles);
@@ -145,7 +144,7 @@ pub unsafe extern "C" fn wrap(cell: f32, off: f32) {
         skin.near.sort(&skin.lists, skin.count, cell);
         field::spread(skin, off / cell);
         net::net(skin);
-        balls::draw(skin);
+        balls::draw(skin, off);
         net::paint(skin);
     }
 }

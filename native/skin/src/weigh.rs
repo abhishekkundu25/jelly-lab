@@ -1,15 +1,17 @@
 //! Which particles are drops by themselves, and how heavy the others have to be.
 
-use crate::lane::F;
+use crate::lane::{F, cbrt};
 use crate::{Lists, Room};
 
 /// Cells for places, along each axis. The same ones come again and again, which only costs time.
 const X: usize = 32;
 const Y: usize = 16;
 const CELLS: usize = X * Y * X;
-/// How far away the next particle must be from a drop that is drawn as a ball, in cells of the field. The two could not
-/// touch within that.
-const APART: f32 = 4.5;
+/// The edge of one, in cells of the field.
+const SIZE: f32 = 2.2;
+/// Drops that are farther than this from all other particles are drawn as balls, in cells of the field. The two do not
+/// touch yet, but nearer ones soon will.
+const APART: f32 = 3.1;
 /// Below this sum there is less than a whole particle.
 const FAINT: f32 = 0.11;
 /// The field in the middle of the thinnest sheet. It is one half at the surface.
@@ -36,7 +38,7 @@ impl Near {
     /// `cell` is the edge of a cell of the field.
     pub unsafe fn sort(&mut self, lists: &Lists, count: usize, cell: f32) {
         unsafe {
-            self.size = 0.5 * APART * cell;
+            self.size = SIZE * cell;
             core::ptr::write_bytes(self.first, 0, CELLS);
             for i in 0..count {
                 if *lists.volume.add(i) > 0.0 {
@@ -80,9 +82,9 @@ impl Near {
     /// Whether a particle touches nothing.
     pub unsafe fn alone(&self, lists: &Lists, i: usize) -> bool {
         unsafe {
-            let (at, least) = (*lists.place.add(i), 4.0 * self.size * self.size);
+            let (at, least) = (*lists.place.add(i), APART / SIZE * self.size);
             // Most have others very close.
-            [2, 5].into_iter().all(|wide| self.all(lists, at, wide, |j, far| j == i || far >= least))
+            [2, 4].into_iter().all(|wide| self.all(lists, at, wide, |j, far| j == i || far >= least * least))
         }
     }
 
@@ -116,13 +118,19 @@ pub fn open_part(u: F) -> F {
 /// The weight of a particle. `sum` is how much of the space around it has liquid, and `flat` tells how that lies: it is
 /// about 0 for a lone drop, 1 in a thread, 2 in a sheet and 3 deep inside. In a drop, a thread or a sheet the field at
 /// the true surface is below one half by an amount that hardly depends on anything but these two. The polynomial was
-/// fitted to balls, cylinders and slabs of all sizes, see tests/skin.test.ts.
-pub fn weight(sum: f32, flat: f32) -> f32 {
+/// fitted to balls, cylinders and slabs of all sizes, see tests/skin.test.ts. `open` is the part of the space around it
+/// that no wall takes, which is not counted in `sum`.
+pub fn weight(sum: f32, flat: f32, open: f32) -> f32 {
     let (a, b) = (sum.clamp(FAINT, 1.0), flat.clamp(0.0, 3.1));
     let top = 0.2998 + b * (0.5671 + b * (-0.5731 + b * 0.1629))
         + a * (0.615 + b * (0.2789 - b * 0.322) + a * (1.4913 - b * 0.3279 + a * 0.7044));
-    // Thin sheets are a little thicker than they should be, or uneven particles would tear holes into them. A drop that
-    // shrinks does so until nothing is left.
-    let top = 0.5 + (top.max(THINNEST) - 0.5) * (sum / FAINT).min(1.0);
+    // Thin sheets are a little thicker than they should be, or uneven particles would tear holes into them.
+    let mut top = top.max(THINNEST);
+    if sum < FAINT {
+        // A drop that shrinks does so until nothing is left. At a wall the field grows, so it has to begin lower.
+        let rest = cbrt(sum / FAINT);
+        let area = rest * rest;
+        top = (0.5 + (top - 0.5) * area) * (1.0 - (1.0 - open * open) * (1.0 - area));
+    }
     top / sum.clamp(1e-6, 1.0)
 }
