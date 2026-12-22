@@ -46,7 +46,9 @@ float meetPuddle(vec3 eye, vec3 dir) {
       float gap = eye.y + dir.y * middle - heightAt(eye.xz + dir.xz * middle);
       if (gap > 0.0) low = middle, above = gap; else high = middle, below = gap;
     }
-    return mix(low, high, above / (above - below));
+    // The last step can start a hair below the surface. Unclamped it could then end far under the table, where liquid
+    // of a negative depth would let through endless light.
+    return mix(low, high, clamp(above / max(above - below, 1e-6), 0.0, 1.0));
   }
   return -1.0;
 }
