@@ -15,6 +15,8 @@ const PULL = 300;
 const SOFTNESS = 0.3;
 /** Pieces above the second volume feel only this share of it, so they keep their feet while they are eaten. */
 const HEAVY = 0.3, LIGHT_VOLUME = 0.5, HEAVY_VOLUME = 1.4;
+/** Jelly within this distance that flies past the hole is slowed down at this rate, or it would leave the table. */
+const LEASH = 3, BRAKE = 5;
 /** The pull surges about as fast as jelly sways, so that even far jelly is rocked. */
 const SURGE = 0.5, SURGE_RATE = 19;
 /**
@@ -22,6 +24,10 @@ const SURGE = 0.5, SURGE_RATE = 19;
  * faster, until it rips off. The rest snaps back and has a moment before the next pinch.
  */
 const TIDE = 1.75, PINCH = 0.4;
+/** Once the hole has tasted jelly its reach grows, by this much per second and in all, to finish the leftovers. */
+const APPETITE = 0.3, MOST_APPETITE = 0.7;
+/** Morsels faster than this come by themselves. Slower ones stick to the table and are pinched too. */
+const STUCK_SPEED = 1;
 const STRAND_SPEED = 2.5, STRAND_HASTE = 9;
 const LONGEST_STRAND = 0.9;
 const RECOIL = 0.28;
@@ -38,6 +44,8 @@ const CAPTURE = 0.85;
 const FALL = 1.1, TURN = 3.2, FASTEST_TURN = 15;
 /** Seconds until a captured morsel falls at full speed. */
 const YIELD_TIME = 0.15;
+/** Morsels fall this much faster while the hole closes, to be gone in time. */
+const LAST_CALL = 4;
 /** The axis that falling jelly circles. */
 const AXIS = new THREE.Vector3(0.25, 0.92, 0.3).normalize();
 /** A morsel is gone when all of it is this close to the middle. */
@@ -67,6 +75,8 @@ export function createHole({ lab, view, stage, audio }: Bench): Gadget {
   let strength = 0;
   let feeding = 0;
   let recoil = 0;
+  let fed = false;
+  let appetite = 0;
   let time = 0;
   let strand: Strand | null = null;
   /** Captured morsels and the seconds since. */
@@ -76,6 +86,11 @@ export function createHole({ lab, view, stage, audio }: Bench): Gadget {
   function draw({ state }: Piece, dt: number): void {
     const { position: x, velocity: v } = state;
     const share = 1 - (1 - HEAVY) * smooth(state.shape.volume, LIGHT_VOLUME, HEAVY_VOLUME);
+    const away = lab.centre(state.id).sub(centre);
+    if (away.length() < LEASH) {
+      const escape = away.normalize().dot(lab.velocity(state.id));
+      if (escape > 0) lab.push(state.id, away.multiplyScalar(-escape * strength * (1 - Math.exp(-BRAKE * dt))));
+    }
     const surge = 1 + SURGE * Math.sin(SURGE_RATE * time) * Math.sin(0.13 * SURGE_RATE * time);
     for (let i = 0; i < x.length; i += 3) {
       const dx = centre.x - x[i]!, dy = centre.y - x[i + 1]!, dz = centre.z - x[i + 2]!;
@@ -89,11 +104,12 @@ export function createHole({ lab, view, stage, audio }: Bench): Gadget {
 
   /** Takes hold of the jelly nearest to the hole. */
   function pinch(): void {
-    let nearest = TIDE * strength;
+    let nearest = (TIDE + appetite) * strength;
     let id = -1;
     const at = new THREE.Vector3(), point = new THREE.Vector3();
     for (const [other, { surface: { position: p }, state }] of lab.pieces) {
-      if (falling.has(other) || state.shape.volume <= MORSEL) continue;
+      if (falling.has(other)) continue;
+      if (state.shape.volume <= MORSEL && lab.velocity(other).length() > STUCK_SPEED) continue;
       for (let i = 0; i < p.length; i += 12) {
         const distance = point.fromArray(p, i).distanceTo(centre);
         if (distance >= nearest) continue;
@@ -112,7 +128,7 @@ export function createHole({ lab, view, stage, audio }: Bench): Gadget {
     lab.physics.moveGrab(one.grab, vec3(one.at));
     if (left > 0.1 && one.age < LONGEST_STRAND) return;
     const piece = lab.pieces.get(one.id);
-    if (piece) rip(piece);
+    if (piece && piece.state.shape.volume > MORSEL) rip(piece);
     letGo();
     recoil = RECOIL;
   }
@@ -166,6 +182,7 @@ export function createHole({ lab, view, stage, audio }: Bench): Gadget {
 
   function swallow(piece: Piece): void {
     lab.remove(piece.state.id);
+    fed = true;
     feeding = Math.min(1, feeding + 0.35 + 2 * piece.state.shape.volume);
     audio.gulp(Math.min(1, 3 * piece.state.shape.volume), view.pan(centre));
   }
@@ -222,15 +239,20 @@ export function createHole({ lab, view, stage, audio }: Bench): Gadget {
       if (open > 0) lab.warp = warp;
       else if (lab.warp === warp) lab.warp = null;
       if (lab.rewinding || open === 0) {
+        fed = false;
+        appetite = 0;
+        // Out of physics, what has not arrived yet would hang in the air for good.
+        if (!lab.rewinding) for (const id of falling.keys()) lab.remove(id);
         falling.clear();
         letGo();
       }
       if (dt === 0 || open === 0) return;
       time += dt;
       recoil -= dt;
+      if (fed) appetite = Math.min(MOST_APPETITE, appetite + APPETITE * dt);
       for (const [id, age] of falling) {
         const piece = lab.pieces.get(id);
-        if (piece && fall(piece, age + dt, dt)) falling.set(id, age + dt);
+        if (piece && fall(piece, age + dt, on ? dt : LAST_CALL * dt)) falling.set(id, age + dt);
         else {
           falling.delete(id);
           if (piece) swallow(piece);
@@ -238,11 +260,12 @@ export function createHole({ lab, view, stage, audio }: Bench): Gadget {
       }
       for (const [id, piece] of lab.pieces) {
         if (falling.has(id)) continue;
-        if (piece.state.shape.volume <= MORSEL && lab.centre(id).distanceTo(centre) < CAPTURE * strength) {
+        if (on && piece.state.shape.volume <= MORSEL && lab.centre(id).distanceTo(centre) < CAPTURE * strength) {
           lab.detach(id);
           falling.set(id, 0);
         } else draw(piece, dt);
       }
+      if (!on) letGo();
       if (strand) stretch(strand, dt);
       else if (recoil <= 0 && strength > 0.8 && on) pinch();
     },

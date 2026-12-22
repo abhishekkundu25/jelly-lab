@@ -52,6 +52,8 @@ class World implements Physics {
   gravity = DEFAULT_GRAVITY;
   tools: readonly ToolCollider[] = [];
 
+  private lastTools: readonly ToolCollider[] = [];
+
   private readonly pool = new Pool();
   private readonly contacts = new Contacts(this.pool);
   private readonly welds = new Welds();
@@ -229,6 +231,7 @@ class World implements Physics {
     const settings = `${this.gravity} ${this.material.firmness} ${this.material.damping}`;
     if (settings !== this.lastSettings) for (const body of this.list) body.wake();
     this.lastSettings = settings;
+    this.findStanding();
     this.contacts.sticky = this.gravity > 0;
     stiffnessOf(this.material, this.stiffness);
     const heard = this.contacts.impacts.length;
@@ -271,6 +274,18 @@ class World implements Physics {
         pushed = true;
       }
       if (pushed) this.wakeAround(body);
+    }
+  }
+
+  private findStanding(): void {
+    const { contacts } = this;
+    const before = contacts.standing;
+    contacts.standing = new Set(this.tools.filter((tool) => this.lastTools.includes(tool) && tool.velocity.every((v) => v === 0)));
+    this.lastTools = this.tools;
+    for (const tool of before) {
+      if (contacts.standing.has(tool)) continue;
+      for (const body of this.list) body.wake();
+      return;
     }
   }
 
