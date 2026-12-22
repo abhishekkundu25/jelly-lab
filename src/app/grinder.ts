@@ -164,6 +164,7 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
   /** Leaves a slab to the rollers alone. */
   function take({ state: { id } }: Piece): void {
     if (hold?.id === id) letGo();
+    lab.burst(id, 1, 0.4);
     lab.detach(id);
     sinking.add(id);
     idle = 0;

@@ -1,6 +1,6 @@
 import { makeSound } from "../audio/larder.ts";
 import type { BodyShape, BodyState, CutPlane, CutResult, DeformedSurface } from "../core/types.ts";
-import { createHollow, createMould, cutBody, deformSurface } from "../geometry/index.ts";
+import { createMould, cutBody, deformSurface } from "../geometry/index.ts";
 import { derive } from "../physics/derive.ts";
 import { createPhysics, SUBSTEP } from "../physics/index.ts";
 import type { Order, Report, ShapeKey } from "./messages.ts";
@@ -161,9 +161,9 @@ export class Helper {
     return result;
   }
 
-  private mould({ mould, hollow }: Of<"mould">): void {
-    const shape = hollow ? createHollow(mould) : createMould(mould);
-    this.post({ kind: "mould", mould, hollow, shape, key: this.add(shape), derived: derive(shape) }, []);
+  private mould({ mould }: Of<"mould">): void {
+    const shape = createMould(mould);
+    this.post({ kind: "mould", mould, shape, key: this.add(shape), derived: derive(shape) }, []);
   }
 
   private add(shape: BodyShape): ShapeKey {

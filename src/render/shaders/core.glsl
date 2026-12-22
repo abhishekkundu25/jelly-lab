@@ -1,19 +1,14 @@
 // The pocket of liquid in a jelly that nothing has cut, see geometry/core.ts. It is a formula in the space of the jelly
 // at rest, so it costs no triangles and moves with whatever the jelly does.
-#define BLOBS 3
 const float MELT = 0.1;
-uniform vec4 uBlobAt[CORES * BLOBS]; // w: radius of a ring around the vertical
-uniform vec3 uBlobRadii[CORES * BLOBS]; // zero where there is no blob
-uniform mat3 uToRest[CORES]; // turns directions in the world into those at rest
-uniform vec4 uLevel[CORES]; // the liquid is where dot(xyz, rest) < w
-uniform int uLiquid[CORES];
 
 float coreAt(int core, vec3 rest) {
   float d = 1e3;
-  for (int i = core * BLOBS; i < (core + 1) * BLOBS; i++) {
-    vec3 radii = uBlobRadii[i];
+  int form = FORM(core);
+  for (int i = 0; i < BLOBS; i++) {
+    vec3 radii = uForms[2 * form + 1][i].xyz;
     if (radii.x == 0.0) break;
-    vec4 at = uBlobAt[i];
+    vec4 at = uForms[2 * form][i];
     vec3 p = rest - at.xyz;
     if (at.w > 0.0) p = vec3(length(p.xz) - at.w, p.y, 0.0);
     p /= radii;
@@ -41,13 +36,18 @@ Pocket meetCore(int core, vec3 a, vec3 b, float len) {
   float reach = length(b - a);
   if (reach < 1e-3) return none;
   vec3 dir = (b - a) / reach;
-  float t = 0.0, d = 1.0;
-  for (int i = 0; i < 16 && t < reach; i++) {
+  // Most rays through a small piece do not even come near.
+  vec4 ball = BALL(FORM(core));
+  vec3 off = a - ball.xyz;
+  float along = dot(off, dir), inside = along * along - dot(off, off) + ball.w * ball.w;
+  if (inside <= 0.0) return none;
+  float t = max(-along - sqrt(inside), 0.0), gone = min(sqrt(inside) - along, reach), d = 1.0;
+  for (int i = 0; i < 16 && t < gone; i++) {
     d = coreAt(core, a + dir * t);
     if (d < 0.002) break;
     t += max(0.95 * d, 0.006);
   }
-  if (t >= reach || d > 0.02) return none;
+  if (t >= gone || d > 0.02) return none;
   float enter = t;
   t += 0.02;
   for (int i = 0; i < 14 && t < reach; i++) {
@@ -56,7 +56,7 @@ Pocket meetCore(int core, vec3 a, vec3 b, float len) {
     t += max(-0.95 * d, 0.006);
   }
   float leave = min(t, reach);
-  vec4 level = uLevel[core];
+  vec4 level = LEVEL(core);
   float over = dot(level.xyz, a + dir * enter) - level.w, climb = dot(level.xyz, dir);
   float meets = abs(climb) > 1e-5 ? enter - over / climb : 1e3;
   float from = over > 0.0 && meets < enter ? leave : over > 0.0 ? min(meets, leave) : enter;
@@ -69,5 +69,43 @@ Pocket meetCore(int core, vec3 a, vec3 b, float len) {
 vec3 coreNormal(int core, vec3 rest) {
   const vec2 e = vec2(0.01, -0.01);
   vec3 g = e.xyy * coreAt(core, rest + e.xyy) + e.yyx * coreAt(core, rest + e.yyx) + e.yxy * coreAt(core, rest + e.yxy) + e.xxx * coreAt(core, rest + e.xxx);
-  return normalize(g * uToRest[core]);
+  return normalize(g * TO_REST(core));
+}
+
+// What shows through the open side of a pocket: its wall or the liquid.
+struct Opening {
+  bool met;
+  bool through; // the ray leaves on the other side without meeting anything
+  float way; // from the cut on, in the world
+  vec3 rest;
+  vec3 normal; // towards the eye
+};
+
+// `along` is the way of the ray at rest for one unit in the world, `room` how far the piece reaches.
+Opening lookInto(int core, vec3 rest, vec3 along, float room) {
+  Opening opening = Opening(false, false, 0.0, rest, vec3(0.0));
+  if (coreAt(core, rest) > -0.004) return opening;
+  float speed = length(along), reach = room * speed;
+  vec3 dir = along / speed;
+  vec4 level = LEVEL(core);
+  float over = dot(level.xyz, rest) - level.w, climb = dot(level.xyz, dir);
+  if (over <= 0.0) return opening; // liquid stands right behind the cut, which shows like a face of it
+  float down = climb < -1e-5 ? -over / climb : 1e3, t = 0.0;
+  for (int i = 0; i < 24 && t < reach && t < down; i++) {
+    float d = coreAt(core, rest + dir * t);
+    if (d > -0.002) break;
+    t += max(-0.95 * d, 0.006);
+  }
+  opening.met = true;
+  if (min(t, down) > reach) {
+    opening.through = true;
+    return opening;
+  }
+  if (down < t) {
+    opening.normal = normalize(level.xyz * TO_REST(core));
+    t = down;
+  } else opening.normal = -coreNormal(core, rest + dir * t);
+  opening.way = t / speed;
+  opening.rest = rest + dir * (t + 0.008);
+  return opening;
 }

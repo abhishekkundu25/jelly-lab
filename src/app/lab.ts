@@ -3,7 +3,8 @@ import type { Audio } from "../audio";
 import type { BodyShape, BodyState, CutPlane, DeformedSurface, MouldId, TearEvent, Vec3 } from "../core/types";
 import { createFilled, createMould, cutBody, deformSurface } from "../geometry";
 import { createPhysics, SUBSTEP } from "../physics";
-import type { Flavour, Stage } from "../render";
+import { Liquids } from "../liquid";
+import { LIQUIDS, type Flavour, type Stage } from "../render";
 import { openLine, Partner } from "../worker/partner";
 import { Beat } from "./beat";
 import { Timeline } from "./timeline";
@@ -15,7 +16,7 @@ export interface Piece {
   /** Which whole jelly it came from. */
   readonly jelly: number;
   flavour: Flavour;
-  /** The liquid inside, until something opens the jelly. */
+  /** The liquid in the pocket that it is part of. It can have run out. */
   readonly filling: Flavour | null;
   /** Whether that whole jelly had liquid inside. */
   readonly clear: boolean;
@@ -71,6 +72,7 @@ export class Lab {
   resets = 0;
   /** The liquid inside new jellies, or null for solid ones. */
   private liquid: Flavour | null = null;
+  readonly liquids = new Liquids(LIQUIDS.map(({ id }) => id));
   private readonly timeline = new Timeline();
   /** The moment on show while time runs backwards, else null. */
   private moment: number | null = null;
@@ -83,11 +85,13 @@ export class Lab {
   /** Substeps of it. */
   private lastCount = 0;
   private jellies = 0;
-  /** Whether the worker has been told to make the shells of filled jellies. */
-  private hollows = false;
+  /** The state of the liquid when it was last recorded. */
+  private recorded = 0;
 
   constructor(private readonly stage: Stage, private readonly audio: Audio, private readonly view: View) {
     this.warmUp();
+    stage.setLiquids(this.liquids);
+    this.liquids.onGush = (at, strength) => audio.gush(strength, view.pan(at));
     this.partner.prepareMoulds(MOULDS);
     this.partner.supply(audio.larder);
     this.partner.onImpacts = (impacts, steps) => {
@@ -116,8 +120,6 @@ export class Lab {
 
   /** Fills all jellies that come from now on. */
   fill(liquid: Flavour | null): void {
-    if (liquid && !this.hollows) this.partner.prepareMoulds(MOULDS, true);
-    this.hollows ||= liquid !== null;
     this.liquid = liquid;
   }
 
@@ -129,6 +131,7 @@ export class Lab {
     for (const id of [...this.pieces.keys()]) this.stage.removeBody(id);
     this.pieces.clear();
     this.physics.clear();
+    this.liquids.clear();
     this.fronts.length = 0;
     this.torn = [];
     this.stage.clearDebris();
@@ -153,6 +156,7 @@ export class Lab {
   private spawn(mould: MouldId, flavour: Flavour, offset: Vec3): void {
     const { liquid } = this;
     const state = this.physics.addBody(liquid ? createFilled(mould) : createMould(mould), offset);
+    if (liquid) this.liquids.fill(state, mould, liquid.id);
     this.show(state, { jelly: this.jellies++, flavour, filling: liquid, clear: liquid !== null, mould, size: 1 });
   }
 
@@ -160,8 +164,9 @@ export class Lab {
     for (const [id, piece] of [...this.pieces]) if (piece.jelly === jelly) this.remove(id);
   }
 
-  /** Takes a piece out of the world. Rewinding brings it back. */
+  /** Takes a piece out of the world, with the liquid in it. Rewinding brings it back. */
   remove(id: number): void {
+    this.liquids.remove(id);
     this.physics.removeBody(id);
     this.stage.removeBody(id);
     this.pieces.delete(id);
@@ -198,47 +203,32 @@ export class Lab {
     }
   }
 
-  /**
-   * Lets the liquid out of a filled jelly and leaves its shell, a piece of its own. Any other piece is returned as it is.
-   * Tools call it as soon as they know that they will cut, so that the worker can cut the shell ahead. `force` 1 is a cut.
-   */
-  open(id: number, force = 1): Piece | undefined {
-    const piece = this.pieces.get(id);
-    const core = piece?.state.shape.core;
-    if (!core || !piece.filling) return piece;
-    const { min, max } = new THREE.Box3().setFromArray(piece.surface.position);
-    const middle = this.centre(id);
-    const [state] = this.physics.splitBody(id, { pieces: [{ shape: core.hollow, sourceNode: core.sourceNode, side: 1 }], welds: [] }, false);
-    this.stage.removeBody(id);
-    this.pieces.delete(id);
-    this.stage.spill(vec3(middle), 0.25 * (max.x - min.x + max.z - min.z), force, piece.filling);
-    this.audio.gush(Math.min(1, force), this.view.pan(middle));
-    return state && this.show(state, { ...piece, filling: null });
+  /** Throws a share of the liquid in a piece out of it. Force 1 is a gentle blow. */
+  burst(id: number, share: number, force: number): void {
+    this.liquids.burst(id, share, force);
   }
 
   /** Replaces a piece by the parts on both sides of the plane. Returns [] when there is nothing to cut. */
   cut(id: number, plane: CutPlane, welded: boolean): Piece[] {
-    let source = this.pieces.get(id);
+    const source = this.pieces.get(id);
     if (!source || this.pieces.size >= this.maxPieces) return [];
-    if (source.filling) {
-      if (!cutBody(source.state, plane)) return [];
-      source = this.open(id)!;
-      id = source.state.id;
-    }
     const result = this.partner.cut(source.state, plane);
     if (!result) return [];
+    const { shape, position } = source.state, filled = this.liquids.has(id);
+    const before = filled ? { ...source.state, position: position.slice() } : source.state;
     const states = this.physics.splitBody(id, result, welded);
     this.partner.hasSplit(welded);
+    if (filled) this.liquids.split(before, plane, states);
     this.stage.removeBody(id);
     this.pieces.delete(id);
     return states.map((state) =>
       this.show(state, {
         jelly: source.jelly,
         flavour: source.flavour,
-        filling: null,
+        filling: this.liquids.has(state.id) ? source.filling : null,
         clear: source.clear,
         mould: source.mould,
-        size: (source.size * state.shape.volume) / source.state.shape.volume,
+        size: (source.size * state.shape.volume) / shape.volume,
       }),
     );
   }
@@ -311,7 +301,10 @@ export class Lab {
       this.audio.impact(impact.speed, piece.size, this.view.pan(point));
       if (impact.speed > 5) this.view.jolt(0.012 * piece.size);
     }
-    this.timeline.record(this.pieces, this.physics.weldCount > 0, dt);
+    this.liquids.step(dt, this.pieces.values(), this.physics.gravity);
+    const { version } = this.liquids;
+    this.timeline.record(this.pieces, this.physics.weldCount > 0, dt, version !== this.recorded, () => this.liquids.save());
+    this.recorded = version;
     for (const piece of this.pieces.values()) if (this.warp || piece.state.velocity.some((v) => v !== 0)) this.refresh(piece);
     this.lastCount = count;
   }
@@ -382,14 +375,15 @@ export class Lab {
       }
       this.refresh(piece);
     }
+    const liquid = this.timeline.liquidAt(time);
+    if (liquid) this.liquids.load(liquid, [...this.pieces.values()].map((piece) => piece.state));
   }
 
   private runTears(dt: number, canTear: boolean): void {
-    for (const found of this.physics.drainTears()) {
+    for (const tear of this.physics.drainTears()) {
       if (!canTear || this.pieces.size >= this.maxPieces) continue;
-      const piece = this.open(found.bodyId);
+      const piece = this.pieces.get(tear.bodyId);
       if (!piece) continue;
-      const tear = { ...found, bodyId: piece.state.id };
       const plane = { origin: tear.point, normal: tear.direction, roughness: 0.07, seed: Math.floor(Math.random() * 1e6) };
       this.expectCut(tear.bodyId, plane);
       this.torn.push({ tear, plane });

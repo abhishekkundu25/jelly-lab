@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-/** `code` packs the surface kind in the low two bits and the flavour index above them. */
+/** `code` is what codeOf in the shaders makes. */
 export function jellyGeometry(
   position: Float32Array, normal: Float32Array, rest: Float32Array, code: Float32Array, gap: Float32Array, indices: Uint32Array,
 ): THREE.BufferGeometry {

@@ -172,9 +172,10 @@ describe("grinder", () => {
     const [{ state }] = [...scene.lab.pieces.values()] as [Piece];
     const middle = scene.lab.centre(state.id);
     for (let i = 0; i < state.position.length; i++) state.position[i]! += ABOVE_FUNNEL[i % 3]! - (i % 3 === 1 ? 0.9 : middle.getComponent(i % 3));
-    scene.until(() => scene.count("spill") > 0 && isGround(scene), 9);
-    expect(scene.count("spill")).toBe(1);
-    expect(scene.count("gush")).toBe(1);
+    const { liquids } = scene.lab, before = liquids.volume;
+    scene.until(() => scene.count("gush") > 0 && isGround(scene), 9);
+    expect(liquids.volumeIn(state.id)).toBe(0);
+    expect(liquids.volume).toBeCloseTo(before, 2);
   });
 
   test("does not jam when there is hardly room for more pieces", () => {

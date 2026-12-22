@@ -23,11 +23,11 @@ void main() {
   vec3 p = (modelMatrix * vec4(position, 1.0)).xyz;
 #ifdef JELLY
   vNormal = normal;
-  int packed = int(code + 0.5);
+  int packed = codeOf(code);
   vRest = rest;
-  vFlavour = (packed >> 2) & 63;
-  vCore = ((packed >> 8) & 3) - 1;
-  vStrength = (packed & 3) == 3 ? 6.0 : packed >= 1024 ? 0.5 : 1.0;
+  vFlavour = MEDIUM(packed);
+  vCore = CORE(packed);
+  vStrength = KIND(packed) == 3 ? 6.0 : code < 0.0 ? 0.5 : 1.0;
 #else
   vNormal = vec3(0.0);
 #endif

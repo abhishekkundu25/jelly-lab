@@ -52,11 +52,6 @@ function play(seed: number, frames: number, speed: (random: () => number) => num
   both((w) => void w.addBody(create(moulds[seed % 5]!), [0, 0.3, 0]));
   let grab = 0;
   let coming: CutPlane | null = null;
-  /** Lets the liquid out, like the lab does before it cuts. */
-  const open = (id: number) => {
-    const core = alone.bodies.get(id)?.shape.core;
-    if (core) both((w) => void w.splitBody(id, { pieces: [{ shape: core.hollow, sourceNode: core.sourceNode, side: 1 }], welds: [] }, false));
-  };
   let promised = false;
   for (let f = 0; f < frames; f++) {
     const when = `seed ${seed}, frame ${f}`;
@@ -107,7 +102,6 @@ function play(seed: number, frames: number, speed: (random: () => number) => num
       partner.promise(null);
     } else if (chance < 0.07 && helped.bodies.size < 14) {
       promised = chance > 0.03;
-      for (const id of [...alone.bodies.keys()].slice(0, 3)) open(id);
       const plane = (coming = { origin: [0, 0.4, 0], normal: [Math.cos(f), 0, Math.sin(f)], roughness: f % 2 ? 0.07 : 0, seed: f });
       if (promised) partner.promise({ state: helped.bodies.values().next().value!, plane });
       else for (const body of [...helped.bodies.values()].slice(0, 3)) partner.expectCut(body, plane);

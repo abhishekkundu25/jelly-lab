@@ -40,5 +40,5 @@ void main() {
   } else if (-vHeight * (vZ + uFocusZ) > 0.004 * (uEye.y - vHeight)) discard; // behind the table by as much
 #endif
   outNormalZ = vec4(normalize(vNormal), vZ);
-  outRestCode = vec4(vRest, vCode + 1.0);
+  outRestCode = vec4(vRest, vCode);
 }

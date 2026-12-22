@@ -1,5 +1,5 @@
 import { SurfaceKind } from "../core/types.ts";
-import type { BodyShape, Lattice, MouldId } from "../core/types.ts";
+import type { BodyShape, MouldId } from "../core/types.ts";
 import { CORES, coreField } from "./core.ts";
 import { surfaceVolume } from "./deform.ts";
 import { MOULD_FIELDS } from "./fields.ts";
@@ -25,44 +25,33 @@ export function createMould(id: MouldId, cellSize: number = DEFAULT_CELL_SIZE): 
   return shape;
 }
 
-/** The mould around an empty pocket: what is left of a filled jelly when the liquid has run out. */
-export function createHollow(id: MouldId): BodyShape {
-  const key = hollowKey(id);
-  const known = cache.get(key);
-  if (known) return known;
-  const { field, low, high } = MOULD_FIELDS[id];
-  const core = coreField(CORES[id]);
-  const mesh = polygonise((x, y, z) => Math.max(field(x, y, z), -core(x, y, z)), low, high, SURFACE_SPACING);
-  const shape = embed(Float32Array.from(mesh.points), Float32Array.from(mesh.normals), mesh.indices, DEFAULT_CELL_SIZE);
-  cache.set(key, shape);
-  return shape;
-}
+/** Points along each edge of a cell by which the liquid in it is measured. */
+const SPLIT = 5;
 
 /**
- * The mould with a pocket full of liquid. Its surface is that of the solid one, because the renderer finds the liquid
- * by itself. The liquid moves with the lattice, which hardly resists there.
+ * The mould with a pocket full of liquid. Its surface is that of the solid one, because the renderer finds the pocket by
+ * itself. The liquid moves with the lattice, which hardly resists there.
  */
 export function createFilled(id: MouldId): BodyShape {
   const key = `${id}/filled`;
   const known = cache.get(key);
   if (known) return known;
-  const solid = createMould(id), hollow = createHollow(id);
-  const place = ({ nodeRest }: Lattice, node: number) => `${nodeRest[3 * node]} ${nodeRest[3 * node + 1]} ${nodeRest[3 * node + 2]}`;
-  const nodeAt = new Map(Array.from({ length: solid.lattice.nodeRest.length / 3 }, (_, node) => [place(solid.lattice, node), node]));
-  const sourceNode = Uint32Array.from({ length: hollow.lattice.nodeRest.length / 3 }, (_, node) => nodeAt.get(place(hollow.lattice, node))!);
-  // Both have their cells on the same grid, so a cell is known by its first node.
-  const walls = new Map(Array.from(hollow.lattice.fill, (fill, cell) => [sourceNode[hollow.lattice.cells[8 * cell]], fill]));
-  const liquid = solid.lattice.fill.map((fill, cell) => Math.max(0, 1 - (walls.get(solid.lattice.cells[8 * cell]) ?? 0) / fill));
-  const shape: BodyShape = { ...solid, lattice: { ...solid.lattice, liquid }, core: { mould: id, hollow, sourceNode } };
+  const solid = createMould(id), { nodeRest, cells, cellSize, fill } = solid.lattice, core = coreField(CORES[id]);
+  const liquid = fill.map((share, cell) => {
+    const n = 3 * cells[8 * cell]!, at = (k: number, i: number) => nodeRest[n + k]! + ((i + 0.5) * cellSize) / SPLIT;
+    let wet = 0;
+    for (let i = 0; i < SPLIT; i++)
+      for (let j = 0; j < SPLIT; j++) for (let k = 0; k < SPLIT; k++) if (core(at(0, i), at(1, j), at(2, k)) < 0) wet++;
+    return Math.min(1, wet / SPLIT ** 3 / share);
+  });
+  const shape: BodyShape = { ...solid, lattice: { ...solid.lattice, liquid } };
   cache.set(key, shape);
   return shape;
 }
 
-const hollowKey = (id: MouldId) => `${id}/hollow`;
-
 /** Takes over a mould that another thread has made. */
-export function rememberMould(id: MouldId, hollow: boolean, shape: BodyShape): void {
-  const key = hollow ? hollowKey(id) : `${id}/${DEFAULT_CELL_SIZE}`;
+export function rememberMould(id: MouldId, shape: BodyShape): void {
+  const key = `${id}/${DEFAULT_CELL_SIZE}`;
   if (!cache.has(key)) cache.set(key, shape);
 }
 

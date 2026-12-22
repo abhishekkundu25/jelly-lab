@@ -8,7 +8,6 @@ out vec4 outColor;
 uniform vec3 uEye;
 uniform vec3 uToKey;
 uniform sampler2D uLightDepth;
-uniform int uLiquid[CORES];
 void main() {
   if (vGap < 0.004) discard;
   vec3 eye = vec3(uEye.x, -uEye.y, uEye.z);
@@ -18,8 +17,8 @@ void main() {
   vec3 depth = max(texture(uLightDepth, regionUv(vWorld.xz - uToKey.xz / uToKey.y * vWorld.y)).rgb, 0.0);
   Dye dye = dyeAt(vFlavour, vRest, 0.04);
   if (vCore >= 0) {
-    int liquid = uLiquid[vCore];
-    float share = 0.5 * smoothstep(0.2, 0.9, cosView);
+    int liquid = LIQUID(vCore);
+    float share = 0.6 * FULLNESS(vCore) * smoothstep(0.2, 0.9, cosView);
     dye = Dye(mix(dye.absorb, uAbsorb[liquid], share), mix(dye.scatter, uScatter[liquid], share));
   }
   vec3 body = exp(-dye.absorb * (0.25 + 0.9 * cosView)) * 0.42;

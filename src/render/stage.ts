@@ -3,6 +3,8 @@ import type { BodyShape, DeformedSurface, MouldId, Vec3 } from "../core/types";
 import { Cores } from "./cores";
 import { Debris } from "./debris";
 import { bakeStone, createRoom, TO_KEY } from "./environment";
+import type { Liquids } from "../liquid";
+import { Flow } from "./flow";
 import { LIQUIDS, MEDIA, juiceIndex, mediumIndex, type Flavour } from "./flavours";
 import { Hole, type HoleVisual } from "./hole";
 import type { GrinderVisual } from "./grinder";
@@ -18,6 +20,7 @@ import { TimeStone, type StoneVisual } from "./timestone";
 import { Tools, type ToolVisual } from "./tools";
 import mediumChunk from "./shaders/medium.glsl?raw";
 import coreChunk from "./shaders/core.glsl?raw";
+import pocketsChunk from "./shaders/pockets.glsl?raw";
 import tableChunk from "./shaders/table.glsl?raw";
 import tableVertex from "./shaders/table.vert.glsl?raw";
 import tableFragment from "./shaders/table.frag.glsl?raw";
@@ -47,7 +50,7 @@ export type Quality = "high" | "medium" | "low";
 /** What a jelly is made of. */
 export interface Look {
   readonly flavour: Flavour;
-  /** The liquid in its pocket, if its shape has one. */
+  /** The liquid in its pocket, if it has one. That can have run out. */
   readonly filling?: Flavour | null;
   /** Whether it is, or was, a jelly with liquid inside, which is clearer than others. */
   readonly clear?: boolean;
@@ -70,8 +73,8 @@ export interface Stage {
   setQuality(quality: Quality): void;
   /** small jelly crumbs and juice drops, purely visual */
   splash(point: Vec3, direction: Vec3, amount: number, flavour: Flavour): void;
-  /** the liquid of a jelly runs out around a point, so far to each side; force 1 is a clean cut */
-  spill(centre: Vec3, reach: number, force: number, liquid: Flavour): void;
+  /** what is in jelly, on its way down and on the table; it can change until the next picture */
+  setLiquids(liquids: Liquids): void;
   /** clears wet marks and crumbs */
   clearDebris(): void;
   /** Crumbs and drops fly back the way they came, and wet marks dry. Negative seconds run forwards again. */
@@ -161,12 +164,17 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const lights = new LightMaps(renderer, cores);
   const tools = new Tools(room.prefiltered.texture);
   const debris = new Debris();
+  const liquidMedia = LIQUIDS.map(mediumIndex);
+  const flow = new Flow(liquidMedia);
+  let liquids: Liquids | null = null;
+  /** The state of the liquid, and of its puddles, in the last picture. */
+  let shownLiquid = -1, shownPuddle = -1;
   const seams = new Seams();
   const bodies = new Map<number, Body>();
   const jelly = new THREE.Scene();
   jelly.matrixWorldAutoUpdate = false;
   const herd = new Herd();
-  jelly.add(debris.mesh, herd.mesh);
+  jelly.add(debris.mesh, flow.mesh, herd.mesh);
 
   const nothing = new THREE.DataTexture(new Float32Array([0, 0, 0, NOTHING_IN_FRONT]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
   nothing.needsUpdate = true;
@@ -185,7 +193,6 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     uLightDepth: { value: lights.depth.texture },
     uToKey: { value: TO_KEY },
     ...mediumUniforms,
-    ...cores.uniforms,
     uTexture: { value: MEDIA.map((f) => new THREE.Vector4(f.haze, f.bubbles, f.anisotropy, LIQUIDS.includes(f) ? LIQUID_DROP : DROP)) },
     uEye: { value: new THREE.Vector3() },
     uForward: { value: new THREE.Vector3() },
@@ -229,7 +236,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   surroundings.add(backdrop, tableMesh, overlay);
   const behind = floatTarget(1, 1, { ...mipmapped, depthBuffer: true, depthTexture: depthTexture() });
   const mirrorMaterial = shader({
-    vertex: mirrorVertex, fragment: `${tableChunk}\n${mediumChunk}\n${mirrorFragment}`, uniforms: shared, side: THREE.BackSide,
+    vertex: mirrorVertex, fragment: `${tableChunk}\n${mediumChunk}\n${pocketsChunk}\n${mirrorFragment}`, uniforms: shared, blocks: [cores.block], side: THREE.BackSide,
   });
   const peelUniforms = { ...shared, uTargetSize: { value: new THREE.Vector2() }, uCorner: { value: new THREE.Vector2() }, uPreviousSize: { value: new THREE.Vector2() }, uPreviousCorner: { value: new THREE.Vector2() }, uPrevious: { value: null as THREE.Texture | null } };
   const surface = (defines: Record<string, number>, side: THREE.Side) =>
@@ -276,7 +283,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   mirrorBlur.uniforms.uSource!.value = mirror.texture;
   lens.uniforms.uSource!.value = focused.texture;
 
-  const jellyShader = [tableChunk, mediumChunk, coreChunk, jellyFragment].join("\n");
+  const jellyShader = [tableChunk, mediumChunk, pocketsChunk, coreChunk, jellyFragment].join("\n");
   let lastPicture = floatTarget(1, 1);
   const layers: Layer[] = Array.from({ length: DETAIL.high.layers }, (_, i) => {
     const uniforms = {
@@ -293,8 +300,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     faces: floatTarget(1, 1, { format: THREE.RGFormat }),
     color: floatTarget(1, 1, i === 0 ? {} : mipmapped),
     pane: i === 0 ? pane : innerPane,
-    shade: new ScreenPass(jellyShader, uniforms),
-    shadePane: new ScreenPass(jellyShader, uniforms, { PANE: 1 }),
+    shade: new ScreenPass(jellyShader, uniforms, {}, [cores.block]),
+    shadePane: new ScreenPass(jellyShader, uniforms, { PANE: 1 }, [cores.block]),
     };
   });
   layers.forEach((layer) => {
@@ -482,6 +489,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   function* jellies(): Iterable<THREE.Box3> {
     for (const { bounds } of bodies.values()) yield bounds;
     if (!debris.bounds.isEmpty()) yield debris.bounds;
+    if (!flow.bounds.isEmpty()) yield flow.bounds;
   }
 
   function guideRays(): void {
@@ -650,12 +658,22 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     return true;
   }
 
+  /** Returns whether anything on its way down has changed, and whether a puddle has. Those cast no shadow, nor does a level. */
+  function showLiquid(): [falls: boolean, pours: boolean] {
+    const { version, beads, puddle } = liquids!;
+    shownLiquid = version;
+    cores.update((id) => liquids!.viewOf(id));
+    const pours = puddle.version !== shownPuddle;
+    shownPuddle = puddle.version;
+    if (pours) lights.pour(puddle, liquidMedia);
+    return [flow.show(beads), pours];
+  }
+
   function render(dt: number): void {
-    debris.update(Math.min(dt, 0.05), jellyMoves());
-    const swaying = cores.update(dt);
-    if (debris.poolsChanged) lights.pour(debris.drops());
-    debris.poolsChanged = false;
-    const moved = bodiesMoved || toolsMoved || debris.changed;
+    const flows = liquids !== null && liquids.version !== shownLiquid;
+    debris.update(Math.min(dt, 0.05), jellyMoves() || flows);
+    const [falls, pours] = flows ? showLiquid() : [false, false];
+    const moved = [falls, bodiesMoved, toolsMoved, debris.changed].includes(true);
     toolsMoved = debris.changed = false;
     tools.grinder.set(grinder, dt);
     if (bodiesMoved) {
@@ -672,12 +690,12 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       const lit = new THREE.Box3(bounds.min, bounds.max);
       tools.grinder.extend(lit);
       // The bounds are taken from a part of the vertices. Of a tool in the hand the height is not known.
-      const top = tools.inHand ? Infinity : Math.max(lit.max.y + 0.05, debris.top);
+      const top = tools.inHand ? Infinity : Math.max(lit.max.y + 0.05, debris.top, flow.bounds.max.y);
       lights.cast(jelly, tools.scene, lit, top);
     }
-    const dried = lights.dry(jelly, moved, dt, dt + drying);
+    const dried = lights.dry(jelly, moved || pours, dt, dt + drying);
     drying = 0;
-    if (looksDifferent(moved, swaying)) pending = SETTLING;
+    if (looksDifferent(moved, flows)) pending = SETTLING;
     else if (dried) pending = Math.max(pending, 1);
     if (pending === 0) return;
     pending--;
@@ -700,6 +718,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     stone.visual = { position: [0, 1, 1], turn: 0, power: 1 };
     grinder = { position: [0, 0, 0], turn: 0, load: 0, presence: 1 };
     tools.showAll();
+    lights.pour({ area: { x0: 0, z0: 0, x1: 0, z1: 0 }, depths: [] }, []);
     render(0);
     layers[0]!.shadePane.draw(renderer, layers[0]!.color);
     hole.visual = stone.visual = grinder = null;
@@ -720,10 +739,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       const { kind, indices } = shape.surface;
       const whole = grainOf(flavour.pattern, mould);
       // The pocket is only known in straight coordinates.
-      const grain = filling ? { ...whole, taper: 0 } : whole;
+      const grain = clear ? { ...whole, taper: 0 } : whole;
       const rest = intoGrain(shape.surface.rest, grain);
-      const base = mediumIndex(flavour) * 4 + (filling ? cores.add(id, shape, deformed, rest, grain, filling) * 256 : 0) + (clear ? 1024 : 0);
-      const code = Float32Array.from(kind, (k) => base + k);
+      const base = 1 + 4 * mediumIndex(flavour) + (filling && mould ? 128 * cores.add(id, mould, grain, filling) : 0);
+      const code = Float32Array.from(kind, (k) => (clear ? -1 : 1) * (base + k));
+      shownLiquid = -1;
       const gap = seams.add(id, shape, deformed);
       herd.add(id, { position: deformed.position, normal: deformed.normal, rest, code, gap, indices });
       const body = { position: deformed.position, bounds: new THREE.Box3(), still: new THREE.Box3() };
@@ -756,7 +776,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     setStone: (visual) => void (stone.visual = visual),
     setQuality,
     splash: (point, direction, amount, flavour) => debris.spawn(point, direction, amount, juiceIndex(flavour)),
-    spill: (centre, reach, force, liquid) => debris.spill(centre, reach, force, mediumIndex(liquid)),
+    setLiquids: (all) => void (liquids = all),
     clearDebris() {
       debris.clear();
       lights.clearWet();
@@ -770,6 +790,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     dispose() {
       herd.dispose();
       debris.mesh.geometry.dispose();
+      flow.mesh.geometry.dispose();
       for (const mesh of [backdrop, tableMesh, overlay, ...hiding.children as THREE.Mesh[]]) {
         mesh.geometry.dispose();
         (mesh.material as THREE.Material).dispose();

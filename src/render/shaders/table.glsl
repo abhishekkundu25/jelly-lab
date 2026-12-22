@@ -43,7 +43,7 @@ vec3 stoneAlbedo(vec2 xz, float bias) {
 }
 
 // How strongly a full pool colours the stone.
-const float POOL_DEPTH = 2.6;
+const float POOL_DEPTH = 4.2;
 
 // xyz: absorbance left by the juice, w: how moist the stone is, and above 1 how high a pool stands on it.
 // Four taps give a cubic B-spline, which hides the texels of the film map.

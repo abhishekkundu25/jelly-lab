@@ -7,8 +7,8 @@ uniform float uCreep;
 uniform float uDried;
 uniform sampler2D uPool;
 
-// The drops of a pool add up to this at its rim, and to full height so much further in.
-const float RIM = 0.3, RISE = 0.9;
+// How deep a pool is at its rim, and at its full height.
+const float RIM = 0.017, DEEP = 0.075;
 
 vec4 filmOnly(vec2 uv) {
   vec4 film = textureLod(uFilm, uv, 0.0);
@@ -24,5 +24,5 @@ void main() {
   film = mix(film, around, uCreep);
   outColor = film * max(1.0 - uDried / max(film.w, 1e-4), 0.0);
   vec4 pool = textureLod(uPool, vUv, 0.0);
-  if (pool.w > RIM) outColor = vec4(max(outColor.rgb, pool.rgb / pool.w), 1.0 + smoothstep(RIM, RIM + RISE, pool.w));
+  if (pool.w > RIM) outColor = vec4(max(outColor.rgb, pool.rgb / pool.w), 1.0 + smoothstep(RIM, DEEP, pool.w));
 }

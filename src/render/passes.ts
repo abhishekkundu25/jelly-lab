@@ -1,7 +1,8 @@
 import * as THREE from "three";
+import codeChunk from "./shaders/code.glsl?raw";
 import common from "./shaders/common.glsl?raw";
 import fullscreenVertex from "./shaders/fullscreen.vert.glsl?raw";
-import { MOST_CORES } from "./cores";
+import { MOST_CORES, MOST_MOULDS } from "./cores";
 import { MEDIA, PATTERNS } from "./flavours";
 import { patternBlock } from "./media";
 
@@ -14,19 +15,21 @@ interface ShaderOptions extends Omit<THREE.ShaderMaterialParameters, "vertexShad
   vertex: string;
   fragment: string;
   uniforms: Uniforms;
+  /** Blocks of uniforms, besides that of the patterns. Those that the shader does not name are left out. */
+  blocks?: readonly THREE.UniformsGroup[];
 }
 
-export function shader({ vertex, fragment, uniforms, defines, ...rest }: ShaderOptions): THREE.RawShaderMaterial {
+export function shader({ vertex, fragment, uniforms, defines, blocks = [], ...rest }: ShaderOptions): THREE.RawShaderMaterial {
   const material = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
-    vertexShader: vertex,
-    fragmentShader: `${common}\n${fragment}`,
+    vertexShader: `${codeChunk}\n${vertex}`,
+    fragmentShader: `${common}\n${codeChunk}\n${fragment}`,
     uniforms,
-    defines: { MEDIA: MEDIA.length, PATTERNS: PATTERNS.length, CORES: MOST_CORES, GLOWS, ...defines },
+    defines: { MEDIA: MEDIA.length, PATTERNS: PATTERNS.length, CORES: MOST_CORES, MOULDS_IN_USE: MOST_MOULDS, GLOWS, ...defines },
     blending: THREE.NoBlending,
     ...rest,
   });
-  if (fragment.includes(`uniform ${patternBlock.name} `)) material.uniformsGroups = [patternBlock];
+  material.uniformsGroups = [patternBlock, ...blocks].filter(({ name }) => fragment.includes(`uniform ${name} `));
   return material;
 }
 
@@ -45,8 +48,8 @@ export function screenMesh(material: THREE.Material): THREE.Mesh {
   return mesh;
 }
 
-export function screenShader(fragment: string, uniforms: Uniforms, defines: Record<string, number> = {}): THREE.RawShaderMaterial {
-  return shader({ vertex: fullscreenVertex, fragment, uniforms, defines, depthTest: false, depthWrite: false });
+export function screenShader(fragment: string, uniforms: Uniforms, defines: Record<string, number> = {}, blocks: readonly THREE.UniformsGroup[] = []): THREE.RawShaderMaterial {
+  return shader({ vertex: fullscreenVertex, fragment, uniforms, defines, blocks, depthTest: false, depthWrite: false });
 }
 
 /** Draws a full-screen triangle. */
@@ -55,8 +58,8 @@ export class ScreenPass {
   private readonly scene = new THREE.Scene();
   private readonly mesh: THREE.Mesh;
 
-  constructor(fragment: string, readonly uniforms: Uniforms, defines: Record<string, number> = {}) {
-    this.material = screenShader(fragment, uniforms, defines);
+  constructor(fragment: string, readonly uniforms: Uniforms, defines: Record<string, number> = {}, blocks: readonly THREE.UniformsGroup[] = []) {
+    this.material = screenShader(fragment, uniforms, defines, blocks);
     this.mesh = screenMesh(this.material);
     this.scene.add(this.mesh);
   }
@@ -85,13 +88,12 @@ function scissor(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget 
   }
 }
 
-/** Draws points whose place is computed from gl_VertexID or from attributes. */
+/** Draws points whose place is computed from gl_VertexID. */
 export class PointPass {
   private readonly scene = new THREE.Scene();
   private readonly geometry = attributeless(0);
 
-  constructor(readonly material: THREE.RawShaderMaterial, attributes: Record<string, THREE.BufferAttribute> = {}) {
-    for (const [name, attribute] of Object.entries(attributes)) this.geometry.setAttribute(name, attribute);
+  constructor(readonly material: THREE.RawShaderMaterial) {
     const points = new THREE.Points(this.geometry, material);
     points.frustumCulled = false;
     this.scene.add(points);

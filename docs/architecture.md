@@ -19,13 +19,13 @@ A ray through jelly needs the mean colour along its way. The colours lie in eigh
 
 ## Liquid
 
-A filled jelly has a pocket of liquid, up to three ellipsoids melted together (`src/geometry/core.ts`). Until something opens it, the pocket is only a formula:
+`src/liquid` holds all liquid. It counts volume, and passes it on between three forms:
 
-- The surface mesh is that of the solid jelly. The shader finds the wall of the pocket and the level of the liquid for each pixel (`src/render/shaders/core.glsl`).
-- Physics uses the same lattice. Cells keep their weight, but lose most of their stiffness where they hold liquid (`Lattice.liquid`).
-- The liquid sloshes as one damped pendulum for each jelly (`src/render/cores.ts`).
+- **In a pocket** (`pocket.ts`). The pocket is up to three ellipsoids melted together (`src/geometry/core.ts`), and stays a formula even after a cut. Each piece keeps the points of the pocket that lie in it, a volume and a lean, which is a damped pendulum. The level is where enough of its points lie below. The shader finds the wall and the level for each pixel, and looks in through an open cut (`src/render/shaders/core.glsl`).
+- **On its way down** (`index.ts`). A cut divides points and liquid by where they are. An opening lets out only what stands above its lowest edge, as fast as the depth there presses it out, and nothing while the two sides touch. What leaves is a thread of beads that drag each other, crawl along jelly and fall into open pockets (`src/render/flow.ts` draws it).
+- **On the table** (`puddle.ts`). A grid of depths follows the thin film equation, with a depth below which the liquid stands. It goes around jelly.
 
-`Lab.open` runs before the first cut or tear. It replaces the body by a hollow one on the same nodes, so nothing jumps, and spills the liquid as drops. Drops that land melt into a puddle, which is drawn into the map of wet spots on the table. The timeline keeps the filled body like any other, so a rewind fills it again.
+How thick each liquid is stands in `kinds.ts`. Physics uses the lattice of the solid jelly, in which the cells with liquid are softer (`Lattice.liquid`). The timeline keeps a snapshot of all liquid with its frames.
 
 ## Time
 

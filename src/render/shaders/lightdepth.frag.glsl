@@ -10,7 +10,6 @@ flat in int vCore;
 flat in float vStrength;
 out vec4 outColor;
 uniform vec3 uLight;
-uniform int uLiquid[CORES];
 
 const float LIQUID_SHARE = 0.45;
 
@@ -21,8 +20,8 @@ void main() {
   float path = lit * vHeight / abs(uLight.y);
   vec3 extinction = extinctionOf(uAbsorb[vFlavour], uScatter[vFlavour]);
   if (vCore >= 0) {
-    int liquid = uLiquid[vCore];
-    extinction = mix(extinction, extinctionOf(uAbsorb[liquid], uScatter[liquid]), LIQUID_SHARE);
+    int liquid = LIQUID(vCore);
+    extinction = mix(extinction, extinctionOf(uAbsorb[liquid], uScatter[liquid]) * FULLNESS(vCore), LIQUID_SHARE);
   }
   vec3 depth = extinction * path;
   int pattern = uPattern[vFlavour];

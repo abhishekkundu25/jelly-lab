@@ -29,7 +29,7 @@ export type Order =
   | { readonly kind: "stop" }
   /** A later order for the same shape takes the place of an earlier one. */
   | { readonly kind: "cut"; readonly job: number; readonly key: ShapeKey; readonly position: Float32Array; readonly plane: CutPlane }
-  | { readonly kind: "mould"; readonly mould: MouldId; readonly hollow: boolean }
+  | { readonly kind: "mould"; readonly mould: MouldId }
   /** An urgent sound will be heard within a few frames. */
   | { readonly kind: "sound"; readonly recipe: Recipe; readonly urgent: boolean };
 
@@ -56,5 +56,5 @@ export type Report =
       readonly keys: readonly ShapeKey[];
       readonly derived: readonly Derived[];
     }
-  | { readonly kind: "mould"; readonly mould: MouldId; readonly hollow: boolean; readonly shape: BodyShape; readonly key: ShapeKey; readonly derived: Derived }
+  | { readonly kind: "mould"; readonly mould: MouldId; readonly shape: BodyShape; readonly key: ShapeKey; readonly derived: Derived }
   | { readonly kind: "sound"; readonly recipe: Recipe; readonly samples: Samples };

@@ -1,4 +1,4 @@
-import type { BodyState, CutPiece, CutPlane, CutResult, Vec3, WeldPair } from "../core/types.ts";
+import type { BodyState, CutPiece, CutPlane, CutResult, Lattice, Vec3, WeldPair } from "../core/types.ts";
 import { fetch, openWorkshop, put } from "../wasm/workshop.ts";
 
 /** Bytes of `Input` and `Piece` in native/src/cut. */
@@ -35,6 +35,7 @@ export function cutBody(state: BodyState, plane: CutPlane): CutResult | null {
   const output = kernel.cut_body(input);
   if (output === 0) return null;
 
+  const wet = lattice.liquid && wetCubes(lattice, lattice.liquid);
   const [pieceCount, firstPiece, weldCount, firstWeld] = new Uint32Array(kernel.memory.buffer, output, 4);
   const pieces = Array.from({ length: pieceCount }, (_, i): CutPiece => {
     const at = firstPiece + i * PIECE_SIZE;
@@ -56,6 +57,7 @@ export function cutBody(state: BodyState, plane: CutPlane): CutResult | null {
           nodeRest: fetch(kernel, Float32Array, nodeRest, 3 * nodes),
           cells: fetch(kernel, Uint32Array, corners, 8 * cells),
           fill: fetch(kernel, Float32Array, fill, cells),
+          ...(wet && { liquid: liquidIn(wet, fetch(kernel, Float32Array, nodeRest, 3 * nodes), fetch(kernel, Uint32Array, corners, 8 * cells)) }),
         },
         embedding: { cell: fetch(kernel, Uint32Array, cell, vertices), uvw: fetch(kernel, Float32Array, uvw, 3 * vertices) },
         volume,
@@ -69,6 +71,19 @@ export function cutBody(state: BodyState, plane: CutPlane): CutResult | null {
   for (let i = 0; i < ends.length; i += 4) welds.push({ pieceA: ends[i], nodeA: ends[i + 1], pieceB: ends[i + 2], nodeB: ends[i + 3] });
   return { pieces, welds };
 }
+
+/** How much of each cube of a lattice is liquid. */
+function wetCubes({ nodeRest, cells }: Lattice, liquid: Float32Array): Map<number, number> {
+  return new Map(Array.from(liquid, (share, cell) => [cubeOf(nodeRest, cells[8 * cell]!), share]));
+}
+
+/** The same for the cells of a piece, which are where they were. */
+const liquidIn = (wet: ReadonlyMap<number, number>, nodeRest: Float32Array, cells: Uint32Array): Float32Array =>
+  Float32Array.from({ length: cells.length / 8 }, (_, cell) => wet.get(cubeOf(nodeRest, cells[8 * cell]!)) ?? 0);
+
+/** A number for the place of a node at rest. No cell is smaller than a hundredth, and no jelly wider than ten units. */
+const cubeOf = (nodeRest: Float32Array, node: number): number =>
+  (Math.round(100 * nodeRest[3 * node]!) + 1024) * 4194304 + (Math.round(100 * nodeRest[3 * node + 1]!) + 1024) * 2048 + Math.round(100 * nodeRest[3 * node + 2]!) + 1024;
 
 /** The numbers of `Fracture` in native/src/cut/fracture.rs. */
 function fractureOf({ origin, normal, roughness, seed }: CutPlane): number[] {

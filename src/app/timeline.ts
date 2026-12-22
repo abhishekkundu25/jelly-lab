@@ -1,3 +1,4 @@
+import type { LiquidShot } from "../liquid";
 import type { Piece } from "./lab";
 
 /** Seconds of jelly time between two frames. Rewinding fills the gaps by interpolation. */
@@ -14,6 +15,7 @@ interface Moment {
 
 interface Frame {
   readonly moments: ReadonlyMap<number, Moment>;
+  readonly liquid: LiquidShot;
   /** Some pieces were still joined by a half-finished cut or tear. */
   readonly welded: boolean;
   readonly bytes: number;
@@ -24,6 +26,8 @@ export class Timeline {
   private frames: Frame[] = [];
   private bytes = 0;
   private sinceLast = Infinity;
+  /** Whether the liquid has moved since the newest frame. */
+  private flows = false;
 
   /** Position of the newest frame. Times are counted in frames and may be fractional. */
   get end(): number {
@@ -36,7 +40,9 @@ export class Timeline {
     this.sinceLast = Infinity;
   }
 
-  record(pieces: ReadonlyMap<number, Piece>, welded: boolean, dt: number): void {
+  /** `flows` says whether the liquid has moved since the last call. */
+  record(pieces: ReadonlyMap<number, Piece>, welded: boolean, dt: number, flows: boolean, save: () => LiquidShot): void {
+    this.flows ||= flows;
     this.sinceLast += dt;
     const last = this.frames.at(-1);
     const changed = !last || last.moments.size !== pieces.size || [...pieces.keys()].some((id) => !last.moments.has(id));
@@ -53,9 +59,12 @@ export class Timeline {
       bytes += position.byteLength;
       moments.set(id, { piece, position });
     }
-    if (!changed && bytes === 0) return;
+    if (!changed && bytes === 0 && !this.flows) return;
     this.sinceLast = 0;
-    this.frames.push({ moments, welded, bytes });
+    const liquid = last && !changed && !this.flows ? last.liquid : save();
+    if (liquid !== last?.liquid) bytes += liquid.bytes;
+    this.flows = false;
+    this.frames.push({ moments, liquid, welded, bytes });
     this.bytes += bytes;
     let old = 0;
     while (this.frames.length - old > LONGEST || (this.bytes > BUDGET && old < this.frames.length - 1)) this.bytes -= this.frames[old++]!.bytes;
@@ -76,6 +85,11 @@ export class Timeline {
       else for (let i = 0; i < out.length; i++) out[i] = position[i]! + (later[i]! - position[i]!) * t;
       return piece;
     });
+  }
+
+  /** The liquid at a moment. */
+  liquidAt(time: number): LiquidShot | undefined {
+    return this.frames[Math.min(this.end, Math.max(0, Math.round(time)))]?.liquid;
   }
 
   /** Forgets everything after a moment. Returns the moment, moved back if needed to where nothing was half cut. */

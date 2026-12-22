@@ -45,7 +45,7 @@ The jelly button opens the shapes, the flavours and the fillings:
 
 - Some flavours have several colours: Rainbow, Sunset, Pinwheel, and Berries and cream.
 - Watermelon, Orange slice, Kiwi and Dragon fruit have a rind, flesh and seeds inside. They look best on Fruit slice and Round slice, but every shape can wear them.
-- A filling puts honey, cherry syrup or blue raspberry inside the jelly. It sloshes when the jelly moves. Cut, smash or tear the jelly and it runs out onto the table. Rewind puts it back.
+- A filling puts honey, cherry syrup or blue raspberry inside the jelly. It sloshes when the jelly moves. Cut off the top and it stays in the cup. Cut lower and it runs out in thick threads, down to the edge of the cut. Rewind puts it back.
 
 A flavour applies to the newest jelly, so drop another one and then pick a flavour to mix colours. The sliders set how firm the jelly is and how long it wobbles.
 

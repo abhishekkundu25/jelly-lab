@@ -18,8 +18,8 @@ void main() {
   vWorld = position;
   vGap = gap;
   vRest = rest;
-  int packed = int(code + 0.5);
-  vFlavour = (packed >> 2) & 63;
-  vCore = ((packed >> 8) & 3) - 1;
+  int packed = codeOf(code);
+  vFlavour = MEDIUM(packed);
+  vCore = CORE(packed);
   gl_Position = projectionMatrix * viewMatrix * vec4(position.x, -position.y, position.z, 1.0);
 }

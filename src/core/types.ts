@@ -41,15 +41,6 @@ export interface Lattice {
   readonly liquid?: Float32Array;
 }
 
-/** The pocket of liquid in a jelly that nothing has opened yet. */
-export interface Core {
-  readonly mould: MouldId;
-  /** What is left when the liquid runs out. */
-  readonly hollow: BodyShape;
-  /** For each node of that, the same node before. */
-  readonly sourceNode: Uint32Array;
-}
-
 /** Trilinear binding of surface vertices to lattice cells. */
 export interface Embedding {
   /** vertexCount */
@@ -65,8 +56,6 @@ export interface BodyShape {
   readonly embedding: Embedding;
   /** Rest volume of the enclosed surface, in cubic units. */
   readonly volume: number;
-  /** Absent in solid jelly, and in anything that was cut. */
-  readonly core?: Core;
 }
 
 /** A cut surface: a plane in WORLD space, optionally roughened for tears. */
