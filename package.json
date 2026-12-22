@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:site": "npm run build && vite build -c dev/twins.vite.ts --outDir dist/blind && mv dist/blind/dev/twins.html dist/blind/dev/index.html",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

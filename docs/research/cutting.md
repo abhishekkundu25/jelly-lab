@@ -14,7 +14,7 @@ None of the techniques is new. What we add is the measurement of each, with the 
 
 ## Method
 
-`bench/reference-geometry` holds a frozen copy of geometry and physics as of commit `9b6a8b3`, and of the renderer's seams as of `6c31d10`. All of "before" is this copy. Its physics is already the [exact solver](exact-cpu.md), so the gains here come on top of that work.
+`bench/reference-geometry` holds a frozen copy of geometry and physics as of commit `92dec14`, and of the renderer's seams as of `a077200`. All of "before" is this copy. Its physics is already the [exact solver](exact-cpu.md), so the gains here come on top of that work.
 
 - **Machine.** Apple M6, macOS, Node 26.10.0, Chrome 159 headless with ANGLE on Metal, Firefox 158, and the `jsc` shell of macOS. Other partners used the machine at the same time. All timing holds the lock in `bench/lock.ts`.
 - **`node bench/cut.ts`** plays three scenes with each of the seven moulds. `slice` makes four slices through everything, `tear` pulls and tears three times, `smash` halves every piece four times over with three cuts per frame. It reports frames with a cut only. `--first` times the first slices after loading in fresh processes.

@@ -1,6 +1,6 @@
 # Prior art, and an attack on our own protocol
 
-Written 2026-12-22 against commit `d956061`. This file has three jobs: say what others have already done, say what is honestly new in our ideas, and find the holes in `docs/PERFORMANCE_RESEARCH.md` before a reviewer does.
+Written 2026-12-22 against commit `fb4e2d6`. This file has three jobs: say what others have already done, say what is honestly new in our ideas, and find the holes in `docs/PERFORMANCE_RESEARCH.md` before a reviewer does.
 
 How sure each number is:
 

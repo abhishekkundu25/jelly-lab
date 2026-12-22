@@ -8,7 +8,7 @@ This file holds the protocol, the summary of results and the ledger of experimen
 
 ### Reference
 
-`bench/reference` is a frozen copy of the solver at commit `f1660a6`: XPBD on a coarse lattice, one Gauss-Seidel sweep per substep, 720 substeps per second, double precision, JavaScript. "Same jelly" means the same as this. Never edit it.
+`bench/reference` is a frozen copy of the solver at commit `e2f3c37`: XPBD on a coarse lattice, one Gauss-Seidel sweep per substep, 720 substeps per second, double precision, JavaScript. "Same jelly" means the same as this. Never edit it.
 
 ### What counts as a speedup
 

@@ -238,7 +238,7 @@ Cells per mould fall by 5.0 (bear) to 6.3 (heart). Times on the GPU were not mea
 
 ## 8. What the GPU solver needs
 
-Read from `src/gpu` at commit 2cd4d0a. Nothing there was changed or run. T is the new step, k = 720 T, so 2 for the coarse jelly.
+Read from `src/gpu` at commit 493c779. Nothing there was changed or run. T is the new step, k = 720 T, so 2 for the coarse jelly.
 
 **New input per body**, all in `Inherited` of the shape that `coarsen` returns: `nodeMass`, `cellVolume` (a plain `Body` works out others from `fill`), and the contact points of the fine body with their areas. **The number of contact points stays that of the fine jelly.**
 

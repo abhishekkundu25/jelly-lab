@@ -182,7 +182,7 @@ The error does not grow with the number of hits, but it settles at about 0.3 mm.
 
 ### Whole scenes
 
-`reduced-scenes.ts`, then once with `holdout`. The method was frozen in commit `42ba43f` before the held-out run.
+`reduced-scenes.ts`, then once with `holdout`. The method was frozen in commit `30e418f` before the held-out run.
 
 | Scene | Hand-over at frame | Frames on the reduced model | Error | Tracks |
 | --- | --- | --- | --- | --- |

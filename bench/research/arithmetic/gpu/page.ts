@@ -1,5 +1,5 @@
 // The GPU solver with rows of cells that hand on their faces, next to the solver as it was. Driven by run.mjs.
-// device, field, plan, schedule and shader in this folder are copies of src/gpu as of commit 94c5f1c, plus `Variant`.
+// device, field, plan, schedule and shader in this folder are copies of src/gpu as of commit 3f664b8, plus `Variant`.
 import type { MouldId, Vec3 } from "../../../../src/core/types.ts";
 import { createMould } from "../../../../src/geometry/index.ts";
 import { createPhysics as createReference } from "../../../reference/physics/index.ts";

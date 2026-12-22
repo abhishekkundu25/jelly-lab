@@ -155,7 +155,7 @@ It is exact in all scenes for every number of threads we tried. `step` in ms, se
 
 Three things limit it. The chain of dependencies allows 2.3 for the pudding with batches of 6 substeps, derived from the real chunks and a cost per task. Batches end after 6 or 12 substeps, because the contacts have to be searched again. And about 20 % of `step` is outside the substeps and stays on one thread. The chunks also fill the lanes less well, which is most of the loss with one thread.
 
-We left it out of the app. It would save 0.14 ms per frame for a pudding. In return it needs a page that is cross-origin isolated, a second module for shared memory built with a target feature that Rust calls unstable, and threads that spin during `step`. The gain grows with the size of the lattice, so the decision should be looked at again if finer lattices are wanted. The prototype is kept as [team.patch](../../native/research/team.patch). To repeat the table, apply it to commit `e68e0fc` in a separate copy, run `node native/build.mjs`, then `node native/tools/team.ts 7 0,1,2,3,4,6`.
+We left it out of the app. It would save 0.14 ms per frame for a pudding. In return it needs a page that is cross-origin isolated, a second module for shared memory built with a target feature that Rust calls unstable, and threads that spin during `step`. The gain grows with the size of the lattice, so the decision should be looked at again if finer lattices are wanted. The prototype is kept as [team.patch](../../native/research/team.patch). To repeat the table, apply it to commit `843c810` in a separate copy, run `node native/build.mjs`, then `node native/tools/team.ts 7 0,1,2,3,4,6`.
 
 ## What did not work
 

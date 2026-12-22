@@ -1,5 +1,5 @@
 // Two existing kernels, written out operation by operation so that they can be counted: `solveCells` of the reference,
-// and the shader of `src/gpu/shader.ts` as of commit c9db986. `check.ts` proves that the graphs compute what those do.
+// and the shader of `src/gpu/shader.ts` as of commit 63fc287. `check.ts` proves that the graphs compute what those do.
 import {
   add, add3, cross, div, dot, fma, fma3, input, input3, map3, max, mul, neg, neg3, num, type Outputs, output3, scale3, sub, sub3, sum, type V3, type Val,
 } from "./graph.ts";

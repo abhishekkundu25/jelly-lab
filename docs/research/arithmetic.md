@@ -38,7 +38,7 @@ The factor of class 1 alone is 1.14 over the shader, and 1.86 over the reference
 
 ## Held-out scenes
 
-Run once, with the kernels as they were at commit `3b7d472`. Largest node error:
+Run once, with the kernels as they were at commit `90e0e30`. Largest node error:
 
 | Kernel | soft ring | firm bear | pulled star | halved heart | fine pudding |
 | --- | --- | --- | --- | --- | --- |
@@ -151,7 +151,7 @@ Every cell waits for the one before it anyway, so the chains do not get longer. 
 
 ### Measured
 
-1536 awake jellies, Apple M6, headless Chrome 159, GPU timestamps over 40 frames, median of 3 rounds in changing order, under the lock. The solver is a copy of `src/gpu` at `94c5f1c`. It reached 919 M cell-substeps/s here, against the 1064 M in `webgpu.md`. We did not look for the reason, so only the ratios count.
+1536 awake jellies, Apple M6, headless Chrome 159, GPU timestamps over 40 frames, median of 3 rounds in changing order, under the lock. The solver is a copy of `src/gpu` at `3f664b8`. It reached 919 M cell-substeps/s here, against the 1064 M in `webgpu.md`. We did not look for the reason, so only the ratios count.
 
 | Variant | Pudding, ms per frame | Speed | Cube | Star |
 | --- | --- | --- | --- | --- |

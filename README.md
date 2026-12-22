@@ -2,6 +2,11 @@
 
 A wobbling, translucent jelly on a stone table, in the browser. Grab it, poke it, slice it, tear it, smash it.
 
+**[Play it in your browser](https://abhishekkundu25.github.io/jelly-lab/)**
+
+- [Jelly field](https://abhishekkundu25.github.io/jelly-lab/field.html): a thousand jellies on the graphics chip. Needs a browser with WebGPU.
+- [Blind test](https://abhishekkundu25.github.io/jelly-lab/blind/dev/): which of two jellies is the original, and which is a coarser copy?
+
 ## Run it
 
 ```sh
@@ -46,8 +51,11 @@ The settings have a Graphics choice. Auto starts at High and steps down when the
 | --- | --- |
 | `npm test` | Runs the geometry, physics and audio tests |
 | `npm run build` | Checks types and builds to `dist/` |
+| `npm run build:site` | Builds what GitHub Pages serves. A push to `main` publishes it. |
 | `npm run play -- all` | Plays every tool in headless Chrome and writes contact sheets and frame times (needs `npm run dev`) |
 
 `npm run play` expects the dev server on port 5170: `npm run dev -- --port 5170`.
 
 [docs/architecture.md](docs/architecture.md) explains how the parts fit together.
+
+[docs/PERFORMANCE_RESEARCH.md](docs/PERFORMANCE_RESEARCH.md) is the log of the work on speed: what was measured, what worked and what did not.

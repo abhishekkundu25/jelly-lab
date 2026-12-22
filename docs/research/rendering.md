@@ -10,7 +10,7 @@ None of the techniques is new. What we add is the measurement of each on this re
 
 ## Method
 
-`node bench/render.mjs <shots|time|passes>` draws fixed scenes with the renderer in `src` and with that of commit `4422fbe`, the last one before this work.
+`node bench/render.mjs <shots|time|passes>` draws fixed scenes with the renderer in `src` and with that of commit `5bd2da3`, the last one before this work.
 
 - **Scenes.** The frozen solver and the frozen deformation in `bench/reference` make a tape of 40 frames that is played forwards and backwards. Camera, tools, time steps and random numbers are fixed. `pudding` rests but is redrawn in every frame, `still` rests, `orbit` rests while the camera turns, `wobble` moves, `halt` stops in the middle of a wobble, `pieces` has about 30 bodies and crumbs, `hole`, `grinder` and `knife` show the gadgets and a tool, and `flavours` shows the milky, the dark and a pale jelly from close by.
 - **Machine.** Apple M6 with 12 GPU cores, macOS, Chrome 159 headless with ANGLE on Metal. High draws 2592x1620 pixels, Medium 1918x1199, Low 1386x866. Other partners used the CPU at the same time. All timing holds the lock in `bench/lock.ts`.
