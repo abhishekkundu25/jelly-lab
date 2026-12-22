@@ -16,6 +16,7 @@ uniform float uPhase;
 uniform float uPower;
 out vec2 vAcross;
 out float vLight;
+flat out float vSharpness;
 
 float hash(float n) { return fract(sin(n * 78.233 + 1.7) * 43758.5453); }
 
@@ -45,6 +46,9 @@ void main() {
   vec2 shift = vec2(-heading.y, heading.x) * side + (along == 0.0 ? heading : vec2(0.0));
   here.xy += shift * size * 4.0 / vec2(uAspect, 1.0);
   gl_Position = here;
+  // The bright core stays about a pixel wide, or it would break up into dashes.
+  float halfWidth = size * 4.0 / here.w * 0.5 * float(textureSize(uOpaqueDepth, 0).y);
+  vSharpness = min(halfWidth * halfWidth, 60.0);
 
   vec2 uv = here.xy / here.w * 0.5 + 0.5;
   float d = textureLod(uOpaqueDepth, uv, 0.0).r * 2.0 - 1.0;
