@@ -1,6 +1,6 @@
 import type { BodyShape, Material, Vec3 } from "../core/types.ts";
 import { DEFAULT_GRAVITY, DEFAULT_MATERIAL, stiffnessOf } from "../physics/material.ts";
-import { CELL_LANES, cellTable, contactTable, createPlan, groupTable, restTable, skinTable, SUBSTEP, type Plan } from "./plan.ts";
+import { contactTable, createPlan, restTable, skinTable, SUBSTEP, turnTables, type Plan } from "./plan.ts";
 import { kickShader, stepShader } from "./shader.ts";
 
 const FLOAT = 4;
@@ -9,8 +9,10 @@ const JELLY_WORDS = 8;
 const FAR = 1e6;
 
 export interface FieldOptions {
-  /** Contact points that lie higher at rest are never tested. Only for shapes that do not fall over. */
-  readonly footHeight?: number;
+  /** Directions of the shape that may point down once it has fallen over, to step it faster then. */
+  readonly lying?: readonly Vec3[];
+  /** Tests every contact point all the time, to check the choice of stances. */
+  readonly testsAll?: boolean;
   readonly material?: Material;
   readonly gravity?: number;
   /** Substeps of 1/720 second in each frame. */
@@ -50,14 +52,13 @@ export interface JellyState {
 
 export async function createField(
   device: GPUDevice, shape: BodyShape, capacity: number,
-  { footHeight = Infinity, material = DEFAULT_MATERIAL, gravity = DEFAULT_GRAVITY, substeps = 12, maySleep = true }: FieldOptions = {},
+  { lying, testsAll = false, material = DEFAULT_MATERIAL, gravity = DEFAULT_GRAVITY, substeps = 12, maySleep = true }: FieldOptions = {},
 ): Promise<Field> {
-  const plan = createPlan(shape, footHeight);
-  const { body, scale, contacts } = plan;
+  const plan = createPlan(shape, { lying, testsAll });
+  const { body, scale } = plan;
   const { nodeCount } = body;
   const { nodeRest, cellSize } = shape.lattice;
-  const slotCount = plan.schedule.period * CELL_LANES;
-  const contactCount = Math.max(1, contacts.length);
+  const contactCount = body.contacts.length;
   const stiffness = { shear: 0, bulk: 0, viscosity: 0, slow: 0 };
   stiffnessOf(material, stiffness);
   const [stepper, kicker] = await Promise.all([pipelineOf(device, stepShader(plan)), pipelineOf(device, kickShader(plan))]);
@@ -70,21 +71,19 @@ export async function createField(
   };
   const state = (words: number) => device.createBuffer({ size: FLOAT * words * capacity, usage: STORAGE | COPY_SRC | COPY_DST });
   const places = state(4 * nodeCount), shifts = state(3 * nodeCount), still = state(3 * nodeCount);
-  const creep = state(6 * slotCount), grips = state(4 * contactCount), jellies = state(JELLY_WORDS);
+  const creep = state(6 * body.cellCount), grips = state(4 * contactCount), jellies = state(JELLY_WORDS);
 
   const params = new ArrayBuffer(32);
   new Float32Array(params).set([stiffness.shear, stiffness.bulk, stiffness.slow, gravity * SUBSTEP ** 2 * scale]);
   new Uint32Array(params).set([substeps, +maySleep], 4);
-  const cells = new Uint32Array(cellTable(plan, stiffness)), groups = groupTable(plan);
-  const turns = new Uint32Array(cells.length + groups.length);
-  turns.set(cells);
-  turns.set(groups, cells.length);
+  const { turns, stances } = turnTables(plan, stiffness);
   const rest = filled(restTable(plan), STORAGE);
   const shared = [filled(params, UNIFORM), filled(turns, STORAGE), filled(contactTable(plan), STORAGE), rest, filled(skinTable(plan), STORAGE)];
   const own = [places, shifts, creep, grips, still, jellies];
-  const stepBindings = bind(device, stepper, [...shared, ...own]);
+  const stanceTable = filled(stances, UNIFORM);
+  const stepBindings = bind(device, stepper, [...shared, ...own, stanceTable]);
 
-  const atRest = Float32Array.from({ length: 6 * slotCount }, (_, i) => (i % 6 < 3 ? 1 : 0));
+  const atRest = Float32Array.from({ length: 6 * body.cellCount }, (_, i) => (i % 6 < 3 ? 1 : 0));
   const offTable = Float32Array.from({ length: 4 * contactCount }, (_, i) => (i % 4 === 1 ? -1 : 0));
   const write = (buffer: GPUBuffer, jelly: number, data: Float32Array<ArrayBuffer>) => device.queue.writeBuffer(buffer, jelly * data.byteLength, data);
   const sizeOf = (buffers: readonly GPUBuffer[]) => buffers.reduce((sum, buffer) => sum + buffer.size, 0);
@@ -143,7 +142,7 @@ export async function createField(
       }
       return { position, velocity, topSpeed: own[3], asleep: own[6] !== 0 };
     },
-    destroy: () => [...shared, ...own].forEach((buffer) => buffer.destroy()),
+    destroy: () => [...shared, ...own, stanceTable].forEach((buffer) => buffer.destroy()),
   };
 }
 

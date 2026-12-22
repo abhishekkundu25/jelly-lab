@@ -1,5 +1,5 @@
 import {
-  CELL_LANES, CELL_WORDS, CONTACT_LANES, CONTACT_WORDS, COUNT_SHIFT, GROUP_WORDS, MOST_POINTS, STAGE_SHIFT, SUBSTEP, USED, type Plan,
+  CELL_LANES, CELL_WORDS, CONTACT_LANES, CONTACT_WORDS, GROUP_WORDS, MOST_POINTS, STAGE_SHIFT, SUBSTEP, USED, type Plan,
 } from "./plan.ts";
 
 /**
@@ -13,20 +13,21 @@ import {
  * The shifts change with every cell and live in workgroup memory for the whole frame. The places change once
  * per substep and stay in their buffer, because workgroup memory limits how many workgroups a core takes on.
  */
-export function stepShader({ body, schedule, contacts, scale }: Plan): string {
-  const { period, span } = schedule;
+export function stepShader({ body, stances, scale }: Plan): string {
   const nodes = body.nodeCount, skin = body.contacts.length;
   const THREADS = CELL_LANES + CONTACT_LANES;
   const length = (x: number) => literal(x * scale);
   return /* wgsl */ `
 struct Params { shear: f32, bulk: f32, slow: f32, fall: f32, substeps: u32, maySleep: u32 }
 ${JELLY}
+struct Stance { period: u32, span: u32, cells: u32, groups: u32 }
 
 @group(0) @binding(0) var<uniform> params: Params;
-/** The turns of the cells, and from GROUPS on those of the contacts. */
+/** For each stance the turns of the cells, and then those of the contacts. */
 @group(0) @binding(1) var<storage, read> tables: array<vec4u>;
 @group(0) @binding(2) var<storage, read> contactTable: array<vec4f>;
 @group(0) @binding(3) var<storage, read> rest: array<vec4f>;
+/** The nodes around each contact point. */
 @group(0) @binding(4) var<storage, read> skin: array<vec4u>;
 @group(0) @binding(5) var<storage, read_write> places: array<vec4f>;
 @group(0) @binding(6) var<storage, read_write> shifts: array<array<f32, 3>>;
@@ -36,13 +37,16 @@ ${JELLY}
 /** Where the nodes were when the jelly last moved. */
 @group(0) @binding(9) var<storage, read_write> still: array<array<f32, 3>>;
 @group(0) @binding(10) var<storage, read_write> jellies: array<Jelly>;
+@group(0) @binding(11) var<uniform> stances: array<Stance, ${stances.length}>;
 
 var<workgroup> shift: array<array<f32, 3>, ${nodes}>;
 var<workgroup> gathered: array<f32, ${THREADS}>;
 /** Substeps until the motion is checked again. 0 if the jelly sleeps. */
 var<workgroup> pause: u32;
+/** One bit for each stance that tests all contact points that may reach the table soon. */
+var<workgroup> fitting: atomic<u32>;
+var<workgroup> stance: Stance;
 
-const GROUPS = ${(CELL_WORDS / 4) * period * CELL_LANES}u;
 const DT = ${literal(SUBSTEP)};
 
 // The jelly that this thread works on.
@@ -53,6 +57,8 @@ var<private> offset: vec3f;
 var<private> seal: f32;
 /** Substeps of the current run. */
 var<private> steps: u32;
+/** Where the turns of this team begin. */
+var<private> table: u32;
 
 struct Face { c0: vec3f, c1: vec3f, c2: vec3f, c3: vec3f }
 
@@ -94,9 +100,9 @@ fn start(entry: u32, turn: u32) {
 
 /** The body of \`solveCells\` in elasticity.ts for one cell. */
 fn solveCell(slot: u32, turn: u32) {
-  let at = slot * ${CELL_WORDS / 4}u;
-  let creepAt = creepBase + 3u * slot;
+  let at = table + slot * ${CELL_WORDS / 4}u;
   let head = tables[at];
+  let creepAt = creepBase + 3u * (head.x & ${USED - 1}u);
   if ((head.x & ${USED}u) == 0u || turn - (head.x >> ${STAGE_SHIFT}u) >= steps) { return; }
   let packed = tables[at + 1u];
   // Nodes at the low and the high side of the cell along x.
@@ -210,16 +216,15 @@ fn solvePoint(i: u32) {
 
 /** The contact points of one group. */
 fn solveGroup(slot: u32, turn: u32) {
-  let at = slot * ${GROUP_WORDS / 4}u;
-  let head = tables[GROUPS + at];
-  let packed = tables[GROUPS + at + 1u];
+  let at = table + slot * ${GROUP_WORDS / 4}u;
+  let head = tables[at];
   start(head.y, turn);
   start(head.z, turn);
-  start(head.w, turn);
-  let count = (head.x & 0xffffu) >> ${COUNT_SHIFT}u;
+  let count = head.x & 0xffffu;
   if (count == 0u || turn - (head.x >> ${STAGE_SHIFT}u) >= steps) { return; }
-  let first = head.x & ${(1 << COUNT_SHIFT) - 1}u;
-  lighter = mat2x4f(bitcast<vec4f>(tables[GROUPS + at + 2u]), bitcast<vec4f>(tables[GROUPS + at + 3u]));
+  let packed = tables[at + 1u];
+  lighter = mat2x4f(bitcast<vec4f>(tables[at + 2u]), bitcast<vec4f>(tables[at + 3u]));
+  let points = tables[at + 4u];
   let n0 = unpack(packed.xy); let n1 = unpack(packed.zw);
   let q0 = placeOf(nodeBase + n0.x); let q1 = placeOf(nodeBase + n0.y); let q2 = placeOf(nodeBase + n0.z); let q3 = placeOf(nodeBase + n0.w);
   let q4 = placeOf(nodeBase + n1.x); let q5 = placeOf(nodeBase + n1.y); let q6 = placeOf(nodeBase + n1.z); let q7 = placeOf(nodeBase + n1.w);
@@ -231,7 +236,7 @@ fn solveGroup(slot: u32, turn: u32) {
   mx = mat2x4f(s0.x, s1.x, s2.x, s3.x, s4.x, s5.x, s6.x, s7.x);
   my = mat2x4f(s0.y, s1.y, s2.y, s3.y, s4.y, s5.y, s6.y, s7.y);
   mz = mat2x4f(s0.z, s1.z, s2.z, s3.z, s4.z, s5.z, s6.z, s7.z);
-${each((k) => `  if (count > ${k}u) { solvePoint(first + ${k}u); }`)}
+${each((k) => `  if (count > ${k}u) { solvePoint(points[${k}]); }`)}
   setShift(n0.x, vec3f(mx[0].x, my[0].x, mz[0].x)); setShift(n0.y, vec3f(mx[0].y, my[0].y, mz[0].y));
   setShift(n0.z, vec3f(mx[0].z, my[0].z, mz[0].z)); setShift(n0.w, vec3f(mx[0].w, my[0].w, mz[0].w));
   setShift(n1.x, vec3f(mx[1].x, my[1].x, mz[1].x)); setShift(n1.y, vec3f(mx[1].y, my[1].y, mz[1].y));
@@ -264,11 +269,39 @@ fn limitMotion(first: u32, time: f32) -> f32 {
   return sqrt(top) / ${literal(scale * SUBSTEP)};
 }
 
+fn heightAt(n: u32) -> f32 { return places[nodeBase + n].y + shift[n][1]; }
+
+/**
+ * Drops the stances that leave out a contact point within the margin of the table. Returns the area of the points
+ * that grip the table.
+ */
+fn search(first: u32, margin: f32) -> f32 {
+  var foot = 0.0;
+  var fits = ${2 ** stances.length - 1}u;
+  for (var i = first; i < ${skin}u; i += ${THREADS}u) {
+    let at = contactTable[${CONTACT_WORDS / 4}u * i];
+    let n = skin[i];
+    let low = n & vec4u(0xffffu); let high = n >> vec4u(16u);
+    let e = mix(
+      vec4f(heightAt(low.x), heightAt(low.y), heightAt(low.z), heightAt(low.w)),
+      vec4f(heightAt(high.x), heightAt(high.y), heightAt(high.z), heightAt(high.w)), at.x);
+    let f = mix(e.xz, e.yw, at.y);
+    let y = at.w + offset.y + mix(f.x, f.y, at.z);
+    // A point that grips is no higher than the film, but the last corrections of a substep may lift it a little.
+    if (y > margin + FILM) { continue; }
+    let known = contactTable[${CONTACT_WORDS / 4}u * i + 1u];
+    if (grips[gripBase + i].x > 0.0) { foot += known.z; }
+    if (y <= margin) { fits &= bitcast<u32>(known.w); }
+  }
+  atomicAnd(&fitting, fits);
+  return foot;
+}
+
 /** Whether any contact point went further than this since the jelly last moved. Expects that way in \`shift\`. */
 fn hasMoved(first: u32, limit: f32) -> bool {
   for (var i = first; i < ${skin}u; i += ${THREADS}u) {
-    let n = skin[2u * i];
-    let at = bitcast<vec4f>(skin[2u * i + 1u]);
+    let n = skin[i];
+    let at = contactTable[${CONTACT_WORDS / 4}u * i];
     let low = n & vec4u(0xffffu); let high = n >> vec4u(16u);
     let e0 = mix(shiftOf(low.x), shiftOf(high.x), at.x); let e1 = mix(shiftOf(low.y), shiftOf(high.y), at.x);
     let e2 = mix(shiftOf(low.z), shiftOf(high.z), at.x); let e3 = mix(shiftOf(low.w), shiftOf(high.w), at.x);
@@ -289,8 +322,8 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) th
   let run = workgroupUniformLoad(&pause);
   if (run == 0u) { return; }
   nodeBase = jelly * ${nodes}u;
-  creepBase = jelly * ${3 * period * CELL_LANES}u;
-  gripBase = jelly * ${Math.max(1, contacts.length)}u;
+  creepBase = jelly * ${3 * body.cellCount}u;
+  gripBase = jelly * ${skin}u;
   offset = own.offset;
   for (var n = thread; n < ${nodes}u; n += ${THREADS}u) { shift[n] = shifts[nodeBase + n]; }
   workgroupBarrier();
@@ -298,26 +331,32 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) th
   for (var done = 0u; done < params.substeps; done += run) {
     let count = min(run, params.substeps - done);
     steps = count;
-    _ = limitMotion(thread, f32(count) * DT);
-    var foot = 0.0;
-    for (var i = thread; i < ${contacts.length}u; i += ${THREADS}u) {
-      foot += select(0.0, contactTable[${CONTACT_WORDS / 4}u * i + 1u].z, grips[gripBase + i].x > 0.0);
-    }
-    gathered[thread] = foot;
+    gathered[thread] = limitMotion(thread, f32(count) * DT);
+    if (thread == 0u) { atomicStore(&fitting, ${2 ** stances.length - 1}u); }
+    workgroupBarrier();
+    // The margin of \`detectTable\` in contacts.ts, which sets for the reference which points it tests.
+    let margin = FILM + ${literal(1.5 * scale)} * most() * f32(count) * DT;
+    workgroupBarrier();
+    gathered[thread] = search(thread, margin);
     workgroupBarrier();
     seal = min(1.0, sum() / 1.25);
+    if (thread == 0u) { stance = stances[countTrailingZeros(atomicLoad(&fitting))]; }
+    let now = workgroupUniformLoad(&stance);
+    let period = now.period;
+    let lane = thread % ${CELL_LANES}u;
+    table = select(now.groups, now.cells, thread < ${CELL_LANES}u);
 
     var tick = 0u; var turn = 0u;
-    for (var t = 0u; t < ${span}u + (count - 1u) * ${period}u; t++) {
+    for (var t = 0u; t < now.span + (count - 1u) * period; t++) {
       workgroupBarrier();
       storageBarrier();
       if (thread < ${CELL_LANES}u) {
-        solveCell(tick * ${CELL_LANES}u + thread, turn);
+        solveCell(tick * ${CELL_LANES}u + lane, turn);
       } else {
-        solveGroup(tick * ${CONTACT_LANES}u + thread - ${CELL_LANES}u, turn);
+        solveGroup(tick * ${CONTACT_LANES}u + lane, turn);
       }
       tick++;
-      if (tick == ${period}u) { tick = 0u; turn++; }
+      if (tick == period) { tick = 0u; turn++; }
     }
     workgroupBarrier();
     storageBarrier();

@@ -6,11 +6,15 @@ import { CELL_LANES, CONTACT_LANES, createPlan, MOST_POINTS, STARTS } from "../s
 /** One thing that a substep does to a node: it starts it, or solves a cell or group. */
 interface Touch { readonly tick: number; readonly substep: number; readonly order: number }
 
-const moulds: [MouldId, number][] = [["pudding", 0.05], ["ring", Infinity], ["bear", Infinity]];
+const plans = (["pudding", "ring", "bear"] as MouldId[]).map((mould) => ({ mould, plan: createPlan(createMould(mould), { lying: [[0, 0, -1]] }) }));
+const stances = plans.flatMap(({ mould, plan }) => plan.stances.map((stance, i) => ({ mould, i, stance, body: plan.body })));
 
-describe.each(moulds)("schedule of the %s with a foot of %d", (mould, footHeight) => {
-  const plan = createPlan(createMould(mould), footHeight);
-  const { jobs, body, schedule: { period, span, tick, lane, startTick, startLane } } = plan;
+it.each(plans)("ends with a stance of the $mould that tests everything", ({ plan }) => {
+  expect(plan.stances.at(-1)!.tests.every(Boolean)).toBe(true);
+});
+
+describe.each(stances)("stance $i of the $mould", ({ stance, body }) => {
+  const { jobs, schedule: { period, span, tick, lane, startTick, startLane } } = stance;
 
   it("does the same to every node in the same order as the sequential solver", () => {
     const touches: Touch[][] = Array.from({ length: body.nodeCount }, () => []);
@@ -46,12 +50,9 @@ describe.each(moulds)("schedule of the %s with a foot of %d", (mould, footHeight
     startTick.forEach((t, node) => take("start", t, startLane[node], STARTS * CONTACT_LANES));
   });
 
-  it("covers every contact point of the foot once, in the order of the reference", () => {
-    const seen = plan.groups.flatMap(({ first, count }) => Array.from({ length: count }, (_, i) => first + i));
-    expect(seen).toEqual(Array.from(plan.contacts, (_, i) => i));
-    for (const { count } of plan.groups) expect(count).toBeLessThanOrEqual(MOST_POINTS);
-    const { rest } = body.shape.surface;
-    const foot = Array.from(body.contacts.keys()).filter((i) => rest[3 * body.contacts[i] + 1] < footHeight);
-    expect(Array.from(plan.contacts)).toEqual(foot);
+  it("covers every tested contact point once, in the order of the reference", () => {
+    const tested = Array.from(stance.tests.keys()).filter((i) => stance.tests[i]);
+    expect(stance.groups.flatMap(({ points }) => points)).toEqual(tested);
+    for (const { points } of stance.groups) expect(points.length).toBeLessThanOrEqual(MOST_POINTS);
   });
 });

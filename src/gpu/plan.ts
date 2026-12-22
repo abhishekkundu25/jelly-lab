@@ -1,4 +1,4 @@
-import type { BodyShape } from "../core/types.ts";
+import type { BodyShape, Vec3 } from "../core/types.ts";
 import { Body } from "../physics/body.ts";
 import type { Stiffness } from "../physics/material.ts";
 import { cornerWeights } from "../physics/pool.ts";
@@ -11,12 +11,10 @@ export const SUBSTEP = 1 / 720;
  */
 export const CELL_LANES = 32, CONTACT_LANES = 32, STARTS = 2;
 /** Words per entry of the tables below. The shader reads them in this layout. */
-export const CELL_WORDS = 20, GROUP_WORDS = 16, CONTACT_WORDS = 8, SKIN_WORDS = 8;
+export const CELL_WORDS = 20, GROUP_WORDS = 20, CONTACT_WORDS = 8, STANCE_WORDS = 4;
 
-/** An entry in use holds this bit, and above it the periods until its first turn. */
+/** An entry in use holds this bit. Above it are the periods until its first turn, below it the number of a cell or node. */
 export const USED = 0x8000, STAGE_SHIFT = 16;
-/** The entry of a group holds its first contact point and from this bit on their number, which is 0 if not in use. */
-export const COUNT_SHIFT = 12;
 /** Most contact points in a group. */
 export const MOST_POINTS = 4;
 
@@ -25,63 +23,105 @@ const EMPTY_DRAG = 0.01;
 /** Everything about a kind of jelly that all of its copies share. */
 export interface Plan {
   readonly body: Body;
-  /** One job per cell, in the order of the cells, and then one per group. */
-  readonly jobs: readonly Job[];
-  readonly groups: readonly Group[];
-  readonly schedule: Schedule;
-  /** Contact points that the table is tested against, in the order in which the shader stores them. */
-  readonly contacts: Uint32Array;
+  /** From the shortest schedule to the longest. The last one tests all contact points. */
+  readonly stances: readonly Stance[];
   /** Positions are stored in units of four cells, in which the deformation gradient is a plain sum of corners. */
   readonly scale: number;
-  /** Place of each job in its table: its tick within the period, times the threads for its kind, plus its thread. */
-  readonly slot: Uint32Array;
 }
 
-/** Contact points in one cell that follow each other in the order of the reference. */
+/** A schedule that tests only some contact points. Most of them are nowhere near the table at any one time. */
+export interface Stance {
+  /** For each contact point whether it is tested. */
+  readonly tests: Uint8Array;
+  readonly groups: readonly Group[];
+  /** One job per cell, in the order of the cells, and then one per group. */
+  readonly jobs: readonly Job[];
+  readonly schedule: Schedule;
+}
+
+/** Contact points in one cell, in the order of the reference and with no other tested point between them. */
 interface Group {
   readonly cell: number;
   readonly sparse: boolean;
-  readonly first: number;
-  count: number;
+  readonly points: number[];
 }
 
-/** `footHeight` leaves out contact points that lie higher at rest, for shapes that never fall over. */
-export function createPlan(shape: BodyShape, footHeight = Infinity): Plan {
+const DOWN: Vec3 = [0, -1, 0];
+/** How far above the lowest point a stance tests, in units. The least is what jelly at rest needs. */
+const DEPTHS = [0.07, 0.1, 0.18, 0.3];
+/** Jelly that fell over is not as flat below, and rolls. */
+const LYING_DEPTHS = [0.3, 0.45];
+
+/**
+ * `lying` has further directions of the shape that may point down once it has fallen over. With `testsAll` there
+ * is only the stance that tests every contact point.
+ */
+export function createPlan(shape: BodyShape, { lying = [], testsAll = false }: { lying?: readonly Vec3[]; testsAll?: boolean } = {}): Plan {
   const body = new Body(0, shape);
-  const { cells, cellSize } = shape.lattice;
+  if (body.contacts.length > MOST_CONTACTS) throw new Error("Too many contact points");
+  const { rest } = shape.surface;
+  const near = (down: Vec3, depth: number) => {
+    const reach = Float64Array.from(body.contacts, (v) => down[0] * rest[3 * v] + down[1] * rest[3 * v + 1] + down[2] * rest[3 * v + 2]);
+    const furthest = reach.reduce((a, b) => Math.max(a, b));
+    return Uint8Array.from(reach, (r) => +(r >= furthest - depth));
+  };
+  const none = new Uint8Array(body.contacts.length), all = none.slice().fill(1);
+  const wanted = testsAll ? [all] : [none, ...DEPTHS.map((d) => near(DOWN, d)), ...lying.flatMap((down) => LYING_DEPTHS.map((d) => near(down, d))), all];
+  const stances = wanted.map((tests) => createStance(body, tests));
+  const full = stances.at(-1)!;
+  // Testing less is only worth it if it takes less time.
+  const useful = stances.filter((stance) => stance === full || ticksOf(stance) < ticksOf(full));
+  if (useful.length > MOST_STANCES) throw new Error("Too many stances");
+  return { body, stances: useful.sort((a, b) => ticksOf(a) - ticksOf(b)), scale: 1 / (4 * shape.lattice.cellSize) };
+}
+
+/** Bits of a word in the contact table say which stances test a point. */
+const MOST_STANCES = 32;
+const MOST_CONTACTS = 0xffff;
+
+const ticksOf = ({ schedule: { period, span } }: Stance) => 11 * period + span;
+
+function createStance(body: Body, tests: Uint8Array): Stance {
+  const { lattice: { cells }, embedding } = body.shape;
   const groups: Group[] = [];
-  const contacts: number[] = [];
   body.contacts.forEach((vertex, i) => {
-    if (shape.surface.rest[3 * vertex + 1] >= footHeight) return;
-    const cell = shape.embedding.cell[vertex], sparse = i < body.sparseContacts;
+    if (!tests[i]) return;
+    const cell = embedding.cell[vertex], sparse = i < body.sparseContacts;
     const group = groups.at(-1);
-    if (group && group.cell === cell && group.sparse === sparse && group.count < MOST_POINTS) group.count++;
-    else groups.push({ cell, sparse, first: contacts.length, count: 1 });
-    contacts.push(i);
+    if (group && group.cell === cell && group.sparse === sparse && group.points.length < MOST_POINTS) group.points.push(i);
+    else groups.push({ cell, sparse, points: [i] });
   });
-
-  if (contacts.length >= 1 << COUNT_SHIFT) throw new Error("Too many contact points");
-
   const nodesOf = (cell: number) => cells.subarray(8 * cell, 8 * cell + 8);
   const jobs = [
     ...Array.from({ length: body.cellCount }, (_, cell) => ({ nodes: nodesOf(cell), isContact: false })),
     ...groups.map(({ cell }) => ({ nodes: nodesOf(cell), isContact: true })),
   ];
-  const plan = schedule(jobs, body.nodeCount, CELL_LANES, CONTACT_LANES, STARTS * CONTACT_LANES);
-  const slot = plan.tick.map((tick, job) => (tick % plan.period) * (jobs[job].isContact ? CONTACT_LANES : CELL_LANES) + plan.lane[job]);
-  return { body, jobs, groups, schedule: plan, contacts: Uint32Array.from(contacts), scale: 1 / (4 * cellSize), slot };
+  return { tests, groups, jobs, schedule: schedule(jobs, body.nodeCount, CELL_LANES, CONTACT_LANES, STARTS * CONTACT_LANES) };
 }
 
-/** What each thread of the first team does at each tick. Holds the material, so it changes with that. */
-export function cellTable(
-  { body, jobs, schedule: { period, tick }, scale, slot }: Plan, { shear, bulk, viscosity, slow }: Stiffness,
-): ArrayBuffer {
-  const out = new ArrayBuffer(4 * CELL_WORDS * period * CELL_LANES);
-  const u = new Uint32Array(out), f = new Float32Array(out);
+/** What every thread does at every tick, for all stances, and where each stance begins. Holds the material. */
+export function turnTables(plan: Plan, stiffness: Stiffness): { turns: Uint32Array<ArrayBuffer>; stances: Uint32Array<ArrayBuffer> } {
+  const tables = plan.stances.map((stance) => [cellTable(plan, stance, stiffness), groupTable(plan, stance)]);
+  const turns = new Uint32Array(tables.flat().reduce((sum, table) => sum + table.length, 0));
+  const stances = new Uint32Array(STANCE_WORDS * tables.length);
+  let at = 0;
+  tables.forEach(([cells, groups], i) => {
+    const { period, span } = plan.stances[i].schedule;
+    stances.set([period, span, at / 4, (at + cells.length) / 4], STANCE_WORDS * i);
+    turns.set(cells, at);
+    turns.set(groups, at + cells.length);
+    at += cells.length + groups.length;
+  });
+  return { turns, stances };
+}
+
+/** What each thread of the first team does at each tick. */
+function cellTable({ body, scale }: Plan, { jobs, schedule: { period, tick, lane } }: Stance, { shear, bulk, viscosity, slow }: Stiffness): Uint32Array {
+  const u = new Uint32Array(CELL_WORDS * period * CELL_LANES), f = new Float32Array(u.buffer);
   for (let cell = 0; cell < body.cellCount; cell++) {
-    const at = CELL_WORDS * slot[cell];
+    const at = CELL_WORDS * ((tick[cell] % period) * CELL_LANES + lane[cell]);
     const { nodes } = jobs[cell];
-    u[at] = USED | (Math.floor(tick[cell] / period) << STAGE_SHIFT);
+    u[at] = cell | USED | (Math.floor(tick[cell] / period) << STAGE_SHIFT);
     const w = Array.from(nodes, (node) => 1 / body.nodeMass[node]);
     for (let k = 0; k < 8; k++) f[at + 8 + (k >> 1) + 4 * (k & 1)] = w[k];
     for (let k = 0; k < 4; k++) u[at + 4 + k] = nodes[2 * k] | (nodes[2 * k + 1] << 16);
@@ -97,36 +137,39 @@ export function cellTable(
     f[at + 16] = 4 * load;
     f[at + 17] = 4 * load * mobility * (shear + viscous);
   }
-  return out;
+  return u;
 }
 
 /** What each thread of the second team does at each tick: a group of contact points, and the start of nodes. */
-export function groupTable({ jobs, groups, body, schedule: { period, tick, startTick, startLane }, slot }: Plan): Uint32Array<ArrayBuffer> {
-  const out = new Uint32Array(GROUP_WORDS * period * CONTACT_LANES);
-  groups.forEach(({ first, count }, g) => {
+function groupTable({ body }: Plan, { groups, jobs, schedule: { period, tick, lane, startTick, startLane } }: Stance): Uint32Array {
+  const u = new Uint32Array(GROUP_WORDS * period * CONTACT_LANES), f = new Float32Array(u.buffer);
+  groups.forEach(({ points }, g) => {
     const job = body.cellCount + g;
     const { nodes } = jobs[job];
-    const at = GROUP_WORDS * slot[job];
-    out[at] = first | (count << COUNT_SHIFT) | (Math.floor(tick[job] / period) << STAGE_SHIFT);
-    for (let k = 0; k < 4; k++) out[at + 4 + k] = nodes[2 * k] | (nodes[2 * k + 1] << 16);
-    new Float32Array(out.buffer).set(Array.from(nodes, (node) => 1 / body.nodeMass[node]), at + 8);
+    const at = GROUP_WORDS * ((tick[job] % period) * CONTACT_LANES + lane[job]);
+    u[at] = points.length | (Math.floor(tick[job] / period) << STAGE_SHIFT);
+    for (let k = 0; k < 4; k++) u[at + 4 + k] = nodes[2 * k] | (nodes[2 * k + 1] << 16);
+    f.set(Array.from(nodes, (node) => 1 / body.nodeMass[node]), at + 8);
+    u.set(points, at + 16);
   });
   startTick.forEach((t, node) => {
     const lane = startLane[node];
     const at = GROUP_WORDS * ((t % period) * CONTACT_LANES + (lane % CONTACT_LANES)) + 1 + Math.floor(lane / CONTACT_LANES);
-    out[at] = node | USED | (Math.floor(t / period) << STAGE_SHIFT);
+    u[at] = node | USED | (Math.floor(t / period) << STAGE_SHIFT);
   });
-  return out;
+  return u;
 }
 
-/** For each contact point: its place in its cell, its height at rest, the inverse of its mobility, and its area with and without that. */
-export function contactTable({ body, contacts, scale }: Plan): Float32Array<ArrayBuffer> {
+/**
+ * For each contact point: its place in its cell, its height at rest, the inverse of its mobility, its area with
+ * and without that, and the stances that test it.
+ */
+export function contactTable({ body, scale, stances }: Plan): Float32Array<ArrayBuffer> {
   const { lattice, embedding } = body.shape;
-  const out = new Float32Array(CONTACT_WORDS * Math.max(1, contacts.length));
+  const f = new Float32Array(CONTACT_WORDS * body.contacts.length), u = new Uint32Array(f.buffer);
   const weight = new Float64Array(8);
-  contacts.forEach((contact, i) => {
+  body.contacts.forEach((vertex, i) => {
     const at = CONTACT_WORDS * i;
-    const vertex = body.contacts[contact];
     const nodes = lattice.cells.subarray(8 * embedding.cell[vertex], 8 * embedding.cell[vertex] + 8);
     cornerWeights(embedding.uvw, 3 * vertex, weight, 0);
     let mobility = 0, height = 0;
@@ -134,24 +177,23 @@ export function contactTable({ body, contacts, scale }: Plan): Float32Array<Arra
       mobility += weight[k] ** 2 / body.nodeMass[node];
       height += weight[k] * lattice.nodeRest[3 * node + 1];
     });
-    for (let k = 0; k < 3; k++) out[at + k] = embedding.uvw[3 * vertex + k];
-    out[at + 3] = height * scale;
-    out[at + 4] = 1 / mobility;
-    out[at + 5] = body.contactArea[contact] * mobility;
-    out[at + 6] = body.contactArea[contact];
+    for (let k = 0; k < 3; k++) f[at + k] = embedding.uvw[3 * vertex + k];
+    f[at + 3] = height * scale;
+    f[at + 4] = 1 / mobility;
+    f[at + 5] = body.contactArea[i] * mobility;
+    f[at + 6] = body.contactArea[i];
+    u[at + 7] = stances.reduce((bits, { tests }, s) => bits | (tests[i] << s), 0);
   });
-  return out;
+  return f;
 }
 
-/** For each contact point of the whole skin: its nodes and its place in their cell. */
-export function skinTable({ body }: Plan): ArrayBuffer {
+/** For each contact point: the nodes of its cell. */
+export function skinTable({ body }: Plan): Uint32Array<ArrayBuffer> {
   const { lattice, embedding } = body.shape;
-  const out = new ArrayBuffer(4 * SKIN_WORDS * body.contacts.length);
-  const u = new Uint32Array(out), f = new Float32Array(out);
+  const out = new Uint32Array(4 * body.contacts.length);
   body.contacts.forEach((vertex, i) => {
     const c = 8 * embedding.cell[vertex];
-    for (let k = 0; k < 4; k++) u[SKIN_WORDS * i + k] = lattice.cells[c + 2 * k] | (lattice.cells[c + 2 * k + 1] << 16);
-    for (let k = 0; k < 3; k++) f[SKIN_WORDS * i + 4 + k] = embedding.uvw[3 * vertex + k];
+    for (let k = 0; k < 4; k++) out[4 * i + k] = lattice.cells[c + 2 * k] | (lattice.cells[c + 2 * k + 1] << 16);
   });
   return out;
 }
