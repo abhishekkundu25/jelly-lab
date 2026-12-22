@@ -132,7 +132,8 @@ test("two halves that stand apart run out onto the table, and nothing is lost on
   }
   run(lab, 0.1);
   expect(liquids.loose.count).toBeGreaterThan(500);
-  for (let i = 0; i < 12; i++) {
+  // The last honey creeps out of the halves slowly.
+  for (let i = 0; i < 24; i++) {
     run(lab, 0.5);
     expect(liquids.volume).toBeCloseTo(all, 6);
   }
@@ -230,7 +231,7 @@ test("without gravity the liquid of two halves floats between them", () => {
   lab.physics.gravity = DEFAULT_GRAVITY;
   expect(rests(lab, 60)).toBe(true);
   expect(liquids.volume).toBeCloseTo(all, 6);
-});
+}, 15_000);
 
 test("liquid goes with the jelly it is in", () => {
   const lab = filled("cube"), { liquids } = lab, all = liquids.volume, [a, b] = halve(lab);

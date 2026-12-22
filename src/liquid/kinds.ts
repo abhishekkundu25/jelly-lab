@@ -12,7 +12,7 @@ export interface Thickness {
   readonly damping: number;
 }
 
-const HONEY: Thickness = { pour: 1.4, thick: 0.7, tension: 0.3, spread: 260, stand: 0.052, damping: 0.62 };
+const HONEY: Thickness = { pour: 1.4, thick: 0.5, tension: 0.3, spread: 260, stand: 0.052, damping: 0.62 };
 
 /** By the id of the flavour. */
 const KINDS: Record<string, Thickness> = {
