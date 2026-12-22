@@ -1,14 +1,16 @@
-// The moist film creeps outward a little and dries at a steady rate. What has run out of a jelly stands on it in a pool,
-// which is drawn anew each time. In the film its height counts on from 1.
+// The moist film creeps outward a little and dries at a steady rate. Puddles are drawn
+// into it anew each time, for whatever sees the table only through jelly. Their depth counts on from 1.
 in vec2 vUv;
 out vec4 outColor;
 uniform sampler2D uFilm;
 uniform float uCreep;
 uniform float uDried;
 uniform sampler2D uPool;
+uniform sampler2D uPoolDye;
+uniform vec4 uPoolFrame;
+uniform float uPoolTop; // 0 without any
 
-// How deep a pool is at its rim, and at its full height.
-const float RIM = 0.017, DEEP = 0.075;
+const float WET_HALF = 7.5, FILM_COLOUR = 0.22; // as in table.glsl
 
 vec4 filmOnly(vec2 uv) {
   vec4 film = textureLod(uFilm, uv, 0.0);
@@ -23,6 +25,9 @@ void main() {
     filmOnly(vUv + vec2(0.0, t.y)) + filmOnly(vUv - vec2(0.0, t.y)));
   film = mix(film, around, uCreep);
   outColor = film * max(1.0 - uDried / max(film.w, 1e-4), 0.0);
-  vec4 pool = textureLod(uPool, vUv, 0.0);
-  if (pool.w > RIM) outColor = vec4(max(outColor.rgb, pool.rgb / pool.w), 1.0 + smoothstep(RIM, DEEP, pool.w));
+  if (uPoolTop == 0.0) return;
+  vec2 at = ((vUv * 2.0 - 1.0) * WET_HALF - uPoolFrame.xy) * uPoolFrame.zw;
+  float height = at == clamp(at, 0.0, 1.0) ? heightOf(textureLod(uPool, at, 0.0).x) : 0.0;
+  // Light goes down through it and up again.
+  if (height > 0.0) outColor = vec4(FILM_COLOUR * textureLod(uPoolDye, at, 0.0).rgb, 1.0 + steeped(height) + steeped(1.4 * height));
 }

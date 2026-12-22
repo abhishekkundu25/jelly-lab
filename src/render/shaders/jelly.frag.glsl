@@ -24,6 +24,7 @@ uniform vec2 uClip;
 uniform float uFocusZ;
 uniform vec3 uToKey;
 uniform bool uToolPresent;
+uniform bool uLiquidLater; // whether liquid.frag draws loose liquid over this
 #ifdef PANE
 // The targets of the jelly are only as large as it is on screen. Rays are followed in coordinates of this pane.
 uniform mat4 uToPane; // from the world to clip coordinates of the pane
@@ -490,6 +491,10 @@ void main() {
   vec4 frontRest = texelFetch(uFrontRest, texel, 0);
 
   int code = codeOf(frontRest.w), kind = KIND(code), flavour = MEDIUM(code);
+  if (uLiquidLater && kind == DROP && flavour >= FIRST_LIQUID) {
+    outColor = vec4(textureLod(uScene, onScreen(vUv), 0.0).rgb, 1.0);
+    return;
+  }
   int core = CORE(code); // -1 where the jelly has no pocket
   bool varied = uPattern[flavour] >= 0;
   Medium medium = Medium(uAbsorb[flavour], uScatter[flavour], uTexture[flavour].z);

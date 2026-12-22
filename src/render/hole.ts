@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Vec3 } from "../core/types";
 import { floatTarget, ScreenPass, type Uniforms } from "./passes";
+import opticsChunk from "./shaders/optics.glsl?raw";
 import tableChunk from "./shaders/table.glsl?raw";
 import copyFragment from "./shaders/copy.frag.glsl?raw";
 import holeFragment from "./shaders/hole.frag.glsl?raw";
@@ -28,7 +29,7 @@ export class Hole {
   private clock = 0;
 
   constructor(private readonly shared: Uniforms) {
-    this.bend = new ScreenPass(`${tableChunk}\n${holeFragment}`, {
+    this.bend = new ScreenPass(`${opticsChunk}\n${tableChunk}\n${holeFragment}`, {
       ...shared,
       uSource: { value: this.before.texture },
       uCenter: { value: new THREE.Vector3() }, uHorizon: { value: 1 }, uFeeding: { value: 0 }, uClock: { value: 0 },

@@ -262,6 +262,18 @@ describe("a puddle", () => {
     expect(puddle.volume).toBeCloseTo(0.2, 4);
   });
 
+  test("spreads as far along the grid as across it", () => {
+    const puddle = new Puddle(kinds);
+    for (let i = 0; i < 120; i++) puddle.add(0, 0, 0, 0.25 / 120, 0.12), puddle.update(FRAME);
+    for (let i = 0; i < 300; i++) puddle.update(FRAME);
+    const reach = Array.from({ length: 16 }, (_, k) => {
+      let r = 0;
+      while (puddle.depthAt(r * Math.cos((Math.PI * k) / 8), r * Math.sin((Math.PI * k) / 8)) > 0.01) r += 0.01;
+      return r;
+    });
+    expect(Math.min(...reach)).toBeGreaterThan(0.85 * Math.max(...reach));
+  });
+
   test("goes around a jelly, not into it", () => {
     const puddle = new Puddle(kinds), wall: number[] = [];
     for (let z = -3; z < 3; z += 0.03) for (let x = 0.5; x < 0.8; x += 0.03) wall.push(x, 0, z);
@@ -276,11 +288,15 @@ describe("a puddle", () => {
   test("comes back from a snapshot", () => {
     const puddle = new Puddle(kinds);
     puddle.add(0, 0, 0, 0.1, 0.2);
-    const shot = puddle.save();
+    puddle.add(2, 0.3, 0, 0.05, 0.2);
+    const shot = puddle.save(), { depths } = shot;
+    expect(shot.kinds).toEqual([0, 2]);
     for (let i = 0; i < 60; i++) puddle.update(FRAME);
     puddle.add(1, 1, 1, 0.1, 0.2);
     puddle.load(shot);
-    expect(puddle.volume).toBeCloseTo(0.1, 5);
+    puddle.version++;
+    expect(puddle.save()).toMatchObject({ kinds: [0, 2], depths });
+    expect(puddle.volume).toBeCloseTo(0.15, 5);
     expect(puddle.depthAt(1, 1)).toBe(0);
   });
 });

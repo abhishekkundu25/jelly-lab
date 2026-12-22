@@ -3,7 +3,7 @@ import codeChunk from "./shaders/code.glsl?raw";
 import common from "./shaders/common.glsl?raw";
 import fullscreenVertex from "./shaders/fullscreen.vert.glsl?raw";
 import { MOST_CORES, MOST_MOULDS } from "./cores";
-import { MEDIA, PATTERNS } from "./flavours";
+import { LIQUIDS, MEDIA, PATTERNS } from "./flavours";
 import { patternBlock } from "./media";
 
 /** Number of small lights in table.glsl. */
@@ -25,7 +25,7 @@ export function shader({ vertex, fragment, uniforms, defines, blocks = [], ...re
     vertexShader: `${codeChunk}\n${vertex}`,
     fragmentShader: `${common}\n${codeChunk}\n${fragment}`,
     uniforms,
-    defines: { MEDIA: MEDIA.length, PATTERNS: PATTERNS.length, CORES: MOST_CORES, MOULDS_IN_USE: MOST_MOULDS, GLOWS, ...defines },
+    defines: { MEDIA: MEDIA.length, FIRST_LIQUID: MEDIA.length - LIQUIDS.length, PATTERNS: PATTERNS.length, CORES: MOST_CORES, MOULDS_IN_USE: MOST_MOULDS, GLOWS, ...defines },
     blending: THREE.NoBlending,
     ...rest,
   });

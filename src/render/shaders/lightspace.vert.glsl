@@ -27,7 +27,7 @@ void main() {
   vRest = rest;
   vFlavour = MEDIUM(packed);
   vCore = CORE(packed);
-  vStrength = KIND(packed) == 3 ? 6.0 : code < 0.0 ? 0.5 : 1.0;
+  vStrength = KIND(packed) == 3 ? (vFlavour < FIRST_LIQUID ? 6.0 : 1.5) : code < 0.0 ? 0.5 : 1.0;
 #else
   vNormal = vec3(0.0);
 #endif

@@ -1,206 +1,148 @@
 import * as THREE from "three";
-import type { Drops } from "../liquid";
-import { MOST } from "../liquid/loose";
-import { jellyGeometry } from "./jellyGeometry";
+import { GAP, MOST, type Loose } from "../liquid/loose";
+import { MODULE } from "../wasm/skin";
 
-/** Edge of the cells in which the surface is looked for, and how many there can be along x, y and z. */
-const CELL = 0.036;
-const SIZE = [176, 72, 176] as const;
-const MOST_VERTICES = 40000;
-/** How far the kernel of a particle reaches, in radii of a drop of its volume, and the value of the field at the surface. */
-const WIDE = 3, SURFACE = 0.62;
-/** How much of the way to the middle of its neighbours a particle is moved, and how round it stays at least. */
-const SMOOTH = 0.75, ROUND = 0.1, ROUNDEST = 4.5e-4;
+/** Edge of the cells in which the surface is looked for, in gaps. The kernel of a particle grows with it. */
+const FINE = 0.6, COARSE = 0.75;
+/** The surface ends this far off jelly, or the jelly behind it would be drawn wrongly. */
+const OFF = 0.008;
+const MOST_VERTICES = 60000, MOST_BLOCKS = 5000;
+/** Vertices of jelly that the kernel takes at once. CHUNK in native/skin/src/jelly.rs. */
+const CHUNK = 4096;
+/** Edge of the cells in which jelly next to a particle is looked for, in gaps. */
+const NEAR = 1.2;
 /** Surface kind that only the shaders know. See DROP in jelly.frag.glsl. */
 const DROP = 3;
 
-const [NX, NY, NZ] = SIZE, UP = NX, IN = NX * NY;
+/** The functions of native/skin/src/lib.rs. */
+interface Kernel {
+  readonly memory: WebAssembly.Memory;
+  make(particles: number, vertices: number, blocks: number): number;
+  begin(count: number, edge: number): void;
+  add_jelly(count: number): void;
+  wrap(cell: number, off: number): void;
+}
 
-/**
- * The surface of loose liquid as a mesh. Each particle adds a kernel to a field, stretched along its neighbours
- * (Yu and Turk, 2013), so that sheets are flat and threads even. Surface nets make the mesh.
- */
+/** What the surface is made of. The lists are the memory of the kernel, so nothing is copied on the way to the GPU. */
+export type Surface = Pick<Loose, "count" | "place" | "volume" | "kind" | "wall">;
+
+/** The surface of a piece of jelly. */
+export interface Jelly {
+  readonly position: Float32Array;
+  readonly normal: Float32Array;
+}
+
+/** Finds the surface of loose liquid, see native/skin. */
+export class Mesher {
+  readonly position: Float32Array;
+  readonly normal: Int16Array;
+  readonly code: Float32Array;
+  readonly index: Uint32Array;
+  vertices = 0;
+  indices = 0;
+  /** Whether `code` has changed. */
+  recoded = false;
+  /** Lowest and highest corner of a box around it. */
+  readonly corners: Float32Array;
+  private readonly kernel: Kernel;
+  private readonly place: Float32Array;
+  private readonly volume: Float32Array;
+  private readonly kind: Uint8Array;
+  private readonly wall: Float32Array;
+  private readonly state: Uint32Array;
+  private readonly jellyPlace: Float32Array;
+  private readonly jellyNormal: Float32Array;
+
+  /** `codes` has the code of a vertex for each kind of liquid. */
+  constructor(particles: number, codes: readonly number[]) {
+    const module = new WebAssembly.Module(Uint8Array.from(atob(MODULE), (c) => c.charCodeAt(0)));
+    this.kernel = new WebAssembly.Instance(module).exports as unknown as Kernel;
+    const lists = this.kernel.make(particles, MOST_VERTICES, MOST_BLOCKS), { buffer } = this.kernel.memory;
+    const [place, volume, kind, wall, position, normal, code, index] = new Uint32Array(buffer, lists, 8) as unknown as number[];
+    this.place = new Float32Array(buffer, place, 3 * particles);
+    this.volume = new Float32Array(buffer, volume, particles);
+    this.kind = new Uint8Array(buffer, kind, particles);
+    this.wall = new Float32Array(buffer, wall, 4 * particles);
+    this.position = new Float32Array(buffer, position, 3 * MOST_VERTICES);
+    this.normal = new Int16Array(buffer, normal, 4 * MOST_VERTICES);
+    this.code = new Float32Array(buffer, code, MOST_VERTICES);
+    this.index = new Uint32Array(buffer, index, 6 * MOST_VERTICES);
+    this.state = new Uint32Array(buffer, lists + 32, 17);
+    this.corners = new Float32Array(buffer, lists + 40, 6);
+    new Float32Array(buffer, lists + 64, 8).set(codes);
+    const [jellyPlace, jellyNormal] = new Uint32Array(buffer, lists + 100, 2);
+    this.jellyPlace = new Float32Array(buffer, jellyPlace, 3 * CHUNK);
+    this.jellyNormal = new Float32Array(buffer, jellyNormal, 3 * CHUNK);
+  }
+
+  /** `jellies` are all that the liquid could touch. */
+  wrap({ count, place, volume, kind, wall }: Surface, gap: number, coarse: boolean, jellies: Iterable<Jelly> = []): void {
+    const { kernel, jellyPlace, jellyNormal } = this;
+    this.place.set(place.subarray(0, 3 * count));
+    this.volume.set(volume.subarray(0, count));
+    this.kind.set(kind.subarray(0, count));
+    this.wall.set(wall.subarray(0, 4 * count));
+    kernel.begin(count, NEAR * gap);
+    for (const { position, normal } of jellies)
+      for (let i = 0; i < position.length; i += 3 * CHUNK) {
+        const some = position.subarray(i, i + 3 * CHUNK);
+        jellyPlace.set(some);
+        jellyNormal.set(normal.subarray(i, i + 3 * CHUNK));
+        kernel.add_jelly(some.length / 3);
+      }
+    kernel.wrap((coarse ? COARSE : FINE) * gap, OFF);
+    this.vertices = this.state[0]!;
+    this.indices = this.state[1]!;
+    this.recoded = this.state[16] !== 0;
+  }
+}
+
+/** The surface of loose liquid as a mesh. */
 export class Skin {
   readonly mesh: THREE.Mesh;
   readonly bounds = new THREE.Box3();
-  private readonly position = new Float32Array(3 * MOST_VERTICES);
-  private readonly normal = new Float32Array(3 * MOST_VERTICES);
-  private readonly rest = new Float32Array(3 * MOST_VERTICES);
-  private readonly code = new Float32Array(MOST_VERTICES);
-  private readonly indices = new Uint32Array(6 * MOST_VERTICES);
-  private readonly field = new Float32Array(NX * NY * NZ);
-  private readonly vertexOf = new Int32Array(NX * NY * NZ);
-  /** Cells with anything in them. */
-  private readonly used = new Int32Array(NX * NY * NZ);
-  private readonly middle = new Float32Array(3 * MOST);
-  private readonly spread = new Float32Array(6 * MOST);
-  private readonly sum = new Float32Array(MOST);
-  private vertices = 0;
-  private count = 0;
+  /** Fewer and larger triangles, for slow devices. */
+  coarse = false;
+  private readonly mesher: Mesher;
 
   /** `media` gives the number among the MEDIA for each liquid. */
-  constructor(private readonly media: readonly number[]) {
-    this.mesh = new THREE.Mesh(jellyGeometry(this.position, this.normal, this.rest, this.code, new Float32Array(MOST_VERTICES).fill(1), this.indices));
+  constructor(media: readonly number[]) {
+    const { position, normal, code, index } = (this.mesher = new Mesher(MOST, media.map((medium) => 1 + DROP + 4 * medium)));
+    const geometry = new THREE.BufferGeometry(), place = new THREE.BufferAttribute(position, 3).setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute("position", place);
+    geometry.setAttribute("rest", place);
+    geometry.setAttribute("normal", new THREE.BufferAttribute(normal, 4, true).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute("code", new THREE.BufferAttribute(code, 1).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute("gap", new THREE.BufferAttribute(new Float32Array(MOST_VERTICES).fill(1), 1));
+    geometry.setIndex(new THREE.BufferAttribute(index, 1).setUsage(THREE.DynamicDrawUsage));
+    this.mesh = new THREE.Mesh(geometry);
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
   }
 
   /** Returns whether there is or was anything to see. */
-  show(loose: Drops): boolean {
-    const before = this.mesh.visible;
-    this.vertices = this.count = 0;
+  show(loose: Surface, jellies: Iterable<Jelly>): boolean {
+    const before = this.mesh.visible, { mesher, mesh: { geometry } } = this;
     this.bounds.makeEmpty();
-    if (loose.count > 0) {
-      this.shape(loose);
-      for (const kind of new Set(loose.kind.subarray(0, loose.count))) this.wrap(loose, kind);
-    }
-    this.mesh.visible = this.count > 0;
+    if (loose.count > 0) mesher.wrap(loose, GAP, this.coarse, jellies);
+    this.mesh.visible = loose.count > 0 && mesher.indices > 0;
     if (!this.mesh.visible) return before;
-    const { geometry } = this.mesh;
-    geometry.setDrawRange(0, this.count);
-    for (const name of ["position", "normal", "rest", "code"]) {
-      const attribute = geometry.attributes[name] as THREE.BufferAttribute;
-      attribute.clearUpdateRanges();
-      attribute.addUpdateRange(0, this.vertices * attribute.itemSize);
-      attribute.needsUpdate = true;
-    }
-    geometry.index!.clearUpdateRanges();
-    geometry.index!.addUpdateRange(0, this.count);
-    geometry.index!.needsUpdate = true;
+    const [x0, y0, z0, x1, y1, z1] = mesher.corners as unknown as number[];
+    this.bounds.min.set(x0!, y0!, z0!);
+    this.bounds.max.set(x1!, y1!, z1!);
+    geometry.setDrawRange(0, mesher.indices);
+    const { position, normal, code } = geometry.attributes as Record<string, THREE.BufferAttribute>;
+    send(position!, mesher.vertices);
+    send(normal!, mesher.vertices);
+    if (mesher.recoded) send(code!, mesher.vertices);
+    send(geometry.index!, mesher.indices);
     return true;
   }
+}
 
-  /** Finds the smoothed place of each particle and how its neighbours lie around it. */
-  private shape({ count, place, pairs, pair, close, kind }: Drops): void {
-    const { middle, spread, sum } = this;
-    middle.fill(0, 0, 3 * count);
-    sum.fill(0, 0, count);
-    for (let p = 0; p < pairs; p++) {
-      const i = pair[2 * p]!, j = pair[2 * p + 1]!, w = close[p]!;
-      if (kind[i] !== kind[j]) continue;
-      for (let k = 0; k < 3; k++) middle[3 * i + k]! += w * place[3 * j + k]!, middle[3 * j + k]! += w * place[3 * i + k]!;
-      sum[i]! += w, sum[j]! += w;
-    }
-    for (let i = 0; i < count; i++)
-      for (let k = 0; k < 3; k++) middle[3 * i + k] = (middle[3 * i + k]! + 0.6 * place[3 * i + k]!) / (sum[i]! + 0.6);
-    spread.fill(0, 0, 6 * count);
-    const add = (i: number, j: number, w: number) => {
-      const x = place[3 * j]! - middle[3 * i]!, y = place[3 * j + 1]! - middle[3 * i + 1]!, z = place[3 * j + 2]! - middle[3 * i + 2]!, a = 6 * i;
-      spread[a]! += w * x * x, spread[a + 1]! += w * y * y, spread[a + 2]! += w * z * z;
-      spread[a + 3]! += w * x * y, spread[a + 4]! += w * y * z, spread[a + 5]! += w * z * x;
-    };
-    for (let p = 0; p < pairs; p++) {
-      const i = pair[2 * p]!, j = pair[2 * p + 1]!;
-      if (kind[i] === kind[j]) add(i, j, close[p]!), add(j, i, close[p]!);
-    }
-    for (let i = 0; i < count; i++) {
-      add(i, i, 0.6);
-      const a = 6 * i, all = sum[i]! + 0.6;
-      for (let k = 0; k < 6; k++) spread[a + k]! /= all;
-      const round = ROUND * (spread[a]! + spread[a + 1]! + spread[a + 2]!) + ROUNDEST;
-      for (let k = 0; k < 3; k++) {
-        spread[a + k]! += round;
-        middle[3 * i + k] = place[3 * i + k]! + SMOOTH * (middle[3 * i + k]! - place[3 * i + k]!);
-      }
-    }
-  }
-
-  private wrap(loose: Drops, kind: number): void {
-    const { field, vertexOf, used, middle, spread } = this, { count, volume, wall } = loose;
-    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-    for (let i = 0; i < count; i++) {
-      if (loose.kind[i] !== kind) continue;
-      x0 = Math.min(x0, middle[3 * i]!), y0 = Math.min(y0, middle[3 * i + 1]!), z0 = Math.min(z0, middle[3 * i + 2]!);
-      x1 = Math.max(x1, middle[3 * i]!), z1 = Math.max(z1, middle[3 * i + 2]!);
-    }
-    // Far splashes that do not fit are left out. The grid never moves by a part of a cell, or the surface would shimmer.
-    const from = (low: number, high: number, cells: number) => Math.floor((high - low + 12 * CELL > cells * CELL ? (low + high - cells * CELL) / 2 : low - 6 * CELL) / CELL);
-    const ox = from(x0, x1, NX), oy = Math.floor(y0 / CELL) - 6, oz = from(z0, z1, NZ);
-    let cells = 0;
-    for (let i = 0; i < count; i++) {
-      if (loose.kind[i] !== kind) continue;
-      const a = 6 * i, xx = spread[a]!, yy = spread[a + 1]!, zz = spread[a + 2]!, xy = spread[a + 3]!, yz = spread[a + 4]!, zx = spread[a + 5]!;
-      const det = xx * (yy * zz - yz * yz) - xy * (xy * zz - yz * zx) + zx * (xy * yz - yy * zx), scale = Math.cbrt(det);
-      const reach = WIDE * Math.cbrt(0.2387 * volume[i]!), part = scale / det / reach ** 2;
-      // The inverse of the spread, of which the ellipsoid has the volume of a ball.
-      const ixx = (yy * zz - yz * yz) * part, iyy = (xx * zz - zx * zx) * part, izz = (xx * yy - xy * xy) * part;
-      const ixy = (yz * zx - xy * zz) * part, iyz = (xy * zx - xx * yz) * part, izx = (xy * yz - yy * zx) * part;
-      const hx = reach * Math.sqrt(xx / scale), hy = reach * Math.sqrt(yy / scale), hz = reach * Math.sqrt(zz / scale);
-      const mx = middle[3 * i]! / CELL - ox, my = middle[3 * i + 1]! / CELL - oy, mz = middle[3 * i + 2]! / CELL - oz;
-      const nx = wall[4 * i]!, ny = wall[4 * i + 1]!, nz = wall[4 * i + 2]!, walled = nx !== 0 || ny !== 0 || nz !== 0;
-      const ax = Math.max(1, Math.ceil(mx - hx / CELL)), bx = Math.min(NX - 3, Math.floor(mx + hx / CELL));
-      const ay = Math.max(1, Math.ceil(my - hy / CELL)), by = Math.min(NY - 3, Math.floor(my + hy / CELL));
-      const az = Math.max(1, Math.ceil(mz - hz / CELL)), bz = Math.min(NZ - 3, Math.floor(mz + hz / CELL));
-      for (let z = az; z <= bz; z++)
-        for (let y = ay; y <= by; y++)
-          for (let x = ax; x <= bx; x++) {
-            const dx = (x - mx) * CELL, dy = (y - my) * CELL, dz = (z - mz) * CELL;
-            const square = ixx * dx * dx + iyy * dy * dy + izz * dz * dz + 2 * (ixy * dx * dy + iyz * dy * dz + izx * dz * dx);
-            if (square >= 1) continue;
-            let value = (1 - square) ** 3;
-            if (walled) {
-              // It ends at the wall, or the jelly behind it would be drawn wrongly.
-              const off = (nx * (x + ox) + ny * (y + oy) + nz * (z + oz)) * CELL - wall[4 * i + 3]!;
-              value *= Math.min(1, Math.max(0, off / CELL));
-            }
-            const c = x + UP * y + IN * z;
-            if (field[c] === 0 && value > 0) used[cells++] = c;
-            field[c]! += value;
-          }
-    }
-    this.net(cells, ox, oy, oz, 1 + DROP + 4 * this.media[kind]!);
-    for (let i = 0; i < cells; i++) {
-      const c = used[i]!;
-      field[c] = 0;
-      for (const d of [0, 1, UP, UP + 1, IN, IN + 1, IN + UP, IN + UP + 1]) vertexOf[c - d] = 0;
-    }
-  }
-
-  /** Puts a vertex into each cell with a surface, and a face through each edge that crosses it. */
-  private net(cells: number, ox: number, oy: number, oz: number, code: number): void {
-    const { field, vertexOf, used, position, normal, rest, indices, bounds } = this, p = new THREE.Vector3();
-    const vertexIn = (c: number): number => {
-      const known = vertexOf[c]!;
-      if (known !== 0) return known - 1;
-      if (this.vertices >= MOST_VERTICES) return -1;
-      let sx = 0, sy = 0, sz = 0, crossings = 0;
-      const f = (d: number) => field[c + d]! - SURFACE;
-      for (let i = 0; i < 2; i++)
-        for (let j = 0; j < 2; j++) {
-          let a = f(UP * i + IN * j), b = f(1 + UP * i + IN * j);
-          if (a > 0 !== b > 0) sx += a / (a - b), sy += i, sz += j, crossings++;
-          a = f(i + IN * j), b = f(UP + i + IN * j);
-          if (a > 0 !== b > 0) sx += i, sy += a / (a - b), sz += j, crossings++;
-          a = f(i + UP * j), b = f(IN + i + UP * j);
-          if (a > 0 !== b > 0) sx += i, sy += j, sz += a / (a - b), crossings++;
-        }
-      const x = sx / crossings, y = sy / crossings, z = sz / crossings, v = this.vertices++;
-      const mix = (d: number, e: number, g: number, u: number, w: number) =>
-        ((field[c + d]! - field[c]!) * (1 - u) + (field[c + d + e]! - field[c + e]!) * u) * (1 - w) + ((field[c + d + g]! - field[c + g]!) * (1 - u) + (field[c + d + e + g]! - field[c + e + g]!) * u) * w;
-      const gx = -mix(1, UP, IN, y, z), gy = -mix(UP, 1, IN, x, z), gz = -mix(IN, 1, UP, x, y), long = Math.hypot(gx, gy, gz) || 1;
-      const cx = c % NX, cy = Math.floor(c / UP) % NY, cz = Math.floor(c / IN);
-      p.set((cx + x + ox) * CELL, Math.max(0.002, (cy + y + oy) * CELL), (cz + z + oz) * CELL);
-      p.toArray(position, 3 * v);
-      p.toArray(rest, 3 * v);
-      normal[3 * v] = gx / long, normal[3 * v + 1] = gy / long, normal[3 * v + 2] = gz / long;
-      this.code[v] = code;
-      bounds.expandByPoint(p);
-      vertexOf[c] = v + 1;
-      return v;
-    };
-    const face = (a: number, b: number, c: number, d: number, flip: boolean) => {
-      if (a < 0 || b < 0 || c < 0 || d < 0) return;
-      for (const v of flip ? [a, b, c, a, c, d] : [a, c, b, a, d, c]) indices[this.count++] = v;
-    };
-    for (let i = 0; i < cells; i++) {
-      const c = used[i]!, inside = field[c]! > SURFACE;
-      if (inside !== field[c + 1]! > SURFACE) face(vertexIn(c), vertexIn(c - UP), vertexIn(c - UP - IN), vertexIn(c - IN), inside);
-      if (inside !== field[c + UP]! > SURFACE) face(vertexIn(c), vertexIn(c - IN), vertexIn(c - IN - 1), vertexIn(c - 1), inside);
-      if (inside !== field[c + IN]! > SURFACE) face(vertexIn(c), vertexIn(c - 1), vertexIn(c - 1 - UP), vertexIn(c - UP), inside);
-      // The cell before it may have nothing in it, and then would not be asked.
-      if (inside && field[c - 1] === 0) face(vertexIn(c - 1), vertexIn(c - 1 - UP), vertexIn(c - 1 - UP - IN), vertexIn(c - 1 - IN), false);
-      if (inside && field[c - UP] === 0) face(vertexIn(c - UP), vertexIn(c - UP - IN), vertexIn(c - UP - IN - 1), vertexIn(c - UP - 1), false);
-      if (inside && field[c - IN] === 0) face(vertexIn(c - IN), vertexIn(c - IN - 1), vertexIn(c - IN - 1 - UP), vertexIn(c - IN - UP), false);
-    }
-  }
+/** Uploads the first `count` items with the next picture. */
+function send(attribute: THREE.BufferAttribute, count: number): void {
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(0, count * attribute.itemSize);
+  attribute.needsUpdate = true;
 }
