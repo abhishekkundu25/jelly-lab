@@ -90,3 +90,4 @@ The five obvious routes are compiled SIMD code, a GPU port with graph colouring,
 
 | # | Track | Hypothesis | Result | Verdict |
 | --- | --- | --- | --- | --- |
+| 1 | speculation | An untouched future can be computed ahead and replayed exactly | Replay is exact in 7 of 7 scenes. Showing a frame costs a copy of under 0.001 ms instead of a step of 0.9 to 4.1 ms while jelly moves. Same total work. | Survives the kill test, not built |
