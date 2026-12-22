@@ -81,6 +81,7 @@ state = 1;
 if (scene.splash) stage.splash([0, 0.5, 0], [0, 1, 0.3], scene.splash, FLAVOURS[0]!);
 
 let frame = 0;
+let { knife } = scene;
 let uploads = 0;
 function draw(): void {
   const moves = frame < (scene.restsAfter ?? Infinity);
@@ -89,7 +90,7 @@ function draw(): void {
   const start = performance.now();
   if (moves) scene.actors.forEach((_, i) => stage.updateBody(i));
   stage.setHole(scene.hole ?? null);
-  const { grinder, knife } = scene;
+  const { grinder } = scene;
   stage.setGrinder(grinder ? { position: GRINDER.place, turn: 0.3 + frame * grinder.turnPerFrame, load: grinder.load, presence: 1 } : null);
   stage.setTool(knife ? { type: "knife", edge: knife.edge, along: [-Math.sin(0.3), 0, Math.cos(0.3)], rise: [0, 1, 0], length: 3.2 } : { type: "none" });
   stage.render(1 / 60);
@@ -162,18 +163,19 @@ const api = {
    * `load` times, which stands for a slower GPU. Returns the milliseconds of each frame, from one call of the
    * browser to the next, the time the script took, and the slowest calls of WebGL in it.
    */
-  async change(steps: readonly Quality[], load: number, every: number) {
-    const frames: { gap: number; script: number; calls: string[]; quality?: Quality }[] = [];
+  async change(steps: readonly (Quality | "knife" | "hand")[], load: number, every: number) {
+    const frames: { gap: number; script: number; calls: string[]; step?: string }[] = [];
     const slow = watchCalls(0.5);
     let last = await new Promise<number>(requestAnimationFrame);
     for (let i = 0; i < every * (steps.length + 1); i++) {
       const start = performance.now();
-      const quality = i > 0 && i % every === 0 ? steps[i / every - 1] : undefined;
-      if (quality) stage.setQuality(quality);
+      const step = i > 0 && i % every === 0 ? steps[i / every - 1] : undefined;
+      if (step === "knife" || step === "hand") knife = step === "knife" ? { edge: [0.1, 0.6, 0] } : undefined;
+      else if (step) stage.setQuality(step);
       for (let j = 0; j < load; j++) draw();
       const script = performance.now() - start;
       const now = await new Promise<number>(requestAnimationFrame);
-      frames.push({ gap: now - last, script, calls: slow.splice(0), ...(quality && { quality }) });
+      frames.push({ gap: now - last, script, calls: slow.splice(0), ...(step && { step }) });
       last = now;
     }
     return frames;

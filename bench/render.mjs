@@ -7,7 +7,8 @@
 //         "Densest spot" is the largest share of differing pixels in a square of 72x72.
 // time    milliseconds per frame, on the GPU and on the CPU, of the working tree and of the reference in turn.
 // passes  GPU time of every pass.
-// change  milliseconds per frame of a page that runs by itself while the quality goes from high to medium to low.
+// change  milliseconds per frame of a page that runs by itself while the quality goes from high to medium to low
+//         and back, and then a knife appears and goes.
 //         --load 4 draws every frame four times, like a slower GPU.
 // reuse   how much of the jelly could show what it showed in the last frame, or what its neighbours show.
 // --tweak depth+clear,depth  times the working tree plain and with each set of ideas in bench/render/tweak.ts instead.
@@ -208,12 +209,12 @@ if (mode === "motion") {
   for (const scene of scenes)
     for (let round = 0; round < rounds; round++) {
       const page = await open(nameOf(work), scene, "high");
-      const frames = await page.evaluate((load) => window.api.change(["medium", "low", "medium", "high"], load, 60), load);
+      const frames = await page.evaluate((load) => window.api.change(["medium", "low", "medium", "high", "knife", "hand"], load, 60), load);
       await page.close();
       const usual = frames.map((f) => f.gap).toSorted((a, b) => a - b)[frames.length >> 1];
       console.log(`${scene}, drawn ${load} times, usual frame ${usual.toFixed(1)} ms`);
-      frames.forEach(({ quality }, i) => {
-        if (quality) console.log(`  to ${quality}: ${frames.slice(i, i + 5).map((f) => `${f.gap.toFixed(0)} (script ${f.script.toFixed(1)}${f.calls.length ? `: ${f.calls.join(", ")}` : ""})`).join(" | ")}`);
+      frames.forEach(({ step }, i) => {
+        if (step) console.log(`  to ${step}: ${frames.slice(i, i + 5).map((f) => `${f.gap.toFixed(0)} (script ${f.script.toFixed(1)}${f.calls.length ? `: ${f.calls.join(", ")}` : ""})`).join(" | ")}`);
       });
       console.log(`  others over 25 ms: ${frames.filter((f, i) => i > 5 && f.gap > 25 && i % 60 > 4).map((f) => f.gap.toFixed(0)).join(" ") || "none"}`);
     }

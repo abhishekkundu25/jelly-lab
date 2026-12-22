@@ -677,6 +677,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     grinder = { position: [0, 0, 0], turn: 0, load: 0, presence: 1 };
     tools.showAll();
     render(0);
+    layers[0]!.shadePane.draw(renderer, layers[0]!.color);
     hole.visual = stone.visual = grinder = null;
     tools.set({ type: "none" });
     lights.clearWet();
