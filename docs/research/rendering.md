@@ -34,7 +34,7 @@ Chrome on the M6, milliseconds of `bufferSubData` per frame, on High except for 
 | --- | --- | --- |
 | No limit | 3 to 12 | 4 to 10 |
 | 60 per second | 0.01 | 0.05 |
-| 120 per second, GPU too late | 3 to 10 | 9 to 14 |
+| 120 per second, GPU too late | 3 to 13 | 7 to 14 |
 | 120 per second, tiny canvas | 0.01 | 0.04 |
 
 Eight times the bytes cost 0.035 instead of 0.015 ms at 60 per second. Without any upload, and without a limit, about two thirds of the wait move to the calls that set uniforms and textures. So several buffers in turn, new storage for each frame or fewer bytes cannot win more than 0.1 ms.
