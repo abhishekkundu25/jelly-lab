@@ -12,6 +12,8 @@ interface Kernel {
   cut_body(input: number): number;
   /** Takes the address of a `Shape` in native/src/body.rs and returns that of a `Derived`. */
   derive_body(shape: number): number;
+  /** Takes the address of an `Input` in native/src/neck.rs and returns that of an `Output`, or 0. */
+  find_neck(input: number): number;
 }
 
 type List = Float64Array | Float32Array | Uint32Array | Uint8Array;

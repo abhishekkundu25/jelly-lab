@@ -20,7 +20,7 @@ struct Arena;
 #[global_allocator]
 static ARENA: Arena = Arena;
 
-unsafe fn take(size: usize, align: usize) -> *mut u8 {
+pub unsafe fn take(size: usize, align: usize) -> *mut u8 {
     unsafe {
         let start = (TOP + align - 1) & !(align - 1);
         TOP = start + size;

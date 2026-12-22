@@ -1,4 +1,5 @@
-import type { TearEvent } from "../core/types.ts";
+import type { TearEvent, Vec3 } from "../core/types.ts";
+import { openWorkshop, put } from "../wasm/workshop.ts";
 import type { Body } from "./body.ts";
 import type { Pool } from "./pool.ts";
 import type { HeldNode } from "./grabs.ts";
@@ -40,71 +41,47 @@ export function findTear(pool: Pool, body: Body, limit: number): TearEvent | nul
 }
 
 /** Directions spread evenly over a sphere. */
-const DIRECTIONS = Array.from({ length: 90 }, (_, i): [number, number, number] => {
-  const y = 1 - (2 * i + 1) / 90;
-  const angle = i * Math.PI * (3 - Math.sqrt(5));
-  return [Math.sqrt(1 - y * y) * Math.cos(angle), y, Math.sqrt(1 - y * y) * Math.sin(angle)];
+const DIRECTIONS = Float64Array.from({ length: 270 }, (_, i) => {
+  const n = Math.floor(i / 3);
+  const y = 1 - (2 * n + 1) / 90;
+  const angle = n * Math.PI * (3 - Math.sqrt(5));
+  return i % 3 === 1 ? y : Math.sqrt(1 - y * y) * (i % 3 === 0 ? Math.cos(angle) : Math.sin(angle));
 });
-/** Share of the grip that must come away with the hand. */
-const TAKEN = 0.92;
-/** Depths below the grip at which a tear may run. */
-const DEPTHS = [0.05, 0.12, 0.19, 0.26];
-/** Half the thickness of the layer in which a tear plane counts the jelly it must part. */
+/** Half the thickness of the layer in which a tear plane counts the jelly it must part. The same number is in native/src/neck.rs. */
 const LAYER = 0.12;
-/** Largest share of the body that a pinch can tear out. */
-const LARGEST_CHUNK = 0.45;
 
 /**
  * Moves a tear to where it parts the least jelly, weighted by how far that is stretched already, on
- * the condition that what the hand holds comes away. This finds the neck between the hand and the rest.
+ * the condition that what the hand holds comes away. This finds the neck between the hand and the rest,
+ * in native/src/neck.rs.
  */
 export function tearAtNeck(pool: Pool, body: Body, held: readonly HeldNode[], tear: TearEvent): TearEvent {
-  const { nodeCount, nodeMass, firstNode } = body;
-  const { x, nodeStretch } = pool;
-  const most = LARGEST_CHUNK * body.mass;
-  let grip = 0;
-  for (const h of held) grip += h.weight * nodeMass[h.node];
-  const along = new Float64Array(nodeCount);
-  let least = Infinity;
-  let best = tear.direction;
-  let height = 0;
-  for (const n of DIRECTIONS) {
-    for (let i = 0; i < nodeCount; i++) {
-      const o = 3 * (firstNode + i);
-      along[i] = n[0] * x[o] + n[1] * x[o + 1] + n[2] * x[o + 2];
-    }
-    const sorted = [...held].sort((a, b) => along[b.node] - along[a.node]);
-    let taken = 0;
-    const last = sorted.find((h) => (taken += h.weight * nodeMass[h.node]) >= TAKEN * grip);
-    if (!last) continue;
-    for (const depth of DEPTHS) {
-      const level = along[last.node] - depth;
-      let effort = 0;
-      let chunk = 0;
-      // Both sums only grow, so a plane is out as soon as one of them is too large. Most are after a few nodes.
-      for (let i = 0; i < nodeCount && effort < least && chunk <= most; i++) {
-        if (along[i] > level) chunk += nodeMass[i];
-        const away = Math.abs(along[i] - level) / LAYER;
-        if (away < 1) effort += ((1 - away) * nodeMass[i]) / nodeStretch[firstNode + i] ** 2;
-      }
-      if (effort >= least || chunk > most) continue;
-      least = effort;
-      best = n;
-      height = level;
-    }
-  }
-  if (least === Infinity) return tear;
+  const { nodeCount, firstNode } = body;
+  const x = pool.x.subarray(3 * firstNode, 3 * (firstNode + nodeCount));
+  const stretch = pool.nodeStretch.subarray(firstNode, firstNode + nodeCount);
+  const kernel = openWorkshop();
+  const lists = [
+    x, body.nodeMass, stretch, Uint32Array.from(held, (h) => h.node), Float64Array.from(held, (h) => h.weight), DIRECTIONS,
+  ].map((list) => put(kernel, list));
+  const input = kernel.take_arena(48);
+  new Float64Array(kernel.memory.buffer, input, 1)[0] = body.mass;
+  new Uint32Array(kernel.memory.buffer, input + 8, 9).set([nodeCount, held.length, DIRECTIONS.length / 3, ...lists]);
+  const output = kernel.find_neck(input);
+  if (output === 0) return tear;
+  const [height] = new Float64Array(kernel.memory.buffer, output, 1);
+  const best = 3 * new Uint32Array(kernel.memory.buffer, output + 8, 1)[0];
+  const direction: Vec3 = [DIRECTIONS[best], DIRECTIONS[best + 1], DIRECTIONS[best + 2]];
+  const along = (o: number) => direction[0] * x[o] + direction[1] * x[o + 1] + direction[2] * x[o + 2];
   let start = 0;
-  let stretch = 0;
+  let most = 0;
   for (let i = 0; i < nodeCount; i++) {
-    const o = 3 * (firstNode + i);
-    if (Math.abs(best[0] * x[o] + best[1] * x[o + 1] + best[2] * x[o + 2] - height) > LAYER || nodeStretch[firstNode + i] < stretch) continue;
-    stretch = nodeStretch[firstNode + i];
-    start = o;
+    if (Math.abs(along(3 * i) - height) > LAYER || stretch[i] < most) continue;
+    most = stretch[i];
+    start = 3 * i;
   }
-  const off = height - best[0] * x[start] - best[1] * x[start + 1] - best[2] * x[start + 2];
-  const point: [number, number, number] = [x[start] + off * best[0], x[start + 1] + off * best[1], x[start + 2] + off * best[2]];
-  return { ...tear, point, direction: best };
+  const off = height - direction[0] * x[start] - direction[1] * x[start + 1] - direction[2] * x[start + 2];
+  const point: Vec3 = [x[start] + off * direction[0], x[start + 1] + off * direction[1], x[start + 2] + off * direction[2]];
+  return { ...tear, point, direction };
 }
 
 /** World direction of the greatest stretch, by power iteration on F F^T. */
