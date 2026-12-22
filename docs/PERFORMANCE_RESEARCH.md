@@ -93,6 +93,39 @@ The five obvious routes are compiled SIMD code, a GPU port with graph colouring,
 - **Why it can work.** Two cells that share no node commute exactly, also in floating point.
 - **How to kill it.** Count the levels. If there are too few cells per level to fill a SIMD register, the gain is lost.
 
+## Ideas from far away, second round
+
+After the GPU solver the problem looks different. The material law takes 13% of the GPU time and moving nodes between memory and registers about half. The arithmetic peak rules out 1000 times for the same cells and steps. Banned this time: tuning the kernel, half precision, colouring, modes of a whole frame, sleeping or skipping distant jelly.
+
+### D. Renormalise the jelly
+
+- **Mechanism.** In statistical physics one replaces blocks of a lattice by single sites and asks which couplings make the coarse system behave like the fine one. The couplings change with the scale. Here a block is eight cells, and the couplings are the five material constants and the time step.
+- **Why it is missed.** A coarser mesh is treated as a loss of quality with the same material. But an unconverged solver has its own softness and damping, which depend on cell size and step, so the material must change with the lattice.
+- **Kill test.** `node bench/research/renormalise/run.ts`. Constants fitted on one pudding run, then five other runs, compared on 14,000 surface vertices that both lattices share.
+
+| Largest and rms distance to the reference, six runs | Rms | Max | Less work |
+| --- | --- | --- | --- |
+| Reference with its cells in reverse order | 0.003 to 0.009 | 0.009 to 0.028 | 1 |
+| Reference with twice the substeps | 0.007 to 0.022 | 0.028 to 0.107 | 0.5 |
+| Cells 2 times wider, 6 substeps, refitted | 0.007 to 0.020 | 0.033 to 0.101 | 12.4 |
+
+One moving pudding takes 0.114 ms per frame instead of 1.151 ms in the same JavaScript on one core, 10 times less. It fails Tracking by a wide margin. But it is about as far from the reference as the reference is from its own finer steps, so it is not a worse solution of the jelly's equations, only another one. Multiplied with the GPU solver it would pass 1000 times. That product is derived and not measured, and contacts may take a larger share on a coarse lattice.
+
+Untested: grabs, tools, cuts, tears, piles, other firmness and damping, and whether a person sees the difference.
+
+### E. Hand the face to the neighbour
+
+- **Mechanism.** A processor forwards a result to the next instruction instead of writing it to memory and reading it back. Neighbouring cells of a row share a face of four nodes, and in the order of the reference nobody else touches these nodes between the two cells. So a thread that walks along a row can keep the face in registers, already transformed: four nodes loaded and stored per cell instead of eight, and half of the forward transform.
+- **Why it is missed.** Order-changing schedules such as colouring place neighbours far apart on purpose, so there is nothing to forward.
+- **What is known.** The GPU solver loads eight nodes for every cell. Rows are 5.6 to 9.6 cells long. Exact, and useful only where neighbours have to run in sequence anyway.
+- **How to kill it.** Build it. An earlier attempt to keep more in registers made the shader 3% slower.
+
+### F. Shape the noise
+
+- **Mechanism.** An audio converter with one bit sounds clean because the error of each sample is added to the next, which pushes the noise to frequencies that nobody hears. A solver that evaluates a term rarely, or roughly, can carry the missing momentum to the next evaluation. The error is then pushed to fast motion, which jelly damps.
+- **Why it is missed.** Approximations in solvers are judged by the error of one step, not by its spectrum.
+- **How to kill it.** Evaluate the loss terms and the creep strain every 2, 4 and 6 substeps, with and without carrying the debt. If carrying does not lower the final error by a large factor, it is dead.
+
 ## Ledger
 
 | # | Track | Hypothesis | Result | Verdict |
@@ -110,3 +143,5 @@ The five obvious routes are compiled SIMD code, a GPU port with graph colouring,
 | 11 | stutter | The hiccup at the first touch is the jelly's | It was the sound: creating the first `AudioContext` blocks the page for 96 ms. Created while loading, the frame of 117 ms is gone. The longest frame of a play session is now the first slice, 50 ms. | In the app |
 | 12 | webgpu | Overlapped substeps keep the exact order of the reference at full GPU speed | 1064 M awake cell-substeps/s with 1536 puddings, 116 times the scalar reference, 58 times exact SIMD on one core, 9.3 times 12 workers. Repeated independently: 1057 M. Lone jellies track in all scenes the engine supports, held-out ones included, but 3 of 112 random drops miss the tolerance. Tests only contact points near the foot; with all points 500 M. Details in [WebGPU](research/webgpu.md) | Survives, not in the app |
 | 13 | webgpu | 1000 times the reference fits on this GPU | Elasticity alone would need 1.7 times the measured arithmetic peak of 2.58 T fused operations/s | Ruled out for this kernel |
+| 14 | renormalise | A coarser jelly with refitted constants moves like the reference | 10 times faster on one core. Fails Tracking. As far from the reference as the reference with twice the substeps. | Survives the kill test, needs a test by eye |
+| 15 | renormalise | What is left is a fixed offset of the resting shape | Taking the offset off changes the rms error by less than 15% | Dropped |
