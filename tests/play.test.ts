@@ -20,7 +20,7 @@ class Play {
 
   constructor(mould: MouldId) {
     const silent = new Proxy({}, { get: () => () => {} }) as never;
-    const canvas = { getBoundingClientRect: () => ({ left: 0, top: 0, width: WIDTH, height: HEIGHT }) } as HTMLCanvasElement;
+    const canvas = { clientWidth: WIDTH, clientHeight: HEIGHT, getBoundingClientRect: () => ({ left: 0, bottom: HEIGHT }) } as HTMLCanvasElement;
     this.view = new View(new THREE.PerspectiveCamera(28, WIDTH / HEIGHT, 0.1, 100), canvas);
     this.lab = new Lab(silent, silent, this.view);
     this.bench = { lab: this.lab, view: this.view, stage: silent, audio: silent };

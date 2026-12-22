@@ -9,7 +9,7 @@ const flavour = FLAVOURS[0]!;
 
 function createLab(): Lab {
   const silent = new Proxy({}, { get: () => () => {} }) as never;
-  const canvas = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 1440, height: 900 }) } as HTMLCanvasElement;
+  const canvas = { clientWidth: 1440, clientHeight: 900, getBoundingClientRect: () => ({ left: 0, bottom: 900 }) } as HTMLCanvasElement;
   const lab = new Lab(silent, silent, new View(new THREE.PerspectiveCamera(28, 1.6, 0.1, 100), canvas));
   lab.reset("pudding", flavour);
   run(lab, 1.5);

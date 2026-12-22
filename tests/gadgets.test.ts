@@ -28,7 +28,7 @@ class Scene {
 
   constructor(create: (bench: Bench) => Gadget) {
     const spy = new Proxy({}, { get: (_, name: string) => () => void this.calls.set(name, this.count(name) + 1) }) as never;
-    const canvas = { getBoundingClientRect: () => ({ left: 0, top: 0, width: WIDTH, height: HEIGHT }) } as HTMLCanvasElement;
+    const canvas = { clientWidth: WIDTH, clientHeight: HEIGHT, getBoundingClientRect: () => ({ left: 0, bottom: HEIGHT }) } as HTMLCanvasElement;
     this.view = new View(this.camera, canvas);
     this.lab = new Lab(spy, spy, this.view);
     Object.assign(this.lab.physics.material, { firmness: 0.415, damping: 0.247 });
