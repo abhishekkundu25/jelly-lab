@@ -10,6 +10,8 @@ const BENDING: f64 = 1.5;
 const WARPING: f64 = 0.05;
 /// How much stiffer the hourglass modes get in a cell that is folding over itself.
 const UNFOLDING: f64 = 150.0;
+/// This force grows with the fifth power of the fold, so along the fold it is this many times stiffer than force over fold.
+const STEEPER: f64 = 5.0;
 /// Seconds for the creep strain to catch up.
 const CREEP_TIME: f64 = 0.1;
 
@@ -225,10 +227,11 @@ pub unsafe fn sweep(pairs: &[Pair], x: *mut f64, prev: *const f64, creep: *mut f
                 * g;
             // Without this a crumpled scrap has a second resting shape, with inverted corners and a sound mean gradient.
             let unfold = V::splat(UNFOLDING) * folding * folding;
+            let steep = V::splat(STEEPER) * unfold;
             let bending = V::splat(BENDING) + unfold;
             let warping = V::splat(WARPING) + unfold;
-            let bend = (c.q * bending) / (one + c.qw * bending * c.shear_viscous);
-            let warp = (c.q * warping) / (one + c.qw * warping * c.shear_viscous);
+            let bend = (c.q * bending) / (one + c.qw * (V::splat(BENDING) + steep) * c.shear_viscous);
+            let warp = (c.q * warping) / (one + c.qw * (V::splat(WARPING) + steep) * c.shear_viscous);
 
             let moved = |p: &[V; 8], f: &Modes, g: &Modes, pu: V, pv: V, pw: V| -> [V; 8] {
                 let hourglass = |by: V, h: V, i: V| by * (shear * h + c.viscous * (h - i));

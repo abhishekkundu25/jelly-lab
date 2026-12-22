@@ -5,6 +5,8 @@ const BENDING = 1.5;
 const WARPING = 0.05;
 /** How much stiffer the hourglass modes get in a cell that is folding over itself. */
 const UNFOLDING = 150;
+/** This force grows with the fifth power of the fold, so along the fold it is this many times stiffer than force over fold. */
+const STEEPER = 5;
 /** Seconds for the creep strain to catch up. */
 const CREEP_TIME = 0.1;
 
@@ -153,8 +155,8 @@ export function solveCells(
     const unfold = UNFOLDING * folding * folding;
     const bending = BENDING + unfold;
     const warping = WARPING + unfold;
-    const bend = (-q * bending) / (1 + q * w * bending * (shear + viscous));
-    const warp = (-q * warping) / (1 + q * w * warping * (shear + viscous));
+    const bend = (-q * bending) / (1 + q * w * (BENDING + STEEPER * unfold) * (shear + viscous));
+    const warp = (-q * warping) / (1 + q * w * (WARPING + STEEPER * unfold) * (shear + viscous));
 
     {
       const uv = bend * (shear * Huvx + viscous * (Huvx - Iuvx)), uw = bend * (shear * Huwx + viscous * (Huwx - Iuwx));

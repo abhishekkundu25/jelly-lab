@@ -146,8 +146,10 @@ fn solveCell(slot: u32, turn: u32) {
   let folding = dot(Huv, Huv) + dot(Huw, Huw) + dot(Hvw, Hvw) + dot(Hwp, Hwp);
   let unfold = 150.0 * folding * folding;
   let stiff = vec2f(1.5, 0.05) + unfold;
+  // The force of the fold grows with its fifth power, so its slope is five times force over fold.
+  let slope = vec2f(1.5, 0.05) + 5.0 * unfold;
   let bend = bitcast<vec2f>(tables[at + 4u].xy);
-  let q = -bend.x * stiff / (1.0 + bend.y * stiff);
+  let q = -bend.x * stiff / (1.0 + bend.y * slope);
   let onH = q * (params.shear + viscous); let onI = q * viscous;
   let uv = onH.x * Huv - onI.x * Iuv; let uw = onH.x * Huw - onI.x * Iuw;
   let vw = onH.x * Hvw - onI.x * Ivw; let wp = onH.y * Hwp - onI.y * Iwp;

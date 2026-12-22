@@ -71,7 +71,8 @@ let flavour: Flavour = FLAVOURS[0]!;
 let slowMotion = false;
 
 const dampingFor = (wobble: number) => 0.7 * (1 - wobble) ** 1.5;
-const firmnessFor = (v: number) => 0.1 + 0.9 * v;
+/** Stops short of 1, where piles of jelly still blow up now and then. */
+const firmnessFor = (v: number) => Math.min(0.95, 0.1 + 0.9 * v);
 const initial = { tool: toolId, flavour: flavour.id, mould, firmness: 0.35, wobble: 0.5, slowMotion, muted: false, quality };
 lab.physics.material.firmness = firmnessFor(initial.firmness);
 lab.physics.material.damping = dampingFor(initial.wobble);
