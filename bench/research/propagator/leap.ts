@@ -9,7 +9,7 @@
 // Limit. After a real substeps every component of a mode is a polynomial of degree a in nu. Starting at rest from
 // x = 1, slow modes need x(a+b) = 1 - (1 - nu) n (n + 1) / 2 + ..., n = a + b, so the polynomial has slope n (n + 1) / 2
 // at nu = 1. By Markov's inequality one that stays within 1 on [0, 1] has slope at most 2 a². Hence n (n + 1) <= 4 a²:
-// no combination of sweeps that is stable for all nu skips more than half of them.
+// no combination that keeps every mode within its starting amplitude skips more than about half of the sweeps.
 import type { ToolCollider } from "../../../src/core/types.ts";
 import { TAU } from "./clamped.ts";
 import type { Body, Open } from "./world.ts";
