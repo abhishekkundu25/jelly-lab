@@ -4,6 +4,8 @@ How little can a frame cost if nobody can see the change?
 
 **Result.** On an Apple M6, a window of 1440x900 at double density and quality High, the GPU time of a moving jelly falls from 12.5 to 6.4 ms at the pace of an app, and from 6.1 to 4.1 ms at the full clock of the GPU. Many pieces fall from 15.2 to 8.7 ms, and from 7.9 to 6.3 ms. A scene at rest is not drawn at all: 0 ms instead of 12.5. On High, at most 0.12% of the pixels of any scene differ by more than 2/255.
 
+**A second round** halved the time once more only for the main thread with many pieces. The GPU time of a single jelly falls by another 9% to 14%, that of other scenes by at most 2%, and the freeze when the quality drops is gone. See [the second round](#the-second-round). The tables before it are those of the first.
+
 **The aim is missed for a moving jelly.** High was to cost no more than Low did, which is 4.0 ms (2.2 ms at full clock). It now costs less than Medium did (7.3 ms) at the pace of an app, but more at full clock (4.1 against 3.7 ms). Two fifths of what remains is the shading of the jelly itself, and more in scenes with several jellies. Every shortcut we tried there changes far more than 2/255.
 
 None of the techniques is new. What we add is the measurement of each on this renderer, with the dead ends.
@@ -99,7 +101,7 @@ Gains are for `wobble` on High unless stated. Differences were checked after eve
 | **Scattered light on a smaller map** (256x256), and a tent of nine reads made from four | 0.10 ms | Below 2 |
 | **A window at full size.** Away from jelly and tools the picture was always an enlarged copy of a scene at half size. It is now drawn, graded and enlarged at half size, and only a rectangle around jelly and tools is developed at full size | About 1.2 ms (flow) | The faint patches at the edge of the table |
 | **Mirror blur only below things**, no lens work on blur that the grading ignores | 0.06 ms | None |
-| **Tools ignored by rays that pass them by on screen** | About 0.2 ms in `knife` | Share over 2 rises from 0.08% to 0.12% in `knife` |
+| **Tools ignored by rays that pass them by on screen**. Undone in the second round | About 0.2 ms in `knife` | Share over 2 rises from 0.08% to 0.12% in `knife` |
 | **Seam gaps uploaded only when they change** | 180 KB less per frame in `pieces` when no seam moves. Time not measurable | None |
 
 ## Dead ends
@@ -121,9 +123,55 @@ Gains are for `wobble` on High unless stated. Differences were checked after eve
 - **Light maps in every second frame** while jelly moves would save about half a millisecond on average, estimated from the passes. The shadow would lag by one frame, and the most expensive frame would cost the same.
 - **Packing depths while peeling** needs a third target with its own clear value. It would save at most the 0.13 ms of the packing passes.
 
+## The second round
+
+**Aim:** half the GPU time once more, and no freeze when the quality changes. **Rule, fixed before the first measurement:** on High at most 0.12% of the pixels over 2/255 against commit `5bd2da3`, in every scene and in each of 30 moving frames in a row.
+
+`node bench/render.mjs motion` compares frames 33 to 62. `change` runs a page by itself while the quality changes and a knife comes and goes. `reuse` asks how much of a frame could have been taken from the last one or from its neighbours. The new scene `edge` moves a wobbling jelly over the corner of the screen.
+
+### Before and after
+
+GPU milliseconds on High, paced (flow), and milliseconds of script per frame. The best of three rounds, before and now in turn. "Before" is the end of the first round.
+
+| Scene | GPU before | GPU now | Script before | Script now | Worst frame, over 2 |
+| --- | --- | --- | --- | --- | --- |
+| pudding | 6.38 (4.20) | 5.70 (3.82) | 0.24 | 0.25 | 0.033% |
+| orbit | 4.33 (3.29) | 3.74 (3.22) | 0.17 | 0.19 | 0.035% |
+| wobble | 6.38 (4.19) | 5.79 (3.86) | 0.25 | 0.27 | 0.038% |
+| edge | 6.02 (2.36) | 5.22 (1.94) | 0.26 | 0.28 | 0.051% |
+| pieces | 8.88 (6.52) | 8.82 (6.40) | 1.01 | 0.64 | 0.102% |
+| hole | 7.36 (5.52) | 7.38 (5.44) | 0.27 | 0.31 | 0.075% |
+| grinder | 5.40 (3.53) | 5.38 (3.59) | 0.40 | 0.44 | 0.047% |
+| knife | 9.55 (7.41) | 9.55 (7.49) | 0.45 | 0.45 | 0.102% |
+| flavours | 9.21 (6.81) | 9.09 (6.77) | 0.31 | 0.30 | 0.089% |
+
+At the start of the round `pieces` and `knife` were at 0.121% in their worst frames, just over the rule. On Medium `wobble` falls from 3.73 to 3.53 ms. On Low it rises from 2.79 to 2.91 ms, since the canvas is now always large.
+
+### What helped
+
+- **A canvas that never changes its size.** The freeze was one line: setting `canvas.width` waits until the GPU has done everything it was asked for. That took 55 to 104 ms when the GPU was late, and only then does the quality drop. Lower qualities now draw into a corner of the canvas, which the browser enlarges. With every frame drawn three times the change to Medium took 67 ms, and now takes 17 (33 once in `knife`, whose other frames take as long). With every frame drawn five times it took 100 to 117 ms, and now takes as long as its neighbours: 17 in `wobble`, 17 to 50 in `pieces`. **So frames over 25 ms remain where the GPU cannot keep up**, but the change adds nothing to them.
+- **A governor that tries again.** After 30 s of smooth frames it tries the better quality, and waits twice as long after every failure. It goes back to High where Low is not faster.
+- **Targets as large as the jelly.** A target costs time for every pixel it has, even where nothing is drawn: 0.103 ms for clearing and storing one with 2592x1620 pixels, 0.025 ms at the size of the jelly. The sides are powers of two, because then the step from the screen to the target rounds nothing. Only used where it saves half of the pixels and no tool is there. Elsewhere we measured little or no gain.
+- **All jellies in one mesh**, and no more flights of crumbs that lie still: 1.05 to 0.54 ms of script in `pieces`, measured alone. Of the rest, 0.16 ms go to the light maps, 0.11 to the bounds and 0.10 to the seams.
+- **Two repairs.** Jelly cut off by the edge of the screen had a bright rim there, a mistake of the first round. It was 0.04% of the pixels in `pieces`. And rays near a tool read the depth of the scene everywhere again.
+
+### Half of the rule is luck
+
+The reference reads the texture of the stone inside branches, where the derivatives that choose its level are undefined at the border of a branch. What it shows there depends on the registers the compiler happens to use. **An `if` that never holds, added to the shader of the reference, changes 0.062% of the pixels in `pieces` and 0.072% in `knife` by more than 2/255.** With a fixed level in both renderers the same two scenes differ by 0.062% and 0.066%, and two versions that differ by up to 0.09% otherwise are equal to the last bit. For `pieces` and `knife` the rule therefore measures the compiler as much as the picture, and another driver can give other numbers. Reading the stone outside the branch would define it, but is further from the reference (0.14% to 0.42%).
+
+### Dead ends
+
+- **Taking the jelly from the last frame.** With exact motion, a frame later 7% to 20% of its pixels in `wobble` and 18% to 41% in `pieces` are over 2/255 off. Even the second bounce alone is off in 1% to 3% and 9% to 21%. Refracted light does not move with the surface.
+- **Shading every other pixel**, like the black squares of a chessboard, and the rest only where the neighbours disagree. 73% of the other half could be spared in `wobble` and 53% in `pieces`. But `wobble` rises from 3.71 to 4.67 ms (flow) and from 6.6 to 9.3 ms paced: three passes, a depth test and explicit derivatives cost more than the pixels.
+- **All photons in one target.** Practically the same picture and the same time in flow, but 1.1 ms slower when paced, in three runs.
+- **Half precision.** ANGLE turns `mediump` into plain `float` on Metal.
+- **Telling the GPU what it need not keep** (`invalidateFramebuffer`). Nothing in flow. For depth, `wobble` rises from 6.3 to 9.2 ms paced.
+- **Trimming the shader of the jelly.** Early exits and merged reads, all together: 0.09 ms in flow.
+
+What a frame costs when paced depends on where the work is. Memory traffic and work early in the frame weigh about three times what they do in flow, arithmetic late in the frame about the same. We found no way to keep the clock up.
+
 ## Limits
 
 - One machine and one browser. On GPUs that do not work in tiles the passes at full size may weigh more.
-- Pictures are compared at one frame per scene. We looked at the scenarios of `scripts/play.mjs` in the app for everything between, but did not measure flicker.
 - With the black hole or the time stone in view the whole screen is developed at full size and drawn in every frame.
-- Quality is still chosen by `Governor` from the frame rate. It does not know that High became cheaper.
+- `Governor` chooses the quality from the frame rate. We tested it on simulated machines only.
