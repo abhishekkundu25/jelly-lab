@@ -117,6 +117,17 @@ export const SCENES: Record<string, () => Scene> = {
     const scene = wobbling(LENGTH, camera);
     return { ...scene, grinder: { load: 0.5, turnPerFrame: 0.12 } };
   },
+  /** The milky, the darkest and a pale jelly, from close by and above. */
+  flavours() {
+    const world = createPhysics();
+    put(world, "heart", [0, 0.02, 0.3]);
+    put(world, "star", [1.5, 0.02, -0.9]);
+    put(world, "cube", [-1.4, 0.02, -0.9]);
+    run(world, 30);
+    world.impulse([0, 1, 0], 2.5, [4, 0, 2]);
+    run(world, 5);
+    return record(world, LENGTH, (i) => [4, 5, 2][i]!, { yaw: 0.6, pitch: 0.7, distance: 5, target: [0, 0.4, 0] });
+  },
   /** A blade halfway through, with the two halves still joined below its edge, over two more jellies. */
   knife() {
     const world = createPhysics();

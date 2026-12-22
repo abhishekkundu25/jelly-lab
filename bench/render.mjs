@@ -19,7 +19,7 @@ import { decode, encode } from "./render/png.mjs";
 const REFERENCE = "4422fbe";
 /** `full` is a large laptop screen. The committed pictures are small, because history keeps them for good. */
 const SCREENS = { full: { width: 1440, height: 900 }, small: { width: 720, height: 450 } };
-const ALL = ["pudding", "still", "orbit", "wobble", "halt", "pieces", "hole", "grinder", "knife"];
+const ALL = ["pudding", "still", "orbit", "wobble", "halt", "pieces", "hole", "grinder", "knife", "flavours"];
 const PORT = 5182;
 /** Frames before the picture is taken, enough for the light, the film on the table and the focus to follow the jelly. */
 const SHOT_AT = 33;
@@ -43,9 +43,10 @@ const out = resolve(option("out", join(root, ".shots/render")));
 const save = has("save");
 const refresh = has("refresh");
 const small = has("small") || save;
-const scenes = rest.length ? rest : ALL;
 const folder = join(root, ".builds/rendering");
 const images = small ? join(root, "bench/render/reference") : join(folder, `pictures-${REFERENCE}`);
+const known = (scene) => save || !small || existsSync(join(images, `${scene}-high.png`));
+const scenes = rest.length ? rest : ALL.filter(known);
 
 /** Builds the bench page with the renderer of a revision, or with the one in src. Returns the folder. */
 async function bundle(at) {
