@@ -9,6 +9,7 @@ pub struct V(pub v128);
 
 impl V {
     pub const ZERO: V = V(f32x4(0.0, 0.0, 0.0, 0.0));
+    pub const ALL_BELOW: V = V(f32x4(-1.0, -1.0, -1.0, -1.0));
     #[inline(always)]
     pub fn new(x: f32, y: f32, z: f32) -> V {
         V(f32x4(x, y, z, 0.0))
@@ -45,6 +46,11 @@ impl V {
     #[inline(always)]
     pub fn back(self) -> V {
         V(v128_xor(self.0, i32x4(i32::MIN, i32::MIN, i32::MIN, 0)))
+    }
+    /// Whether any of the first three is below 0.
+    #[inline(always)]
+    pub fn any_below(self) -> bool {
+        i32x4_bitmask(self.0) & 7 != 0
     }
     /// Lane by lane.
     #[inline(always)]

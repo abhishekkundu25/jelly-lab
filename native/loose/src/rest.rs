@@ -29,6 +29,8 @@ pub fn end(w: &mut World) {
 pub fn holds(w: &mut World) -> bool {
     if w.rest.asleep && (w.weight == 0.0 || w.count != w.rest.count || solids_moved(w)) {
         end(w);
+        // The pieces have moved a little without it.
+        w.free[..w.count].fill(LOST);
     }
     w.rest.asleep
 }

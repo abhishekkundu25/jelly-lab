@@ -62,6 +62,7 @@ pub extern "C" fn forget(i: usize) {
     world().press[i] = 0.0;
     world().dense[i] = 1.0;
     world().dry[i] = 0.0;
+    world().free[i] = LOST;
     rest::end(world());
 }
 
@@ -129,12 +130,11 @@ pub extern "C" fn step(count: usize, solids: usize, dt: f32, weight: f32) -> usi
     if rest::holds(w) {
         return count;
     }
+    walls::keep(w, dt);
     let mut fastest = 0f32;
     for i in 0..count {
-        w.x[i] = V::new(w.place[3 * i], w.place[3 * i + 1], w.place[3 * i + 2]);
         w.v[i] = V::new(w.speed[3 * i], w.speed[3 * i + 1], w.speed[3 * i + 2]);
         w.mass[i] = w.volume[i] / VOLUME;
-        w.free[i] = -1.0;
         w.walls[i][TABLE] = Wall { plane: with(V::new(0.0, 1.0, 0.0), w.floor[i]), speed: V::ZERO };
         fastest = fastest.max(w.v[i].length());
     }
@@ -153,7 +153,7 @@ pub extern "C" fn step(count: usize, solids: usize, dt: f32, weight: f32) -> usi
         let mut i = w.count;
         while i > 0 {
             i -= 1;
-            if w.free[i] < 0.0 {
+            if w.free[i].any_below() {
                 if let Some(solid) = walls::look_around(w, i, left) {
                     w.taken[solid] += w.volume[i] as f64;
                     drop_one(w, i);
@@ -253,6 +253,7 @@ fn drop_one(w: &mut World, i: usize) {
     w.kind[i] = w.kind[last];
     w.walls[i] = w.walls[last];
     w.free[i] = w.free[last];
+    w.whose[i] = w.whose[last];
     w.coats[i] = w.coats[last];
     w.was[i] = w.was[last];
     w.press[i] = w.press[last];

@@ -62,7 +62,7 @@ pub fn change(w: &mut World) -> bool {
                 w.v[k] = w.v[i] + apart * part;
                 w.kind[k] = w.kind[i];
                 w.walls[k] = w.walls[i];
-                w.free[k] = -1.0;
+                w.free[k] = LOST;
                 w.press[k] = 0.0;
                 w.round[k] = w.round[i];
                 w.dense[k] = 1.0;

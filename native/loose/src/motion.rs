@@ -393,7 +393,9 @@ unsafe fn go(w: &mut World, h: f32) {
                     v += n * (n.dot(*speed) - n.dot(v)).max(0.0);
                 }
             }
-            at!(w.free, i) -= (x - at!(w.x, i)).length();
+            let way = x - at!(w.x, i);
+            let [first, second, _] = at!(w.walls, i);
+            at!(w.free, i) -= V::new((way - first.speed * h).length(), (way - second.speed * h).length(), way.length() + w.stir * h);
             at!(w.x, i) = x;
             at!(w.v, i) = v;
         }

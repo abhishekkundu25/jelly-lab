@@ -104,6 +104,9 @@ export class Loose {
   private readonly points: Float32Array;
   private readonly found: Float32Array;
   private readonly within: Float64Array;
+  /** A number for each piece, and where that was in the last step. A piece that has changed gets a new one. */
+  private keys = new Map<Pocket, { key: number; pose: Pose; takes: number }>();
+  private lastKey = 0;
   private readonly moulds = new Map<MouldId, number>();
   private seed = 1;
 
@@ -269,6 +272,7 @@ export class Loose {
     const { place, count } = this, near: number[] = [];
     const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < 3 * count; i++) low[i % 3] = Math.min(low[i % 3]!, place[i]!), high[i % 3] = Math.max(high[i % 3]!, place[i]!);
+    const keys = new Map<Pocket, { key: number; pose: Pose; takes: number }>();
     let sides = 0;
     solids.forEach((solid, number) => {
       const { pocket, pose, last, took, reach, takes } = solid, middle = pose.place.toArray();
@@ -284,10 +288,16 @@ export class Loose {
         return pose === last ? 0 : ((i === j ? 1 : 0) - was) / took;
       }));
       const drift = last.place.toArray().map((p, k) => (pose === last ? 0 : (middle[k]! - p) / took));
-      this.solids.set([...middle, reach, ...rows, ...pose.middle.toArray(), ...turning, ...drift, this.mould(pocket.mould), !takes ? 0 : pocket.openings.length > 0 && pocket.volume < roomIn(pocket) ? 1 : 2, sides, pocket.sides.length], at);
+      const taking = !takes ? 0 : pocket.openings.length > 0 && pocket.volume < roomIn(pocket) ? 1 : 2, known = this.keys.get(pocket);
+      const key = known?.takes === taking ? known.key : (this.lastKey = (this.lastKey + 1) % 2 ** 24);
+      // It may have been put elsewhere since, together with the liquid in it.
+      const jump = !known || known.pose === last ? 0 : known.pose.place.distanceTo(last.place) + reach * Math.hypot(...turn.map((a, i) => a - known.pose.turn.elements[i]!));
+      keys.set(pocket, { key, pose, takes: taking });
+      this.solids.set([...middle, reach, ...rows, ...pose.middle.toArray(), ...turning, ...drift, this.mould(pocket.mould), taking, sides, pocket.sides.length, key, jump], at);
       for (const { normal, reach: far } of pocket.sides) this.sides.set([normal.x, normal.y, normal.z, far], 4 * sides++);
       near.push(number);
     });
+    this.keys = keys;
     return near;
   }
 
@@ -329,4 +339,4 @@ export class Loose {
 const rowsOf = ({ elements: m }: THREE.Matrix3): number[] => [0, 1, 2].flatMap((k) => [m[k]!, m[k + 3]!, m[k + 6]!]);
 
 /** Numbers of a `Solid`, and of a `Mould` before its grid. See native/loose/src/walls.rs. */
-const SOLID = 32, HEAD = 29;
+const SOLID = 34, HEAD = 29;

@@ -30,6 +30,9 @@ pub struct Kind {
     pub tension: f32,
 }
 
+pub const NOBODY: u8 = u8::MAX;
+pub const LOST: V = V::ALL_BELOW;
+
 /// The plane of a wall next to a particle: `normal`, with the place along it in the fourth lane, and how it moves.
 #[derive(Clone, Copy)]
 pub struct Wall {
@@ -76,8 +79,17 @@ pub struct World {
     /// Mass, where 1 is that of a whole particle.
     pub mass: [f32; MOST],
     pub walls: [[Wall; WALLS]; MOST],
-    /// How far a particle can go until its walls have to be looked up again.
-    pub free: [f32; MOST],
+    /// The pieces that both walls of jelly next to a particle belong to, or `NOBODY`. The first is the nearest piece also
+    /// where that is out of reach.
+    pub whose: [[u8; 2]; MOST],
+    /// How far a particle can go until its walls have to be looked up again: along each of those two pieces, and towards
+    /// all others, however these come. `LOST` if they have to be now.
+    pub free: [V; MOST],
+    /// How fast any part of a piece moves at most.
+    pub stir: f32,
+    /// The keys of the pieces of the last step.
+    pub keys: [f32; MOST_SOLIDS],
+    pub key_count: usize,
     pub press: [f32; MOST],
     /// Whether the wall next to it is the outside of a jelly, and not its pocket or the table.
     pub coats: [bool; MOST],

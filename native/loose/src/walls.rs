@@ -31,6 +31,10 @@ pub struct Solid {
     /// Its cuts among `World::sides`.
     pub first_side: f32,
     pub side_count: f32,
+    /// The same as in the last step if it is the same piece and has not changed.
+    pub key: f32,
+    /// How far any part of it was put at most between the steps.
+    pub jump: f32,
 }
 
 /// The shape of a jelly: the distance to its surface on a grid, and the ellipsoids of its pocket.
@@ -141,6 +145,12 @@ impl Solid {
         if fast > FASTEST { v * (FASTEST / fast) } else { v }
     }
 
+    /// No part of it is faster.
+    fn fastest(&self) -> f32 {
+        let turning = self.turning.iter().fold(0.0, |sum, a| sum + a * a);
+        vector(&self.drift).length() + sqrt(turning) * self.reach
+    }
+
     /// How far the wall of the piece next to a place in the world is, its normal, and whether it is the wall of the pocket.
     /// `Err` where the pocket takes liquid in.
     fn look(&self, moulds: &[Mould], sides: &[V], p: V) -> Result<(f32, V, bool), ()> {
@@ -174,43 +184,96 @@ impl Solid {
     }
 }
 
+/// Takes the walls of the last step along with their pieces. Those of a particle that has none, or that somebody else has
+/// moved, have to be looked up again. Where many stand still on a jelly, or move with it, that is most of the work.
+#[inline(never)]
+pub fn keep(w: &mut World, dt: f32) {
+    let (keys, count) = (w.keys, w.key_count);
+    w.key_count = w.solid_count;
+    w.stir = 0.0;
+    let (mut news, mut jump) = (false, 0f32);
+    for s in 0..w.solid_count {
+        let key = w.solids[s].key;
+        news |= !keys[..count].contains(&key);
+        w.keys[s] = key;
+        w.stir = w.stir.max(w.solids[s].fastest());
+        jump = jump.max(w.solids[s].jump);
+    }
+    let mut now = [NOBODY; MOST_SOLIDS];
+    for s in 0..count {
+        now[s] = w.keys[..w.solid_count].iter().position(|key| *key == keys[s]).map_or(NOBODY, |s| s as u8);
+    }
+    for i in 0..w.count {
+        let x = V::new(w.place[3 * i], w.place[3 * i + 1], w.place[3 * i + 2]);
+        let was = w.x[i];
+        w.x[i] = x;
+        if news || w.free[i].any_below() || x.x() != was.x() || x.y() != was.y() || x.z() != was.z() {
+            w.free[i] = LOST;
+            continue;
+        }
+        w.free[i] -= V::new(0.0, 0.0, jump);
+        for k in 0..2 {
+            let whose = w.whose[i][k];
+            if whose == NOBODY {
+                continue;
+            }
+            let s = now[whose as usize];
+            if s == NOBODY || w.solids[s as usize].jump > 0.0 {
+                w.free[i] = LOST;
+                break;
+            }
+            let solid = &w.solids[s as usize];
+            let Wall { plane, speed } = &mut w.walls[i][k];
+            *speed = solid.speed_at(x);
+            w.whose[i][k] = s;
+            let n = with(*plane, 0.0);
+            if n.dot(n) > 0.0 {
+                let turned = n - times_turned(&solid.turning, n) * dt;
+                let turned = turned * (1.0 / turned.length());
+                *plane = with(turned, turned.dot(x) - (n.dot(x) - plane.w()));
+            }
+        }
+    }
+}
+
 /// Looks up the walls next to a particle, for a moment `left` seconds before the pieces are where they are now.
 /// Returns the piece that takes it in, if one does.
 #[inline(never)]
 pub fn look_around(w: &mut World, i: usize, left: f32) -> Option<usize> {
     let x = w.x[i];
-    let mut near = [(f32::MAX, Wall { plane: V::ZERO, speed: V::ZERO }); 2];
-    let mut free = f32::MAX;
+    const NONE: Wall = Wall { plane: V::ZERO, speed: V::ZERO };
+    let mut near = [(f32::MAX, NONE, NOBODY); 2];
+    let mut others = f32::MAX;
+    let mut coats = false;
     for s in 0..w.solid_count {
         let solid = &w.solids[s];
         let speed = solid.speed_at(x);
         let here = x + speed * left;
         let away = (here - vector(&solid.place)).length() - solid.reach;
-        if away > REACH {
-            free = free.min(away - REACH);
+        let (d, plane, pocket) = if away > REACH {
+            (away, V::ZERO, true)
+        } else {
+            let Ok((d, normal, pocket)) = solid.look(&w.moulds, &w.sides, here) else { return Some(s) };
+            (d, if d > REACH { V::ZERO } else { with(normal, normal.dot(x) - d) }, pocket || d > REACH)
+        };
+        if d >= near[1].0 {
+            others = others.min(d);
             continue;
         }
-        let Ok((d, normal, pocket)) = solid.look(&w.moulds, &w.sides, here) else { return Some(s) };
-        if d > REACH {
-            free = free.min(d - REACH);
-            continue;
-        }
-        // On a curved wall the plane is good only for a short way.
-        free = free.min(0.25 * GAP);
-        if d < near[1].0 {
-            near[1] = (d, Wall { plane: with(normal, normal.dot(x) - d), speed });
-            if d < near[0].0 {
-                near.swap(0, 1);
-                w.coats[i] = !pocket;
-            }
+        others = others.min(near[1].0);
+        near[1] = (d, Wall { plane, speed }, s as u8);
+        if d < near[0].0 {
+            near.swap(0, 1);
+            coats = !pocket;
         }
     }
-    if near[0].0 == f32::MAX {
-        w.coats[i] = false;
-    }
-    w.free[i] = free;
+    // On a curved wall the plane is good only for a short way. With twice as much, liquid in a cup never quite rests.
+    let room = |d: f32| if d > REACH { d - REACH } else { 0.25 * GAP };
+    w.coats[i] = coats;
+    w.free[i] = V::new(room(near[0].0), room(near[1].0), others - REACH);
     w.walls[i][0] = near[0].1;
     w.walls[i][1] = near[1].1;
+    w.whose[i] = [near[0].2, near[1].2];
     None
 }
 
