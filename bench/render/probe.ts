@@ -149,3 +149,34 @@ export async function timePasses(gl: WebGL2RenderingContext, draw: () => void): 
   }
   return list;
 }
+
+/** From now on every call of WebGL that takes longer than `least` milliseconds is written into the list. */
+export function watchCalls(least: number): string[] {
+  const slow: string[] = [];
+  const gl = WebGL2RenderingContext.prototype as unknown as Record<string, unknown>;
+  for (const name of Object.getOwnPropertyNames(gl)) {
+    const { value } = Object.getOwnPropertyDescriptor(gl, name)!;
+    if (typeof value !== "function" || name === "constructor") continue;
+    gl[name] = function (this: unknown, ...args: unknown[]) {
+      const start = performance.now();
+      const result = value.apply(this, args);
+      const time = performance.now() - start;
+      if (time > least) slow.push(`${name} ${time.toFixed(1)}`);
+      return result;
+    };
+  }
+  // Setting a size of the canvas is no call, but it gives the picture new memory.
+  for (const name of ["width", "height"] as const) {
+    const { get, set } = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, name)!;
+    Object.defineProperty(HTMLCanvasElement.prototype, name, {
+      get,
+      set(value: number) {
+        const start = performance.now();
+        set!.call(this, value);
+        const time = performance.now() - start;
+        if (time > least) slow.push(`canvas.${name} ${time.toFixed(1)}`);
+      },
+    });
+  }
+  return slow;
+}

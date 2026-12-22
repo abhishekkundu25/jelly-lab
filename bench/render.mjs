@@ -1,14 +1,20 @@
-// Usage: node bench/render.mjs <shots|time|passes> [scene ...] [--quality high,medium,low] [--at <revision>] [--from <folder>] [--rounds 3] [--small] [--save] [--refresh] [--out folder]
+// Usage: node bench/render.mjs <shots|time|passes|change|reuse> [scene ...] [--quality high,medium,low] [--at <revision>] [--from <folder>] [--rounds 3] [--small] [--save] [--refresh] [--out folder]
 // shots   compares pictures with those of the reference, and writes the pictures and the differences to .shots/render.
 //         --small compares with the smaller pictures in bench/render/reference, and --save replaces those.
 //         Pictures of the reference are kept in .builds. --refresh makes them again, after a change of the scenes.
 // time    milliseconds per frame, on the GPU and on the CPU, of the working tree and of the reference in turn.
 // passes  GPU time of every pass.
+// change  milliseconds per frame of a page that runs by itself while the quality goes from high to medium to low.
+//         --load 4 draws every frame four times, like a slower GPU.
+// reuse   how much of the jelly could show what it showed in the last frame.
+// --tweak depth+clear,depth  times the working tree plain and with each set of ideas in bench/render/tweak.ts instead.
+// --against folder,folder  times the renderers in those folders next to the one in src, or compares pictures with the
+//         first of them, instead of the reference.
 // --at    draws with the renderer of that revision instead of the one in src. --from takes it from another folder.
 import { execFileSync } from "node:child_process";
-import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, join, resolve } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 import { chromium } from "playwright";
 import { build } from "vite";
 import { takeTurn } from "./lock.ts";
@@ -20,7 +26,7 @@ const REFERENCE = "5bd2da3";
 /** `full` is a large laptop screen. The committed pictures are small, because history keeps them for good. */
 const SCREENS = { full: { width: 1440, height: 900 }, small: { width: 720, height: 450 } };
 const ALL = ["pudding", "still", "orbit", "wobble", "halt", "pieces", "hole", "grinder", "knife", "flavours"];
-const PORT = 5182;
+const PORT = 20000 + (process.pid % 20000);
 /** Frames before the picture is taken, enough for the light, the film on the table and the focus to follow the jelly. */
 const SHOT_AT = 33;
 
@@ -38,6 +44,9 @@ const has = (name) => {
 const qualities = option("quality", "high").split(",");
 const revision = option("at", null);
 const draft = option("from", null);
+const tweaks = option("tweak", null)?.split("+") ?? null;
+const rivals = option("against", null)?.split(",") ?? null;
+const load = +option("load", 1);
 const rounds = +option("rounds", 3);
 const out = resolve(option("out", join(root, ".shots/render")));
 const save = has("save");
@@ -49,10 +58,9 @@ const known = (scene) => save || !small || existsSync(join(images, `${scene}-hig
 const scenes = rest.length ? rest : ALL.filter(known);
 
 /** Builds the bench page with the renderer of a revision, or with the one in src. Returns the folder. */
-async function bundle(at) {
-  const name = at ?? "work";
+async function bundle(at, from = draft ?? join(root, "src"), name = at ?? `work-${process.pid}`) {
   const outDir = join(folder, name);
-  let src = at ? null : resolve(draft ?? join(root, "src"));
+  let src = at ? null : resolve(from);
   if (at) {
     const source = join(folder, `source-${at}`);
     mkdirSync(source, { recursive: true });
@@ -82,11 +90,11 @@ const server = createServer((request, response) => {
 });
 
 let browser;
-async function open(name, scene, quality) {
+async function open(name, scene, quality, tweak = null) {
   const page = await browser.newPage({ viewport: SCREENS[small ? "small" : "full"], deviceScaleFactor: 2 });
   page.on("console", (m) => m.type() === "error" && console.log(`${scene}: ${m.text()}`));
   page.on("pageerror", (e) => console.log(`${scene}: ${e.stack}`));
-  await page.goto(`http://localhost:${PORT}/${name}/bench/render/page.html?scene=${scene}&quality=${quality}`);
+  await page.goto(`http://localhost:${PORT}/${name}/bench/render/page.html?scene=${scene}&quality=${quality}${tweak ? `&tweak=${tweak}` : ""}`);
   await page.waitForFunction(() => window.api, null, { timeout: 60000 });
   return page;
 }
@@ -109,13 +117,15 @@ const short = (v) => (typeof v !== "number" || Number.isInteger(v) ? v : +v.toPr
 const table = (rows) => console.table(Object.fromEntries(Object.entries(rows).map(([k, row]) => [k, Object.fromEntries(Object.entries(row).map(([c, v]) => [c, short(v)]))])));
 
 const work = await bundle(revision);
-const reference = mode === "passes" || small ? null : await bundle(REFERENCE);
+const reference = ["passes", "change", "reuse"].includes(mode) || small || tweaks || rivals ? null : await bundle(REFERENCE);
+const others = [];
+for (const [i, from] of (rivals ?? []).entries()) others.push([basename(from), await bundle(null, from, `rival-${process.pid}-${i}`)]);
 const nameOf = (path) => path.slice(folder.length + 1);
 await new Promise((done) => server.listen(PORT, done));
 if (mode !== "shots") await takeTurn();
 browser = await chromium.launch({
   channel: "chrome", headless: true,
-  args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", "--disable-gpu-vsync", "--disable-frame-rate-limit"],
+  args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", ...(mode === "change" ? [] : ["--disable-gpu-vsync", "--disable-frame-rate-limit"])],
 });
 
 const rows = {};
@@ -125,22 +135,22 @@ if (mode === "shots") {
   for (const quality of qualities)
     for (const scene of scenes) {
       const file = `${scene}-${quality}.png`;
-      if (!small && (refresh || !existsSync(join(images, file)))) writeFileSync(join(images, file), encode(await shoot(nameOf(reference), scene, quality)));
+      if (!small && !rivals && (refresh || !existsSync(join(images, file)))) writeFileSync(join(images, file), encode(await shoot(nameOf(reference), scene, quality)));
       const picture = await shoot(nameOf(work), scene, quality);
       writeFileSync(join(save ? images : out, file), encode(picture));
       if (save) continue;
-      const before = decode(readFileSync(join(images, file)));
+      const before = rivals ? await shoot(nameOf(others[0][1]), scene, quality) : decode(readFileSync(join(images, file)));
       rows[`${scene} ${quality}`] = compare(before, picture);
       writeFileSync(join(out, `${scene}-${quality}-difference.png`), encode(difference(before, picture)));
     }
 } else if (mode === "time") {
-  const variants = [["before", nameOf(reference)], ["now", nameOf(work)]];
+  const variants = rivals ? [["src", nameOf(work)], ...others.map(([label, path]) => [label, nameOf(path)])] : tweaks ? ["", ...tweaks].map((tweak) => [tweak || "plain", nameOf(work), tweak]) : [["before", nameOf(reference)], ["now", nameOf(work)]];
   const found = {};
   for (let round = 0; round < rounds; round++)
     for (const quality of qualities)
       for (const scene of scenes)
-        for (const [label, name] of variants) {
-          const page = await open(name, scene, quality);
+        for (const [label, name, tweak] of variants) {
+          const page = await open(name, scene, quality, tweak);
           const result = await page.evaluate(() => window.api.time(40));
           await page.close();
           ((found[`${scene} ${quality}`] ??= {})[label] ??= []).push(result);
@@ -152,6 +162,25 @@ if (mode === "shots") {
       Object.assign(rows[key], { [`gpu ${label}`]: best((r) => r.gpu.median), [`flow ${label}`]: best((r) => r.flow), [`cpu ${label}`]: best((r) => r.cpu.median) });
     }
   }
+} else if (mode === "reuse") {
+  for (const scene of scenes) {
+    const page = await open(nameOf(work), scene, "high", "terms");
+    (await page.evaluate(() => window.api.reuse(4))).forEach((row, i) => (rows[`${scene} ${10 * (i + 1)}`] = row));
+    await page.close();
+  }
+} else if (mode === "change") {
+  for (const scene of scenes)
+    for (let round = 0; round < rounds; round++) {
+      const page = await open(nameOf(work), scene, "high");
+      const frames = await page.evaluate((load) => window.api.change(["medium", "low", "medium", "high"], load, 60), load);
+      await page.close();
+      const usual = frames.map((f) => f.gap).toSorted((a, b) => a - b)[frames.length >> 1];
+      console.log(`${scene}, drawn ${load} times, usual frame ${usual.toFixed(1)} ms`);
+      frames.forEach(({ quality }, i) => {
+        if (quality) console.log(`  to ${quality}: ${frames.slice(i, i + 5).map((f) => `${f.gap.toFixed(0)} (script ${f.script.toFixed(1)}${f.calls.length ? `: ${f.calls.join(", ")}` : ""})`).join(" | ")}`);
+      });
+      console.log(`  others over 25 ms: ${frames.filter((f, i) => i > 5 && f.gap > 25 && i % 60 > 4).map((f) => f.gap.toFixed(0)).join(" ") || "none"}`);
+    }
 } else {
   for (const quality of qualities)
     for (const scene of scenes) {
@@ -166,4 +195,6 @@ if (mode === "shots") {
 if (Object.keys(rows).length) table(rows);
 await browser.close();
 server.close();
+if (!revision) rmSync(work, { recursive: true });
+for (const [, path] of others) rmSync(path, { recursive: true });
 process.exit(0);

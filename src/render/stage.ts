@@ -214,6 +214,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const nextFront = surface({ FRONT: 1, BEHIND: 1 }, THREE.FrontSide);
   const nextBack = surface({ BEHIND: 1 }, THREE.BackSide);
 
+  const uReach = { value: new THREE.Vector2(1, 1) };
   const uWindow = { value: new THREE.Vector4(0, 0, 1, 1) };
   const uBehind = { value: behind.texture };
   const faces = new ScreenPass(facesFragment, { uFront: { value: null }, uBack: { value: null } });
@@ -227,8 +228,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const focusPass = new ScreenPass(`${pictureChunk}\n${focusFragment}`, { ...shared, uSource: { value: null }, uBehind, uWindow });
   const lens = new ScreenPass(lensFragment, { uSource: { value: null } });
   const grade = new ScreenPass(gradeFragment, { ...shared, uSource: { value: null }, uSoft: { value: null }, uBloom: { value: bloom[0]!.texture }, uWideBloom: { value: bloom[1]!.texture }, uBloomGain: { value: 1 } });
-  const enlarge = new ScreenPass(enlargeFragment, { uSource: { value: null } });
-  const antialias = new ScreenPass(antialiasFragment, { ...shared, uSource: { value: null } });
+  const enlarge = new ScreenPass(enlargeFragment, { uReach, uSource: { value: null } }, { BEYOND: 1 });
+  const antialias = new ScreenPass(antialiasFragment, { ...shared, uReach, uSource: { value: null } }, { BEYOND: 1 });
 
   const mirror = floatTarget(1, 1, { depthBuffer: true });
   const mirrorSoft = floatTarget(1, 1);
@@ -301,16 +302,38 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     toolsMoved = true;
   }
 
+  const pixelRatioOf = ({ minPixelRatio, maxPixels }: Detail, width: number, height: number, wantedRatio: number) =>
+    Math.min(Math.max(wantedRatio, minPixelRatio), Math.sqrt(maxPixels / (width * height)));
+
+  /**
+   * Fits the canvas to the page. A canvas that changes its size waits until the GPU has done all it was asked for,
+   * which freezes the page when the GPU is late, and only then is the quality lowered. So the canvas always has the
+   * size of the best quality. Lower ones draw in its lower left corner, and the browser enlarges that corner.
+   */
+  function showOn(width: number, height: number, w: number, h: number): void {
+    const best = pixelRatioOf(DETAIL.high, width, height, wanted![2]);
+    const wide = Math.max(w, Math.round(width * best)), high = Math.max(h, Math.round(height * best));
+    if (canvas.width !== wide || canvas.height !== high) renderer.setSize(wide, high, false);
+    // One more pixel to the right and above, since the browser blends neighbours when it enlarges.
+    const right = Math.min(w + 1, wide), top = Math.min(h + 1, high);
+    renderer.setViewport(0, 0, right, top);
+    uReach.value.set(right / w, top / h);
+    Object.assign(canvas.style, {
+      width: `${width}px`,
+      height: `${height}px`,
+      transformOrigin: "0 100%",
+      transform: w < wide ? `scale(${wide / w}, ${high / h})` : "",
+      clipPath: w < wide ? `inset(${100 * (1 - h / high)}% ${100 * (1 - w / wide)}% 0 0)` : "",
+    });
+  }
+
   function resize(width: number, height: number, wantedRatio: number): void {
     wanted = [width, height, wantedRatio];
     pending = SETTLING;
-    const pixelRatio = Math.min(Math.max(wantedRatio, detail.minPixelRatio), Math.sqrt(detail.maxPixels / (width * height)));
-    renderer.setPixelRatio(1);
+    const pixelRatio = pixelRatioOf(detail, width, height, wantedRatio);
     const w = Math.max(1, Math.round(width * pixelRatio));
     const h = Math.max(1, Math.round(height * pixelRatio));
-    renderer.setSize(w, h, false);
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
+    showOn(width, height, w, h);
     camera.aspect = w / h;
     const tangent = Math.max(Math.tan(THREE.MathUtils.degToRad(VERTICAL_FOV / 2)), MIN_HORIZONTAL_TANGENT / camera.aspect);
     camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(tangent));
@@ -504,7 +527,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     grade.uniforms.uSource!.value = picture;
     grade.draw(renderer, graded, area);
     antialias.uniforms.uSource!.value = graded.texture;
-    antialias.draw(renderer, null, area && inset(area));
+    antialias.draw(renderer, null, area && beyond(inset(area)));
   }
 
   /** The window without its border, except where that is the border of the screen. */
@@ -512,6 +535,13 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     const left = x === 0 ? 0 : x + WINDOW_BORDER, low = y === 0 ? 0 : y + WINDOW_BORDER;
     const right = x + z === graded.width ? x + z : x + z - WINDOW_BORDER, high = y + w === graded.height ? y + w : y + w - WINDOW_BORDER;
     return new THREE.Vector4(left, low, Math.max(right - left, 0), Math.max(high - low, 0));
+  }
+
+  /** Where the area ends with the picture, the pixels beyond it belong to it as well. */
+  function beyond(area: THREE.Vector4): THREE.Vector4 {
+    if (area.x + area.z === graded.width) area.z++;
+    if (area.y + area.w === graded.height) area.w++;
+    return area;
   }
 
   function removeBody(id: number): void {

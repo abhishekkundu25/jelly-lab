@@ -4,7 +4,9 @@ import { GRINDER } from "../../src/core/grinder";
 import type { DeformedSurface } from "../../src/core/types";
 import { createStage, FLAVOURS, type Quality } from "../../src/render";
 import { deformSurface } from "../reference/deform";
-import { install, resultOf, timePasses, timerOf, type PassTime } from "./probe";
+import { compareFrames, reader } from "./reuse";
+import { tweak } from "./tweak";
+import { install, resultOf, timePasses, timerOf, watchCalls, type PassTime } from "./probe";
 import { SCENES } from "./scenes";
 
 const query = new URLSearchParams(location.search);
@@ -27,6 +29,7 @@ document.createElement = (tag: string) => {
 };
 
 install();
+if (query.has("tweak")) tweak(query.get("tweak")!.split(","));
 const scene = SCENES[query.get("scene") ?? "pudding"]!();
 const stage = createStage(canvas);
 stage.setQuality((query.get("quality") ?? "high") as Quality);
@@ -93,6 +96,9 @@ function draw(): void {
   frame++;
 }
 
+/** The picture may fill only the lower left corner of the canvas, which the page then enlarges. */
+const { a, d } = new DOMMatrix(getComputedStyle(canvas).transform);
+const [width, height] = [Math.round(canvas.width / a), Math.round(canvas.height / d)];
 const gl = canvas.getContext("webgl2")!;
 const pixel = new Uint8Array(4);
 const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
@@ -103,15 +109,15 @@ const quantiles = (list: number[]) => {
 
 const api = {
   draw,
-  size: [canvas.width, canvas.height],
+  size: [width, height],
   vertices: surfaces.reduce((sum, { position }) => sum + position.length / 3, 0),
   bodies: surfaces.length,
 
   /** Draws on until `count` frames are done, and returns the last picture as RGBA in base64, bottom row first. */
   shoot(count: number): string {
     while (frame < count) draw();
-    const bytes = new Uint8Array(4 * canvas.width * canvas.height);
-    gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+    const bytes = new Uint8Array(4 * width * height);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
     let text = "";
     for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return btoa(text);
@@ -144,6 +150,39 @@ const api = {
       flows.push((performance.now() - start) / 12);
     }
     return { gpu: quantiles(gpu), cpu: quantiles(cpu), flow: Math.min(...flows) };
+  },
+
+  /**
+   * Lets the page run by itself and changes the quality on the way, like the governor does. Every frame is drawn
+   * `load` times, which stands for a slower GPU. Returns the milliseconds of each frame, from one call of the
+   * browser to the next, the time the script took, and the slowest calls of WebGL in it.
+   */
+  async change(steps: readonly Quality[], load: number, every: number) {
+    const frames: { gap: number; script: number; calls: string[]; quality?: Quality }[] = [];
+    const slow = watchCalls(0.5);
+    let last = await new Promise<number>(requestAnimationFrame);
+    for (let i = 0; i < every * (steps.length + 1); i++) {
+      const start = performance.now();
+      const quality = i > 0 && i % every === 0 ? steps[i / every - 1] : undefined;
+      if (quality) stage.setQuality(quality);
+      for (let j = 0; j < load; j++) draw();
+      const script = performance.now() - start;
+      const now = await new Promise<number>(requestAnimationFrame);
+      frames.push({ gap: now - last, script, calls: slow.splice(0), ...(quality && { quality }) });
+      last = now;
+    }
+    return frames;
+  },
+
+  /** Compares what the shader of the jelly found in two frames that follow each other, for every tenth frame. */
+  reuse(count: number) {
+    const read = reader(gl), rows = [];
+    for (let i = 0; i < count; i++) {
+      for (let j = 0; j < 8; j++) draw();
+      const before = read(draw), now = read(draw);
+      rows.push(compareFrames(now, before));
+    }
+    return rows;
   },
 
   /** Median time of every pass. */

@@ -67,8 +67,9 @@ export class View {
   }
 
   ray(x: number, y: number): THREE.Ray {
-    const box = this.canvas.getBoundingClientRect();
-    const point = new THREE.Vector2(((x - box.left) / box.width) * 2 - 1, 1 - ((y - box.top) / box.height) * 2);
+    // At a lower quality the canvas is enlarged from its lower left corner and reaches out of the page.
+    const { left, bottom } = this.canvas.getBoundingClientRect(), { clientWidth, clientHeight } = this.canvas;
+    const point = new THREE.Vector2(((x - left) / clientWidth) * 2 - 1, ((bottom - y) / clientHeight) * 2 - 1);
     this.raycaster.setFromCamera(point, this.camera);
     return this.raycaster.ray;
   }
