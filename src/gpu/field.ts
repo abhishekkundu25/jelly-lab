@@ -13,6 +13,8 @@ export interface FieldOptions {
   readonly footHeight?: number;
   readonly material?: Material;
   readonly gravity?: number;
+  /** Substeps of 1/720 second in each frame. */
+  readonly substeps?: number;
   /** Turned off to measure speed, because a sleeping jelly is no work. */
   readonly maySleep?: boolean;
 }
@@ -27,7 +29,7 @@ export interface Field {
   place(jelly: number, offset: Vec3, velocity?: Vec3): void;
   /** Speeds up the nodes of one jelly around a point, from the next frame on. */
   impulse(jelly: number, center: Vec3, radius: number, velocity: Vec3): void;
-  /** Adds one frame of 1/60 second for the first `count` jellies, at most once per submission. */
+  /** Adds one frame for the first `count` jellies. */
   encode(pass: GPUComputePassEncoder, count: number): void;
   /** Eight words for each jelly, of which the seventh is 1 if it sleeps. */
   readonly status: GPUBuffer;
@@ -48,7 +50,7 @@ export interface JellyState {
 
 export async function createField(
   device: GPUDevice, shape: BodyShape, capacity: number,
-  { footHeight = Infinity, material = DEFAULT_MATERIAL, gravity = DEFAULT_GRAVITY, maySleep = true }: FieldOptions = {},
+  { footHeight = Infinity, material = DEFAULT_MATERIAL, gravity = DEFAULT_GRAVITY, substeps = 12, maySleep = true }: FieldOptions = {},
 ): Promise<Field> {
   const plan = createPlan(shape, footHeight);
   const { body, scale, contacts } = plan;
@@ -72,7 +74,7 @@ export async function createField(
 
   const params = new ArrayBuffer(32);
   new Float32Array(params).set([stiffness.shear, stiffness.bulk, stiffness.slow, gravity * SUBSTEP ** 2 * scale]);
-  new Uint32Array(params).set([SUBSTEPS, +maySleep], 4);
+  new Uint32Array(params).set([substeps, +maySleep], 4);
   const cells = new Uint32Array(cellTable(plan, stiffness)), groups = groupTable(plan);
   const turns = new Uint32Array(cells.length + groups.length);
   turns.set(cells);
@@ -144,9 +146,6 @@ export async function createField(
     destroy: () => [...shared, ...own].forEach((buffer) => buffer.destroy()),
   };
 }
-
-/** Substeps in a frame of 1/60 second. */
-const SUBSTEPS = 12;
 
 async function pipelineOf(device: GPUDevice, code: string): Promise<GPUComputePipeline> {
   return device.createComputePipelineAsync({ layout: "auto", compute: { module: device.createShaderModule({ code }) } });

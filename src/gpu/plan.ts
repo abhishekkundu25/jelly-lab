@@ -60,6 +60,8 @@ export function createPlan(shape: BodyShape, footHeight = Infinity): Plan {
     contacts.push(i);
   });
 
+  if (contacts.length >= 1 << COUNT_SHIFT) throw new Error("Too many contact points");
+
   const nodesOf = (cell: number) => cells.subarray(8 * cell, 8 * cell + 8);
   const jobs = [
     ...Array.from({ length: body.cellCount }, (_, cell) => ({ nodes: nodesOf(cell), isContact: false })),

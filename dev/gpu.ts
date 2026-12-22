@@ -7,6 +7,7 @@ import { createMould } from "../src/geometry/index.ts";
 import { openDevice } from "../src/gpu/device.ts";
 import { createField, type Field, type JellyState } from "../src/gpu/field.ts";
 import { DEFAULT_MATERIAL } from "../src/physics/material.ts";
+import { measureLimits } from "./gpu-limits.ts";
 
 const SUBSTEPS = 12;
 /**
@@ -147,6 +148,8 @@ const gpu = {
     return { vendor, architecture, description, isFallbackAdapter };
   },
 
+  limits: async () => checked(await measureLimits(device)),
+
   /** Size and schedule of a mould, and the time to prepare it. */
   async plan(mould: MouldId, footHeight = FOOT[mould]) {
     const shape = createMould(mould);
@@ -243,9 +246,12 @@ const gpu = {
     });
   },
 
-  /** Sustained speed with `count` jellies on the table that are not allowed to sleep. */
-  async speed(mould: MouldId, count: number, milliseconds = 3000, footHeight = FOOT[mould]) {
-    const field = await createField(device, createMould(mould), count, { footHeight, maySleep: false });
+  /**
+   * Sustained speed with `count` jellies on the table that are not allowed to sleep. With fewer than 12 substeps
+   * in a dispatch the state of all jellies passes through main memory that much more often.
+   */
+  async speed(mould: MouldId, count: number, milliseconds = 3000, { footHeight = FOOT[mould], substeps = SUBSTEPS } = {}) {
+    const field = await createField(device, createMould(mould), count, { footHeight, substeps, maySleep: false });
     randomStarts(count, 1).forEach(({ offset, velocity }, i) => field.place(i, offset, velocity));
     const stopwatch = createStopwatch(2000);
     const open: Promise<unknown>[] = [];
@@ -258,7 +264,7 @@ const gpu = {
       }
       const encoder = device.createCommandEncoder();
       const pass = encoder.beginComputePass({ timestampWrites: f < 0 ? undefined : stopwatch.next() });
-      field.encode(pass, count);
+      for (let done = 0; done < SUBSTEPS; done += substeps) field.encode(pass, count);
       pass.end();
       device.queue.submit([encoder.finish()]);
       open.push(device.queue.onSubmittedWorkDone());
@@ -271,7 +277,18 @@ const gpu = {
     const gpuMs = mean(await stopwatch.milliseconds());
     field.destroy();
     const work = workOf(field, count);
-    return checked({ mould, count, frames, gpuMs, wallMs, gpuRate: (work / gpuMs) * 1e3, wallRate: (work / wallMs) * 1e3 });
+    return checked({ mould, count, substeps, frames, gpuMs, wallMs, gpuRate: (work / gpuMs) * 1e3, wallRate: (work / wallMs) * 1e3 });
+  },
+
+  /** Whether a jelly comes to rest by itself when it is not allowed to sleep: its top speed, and its creep over ten seconds. */
+  async settle(mould: MouldId) {
+    const field = await createField(device, createMould(mould), 1, { footHeight: FOOT[mould], maySleep: false });
+    field.place(0, [0.3, 0.4, -0.2]);
+    const [track] = await play(field, 1, 1200, [0]);
+    field.destroy();
+    const speedAt = (seconds: number) => track[60 * seconds - 1].topSpeed;
+    const { max } = compare([track[1199].position], [track[599].position]);
+    return checked({ mould, after2s: speedAt(2), after5s: speedAt(5), after10s: speedAt(10), after20s: speedAt(20), creep10to20s: max });
   },
 
   /** Milliseconds from handing in one frame until its result can be read, when nothing else is waiting. */
