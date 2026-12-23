@@ -8,6 +8,7 @@ import { thicknessOf } from "../liquid/kinds";
 import { Puddle } from "../liquid/puddle";
 import { Skin } from "./skin";
 import { LIQUIDS, MEDIA, juiceIndex, mediumIndex, type Flavour } from "./flavours";
+import { nameOf, strengthAfter, strengthOf } from "./gpu";
 import { Hole, type HoleVisual } from "./hole";
 import type { GrinderVisual } from "./grinder";
 import { Herd } from "./herd";
@@ -81,6 +82,12 @@ export interface Stage {
   readonly isAlive: boolean;
   /** What the driver said about programs that it could not make. */
   readonly failures: readonly string[];
+  /** The name of the GPU. */
+  readonly gpu: string;
+  /** The quality to begin with. Known for good after `start`. */
+  readonly begin: Quality;
+  /** Draws no more than half as many pixels from now on, whatever the quality, because the GPU cannot do more. */
+  spare(): void;
   resize(width: number, height: number, pixelRatio: number): void;
   addBody(id: number, shape: BodyShape, surface: DeformedSurface, look: Look): void;
   /** surface buffers changed; upload them */
@@ -130,6 +137,8 @@ const DETAIL: Record<Quality, Detail> = {
 const NOTHING_IN_FRONT = 100;
 /** Higher than anything whose height is not known. */
 const HIGHEST = 50;
+/** No picture has fewer pixels, or nothing can be made out. */
+const FEWEST = 1.5e5;
 /** Drops and crumbs are tiny, so at true strength they would look like water. Liquids are strong already. */
 const DROP = 6, LIQUID_DROP = 1.2;
 /** Jelly that stands beside other jelly shows it as it was in the last picture, so a few more settle it. */
@@ -375,6 +384,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   let pending = SETTLING;
   let wasAnimated = false;
 
+  const gpu = nameOf(renderer.getContext());
+  let strength = strengthOf(gpu), mostPixels = strength.mostPixels;
   let detail = DETAIL.high;
   let layersInUse: readonly Layer[] = layers;
   let bloomInUse: readonly THREE.WebGLRenderTarget[] = bloom;
@@ -402,7 +413,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const isCoarse = () => detail === DETAIL.low;
 
   const pixelRatioOf = ({ minPixelRatio, maxPixels }: Detail, width: number, height: number, wantedRatio: number) =>
-    Math.min(Math.max(wantedRatio, minPixelRatio), Math.sqrt(maxPixels / (width * height)));
+    Math.min(Math.max(wantedRatio, minPixelRatio), Math.sqrt(Math.min(maxPixels, mostPixels) / (width * height)));
 
   /**
    * Fits the canvas to the page. A canvas that changes its size waits until the GPU has done all it was asked for,
@@ -884,10 +895,26 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     return now === life && !gl.isContextLost();
   }
 
-  async function start(): Promise<void> {
-    if (!(await until(needed))) return;
-    isAlive = true;
+  /** How long the GPU takes for the room, which is the first thing that it draws. */
+  async function bake(): Promise<boolean> {
+    const gl = renderer.getContext() as WebGL2RenderingContext, began = performance.now(), now = life;
     room.bake();
+    const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    if (!done) return false;
+    while (gl.getSyncParameter(done, gl.SYNC_STATUS) === gl.UNSIGNALED) {
+      if (now !== life || gl.isContextLost()) return false;
+      await new Promise((then) => setTimeout(then));
+    }
+    gl.deleteSync(done);
+    strength = strengthAfter(strength, performance.now() - began);
+    if (strength.mostPixels < mostPixels) mostPixels = strength.mostPixels;
+    return now === life && !gl.isContextLost();
+  }
+
+  async function start(): Promise<void> {
+    if (!(await until(needed)) || !(await bake())) return;
+    isAlive = true;
     drawPlain();
     if (performance.now() - sent < SOON) await finish(SOON);
   }
@@ -923,7 +950,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     console.error("A program did not link:", says);
   };
 
-  setQuality("high");
+  setQuality(strength.begin);
   sendAll();
 
   return {
@@ -937,6 +964,14 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       return isAlive;
     },
     failures,
+    gpu,
+    get begin() {
+      return strength.begin;
+    },
+    spare() {
+      mostPixels = Math.max(FEWEST, Math.min(mostPixels, screenSize.x * screenSize.y) / 2);
+      if (wanted) resize(...wanted);
+    },
     resize,
     addBody(id, shape, deformed, { flavour, filling, mould, clear }) {
       removeBody(id);
