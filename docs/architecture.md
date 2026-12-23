@@ -62,7 +62,7 @@ While the page loads, a bear of glass stands on the table and fills with the fir
 
 - **Motion.** The start of the app blocks the main thread for up to a tenth of a second at a time, and longer on a phone. So everything that moves is an animation of a transform or an opacity that is known in advance, and the browser goes on with it alone. The number is a list of all numbers that moves behind a window.
 - **Truth.** `vite.config.ts` writes the sizes of the files into the page, and from the files that are here the page knows how long the rest takes. After that `src/main.ts` calls `next` before each part of the start, and `src/app/loading.ts` weighs the parts by what they cost. The bear gets to the top only when the game takes input and has drawn its first picture. If you add work to the start, measure it and give it a weight.
-- **Order.** The browser compiles all shaders at once while the page does other things, so `createStage` sends them off and `stage.warmUp` comes late. The worker makes the first jelly and the endless sounds. Asking for the list of sound devices starts the audio of the browser, which would block the page later.
+- **Order.** The browser compiles all shaders at once while the page does other things, so `createStage` sends them off and `stage.warmUp` comes late. The worker makes the first jelly and the endless sounds.
 - **The change.** The jelly stands still until the pictures are gone, or until somebody presses something. `node scripts/press.mjs` tests that a press in that moment holds the jelly.
 
 ## Time

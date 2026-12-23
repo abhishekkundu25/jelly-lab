@@ -15,7 +15,7 @@ import { createHole } from "./app/hole";
 import { next, openUp } from "./app/loading";
 import type { Bench, Pointer, Tool } from "./app/tool";
 import { View } from "./app/view";
-import { createAudio, wakeAudio } from "./audio";
+import { createAudio } from "./audio";
 import { FIRST } from "./core/first";
 import { GRINDER } from "./core/grinder";
 import type { MouldId } from "./core/types";
@@ -48,7 +48,6 @@ const QUALITY_KEY = "jelly-lab.quality";
 
 /** The helper makes the first jelly while the page is busy with the parts that only it can do. */
 const line = openLine();
-wakeAudio();
 
 await next("stage");
 // The browser loads it only while the page is idle. That takes a few milliseconds, or more than it is worth.

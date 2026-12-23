@@ -47,16 +47,6 @@ export interface Audio {
   gravity(floating: boolean): void;
 }
 
-/**
- * The first context blocks the page for a tenth of a second while the browser starts its audio. Asking for the list of
- * devices starts that too, but blocks nothing and asks nobody. So call this a while before `createAudio`. Loading a
- * silent file does the same, but then the context of a page that is opened again blocks for 0.4 seconds in Chrome.
- */
-export function wakeAudio(): void {
-  // Pages without https have no list, and others may be refused it.
-  navigator.mediaDevices?.enumerateDevices().catch(() => {});
-}
-
 export function createAudio(): Audio {
   // It must exist before the first touch. The browser keeps it suspended until then.
   const ctx = new AudioContext({ latencyHint: "interactive" });
