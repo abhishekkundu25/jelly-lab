@@ -2,6 +2,8 @@ import type { Stage } from "../render";
 
 /** Milliseconds that a browser has to give the GPU back to a page that can be seen. */
 const PATIENCE = 4000;
+/** The same for drawing everything again, once there is one. */
+const LONG = 60_000;
 /** After so many milliseconds it says what is going on. */
 const QUIET = 400;
 /** Losing the GPU again within so many milliseconds is no accident. */
@@ -93,7 +95,7 @@ export class Trouble {
         clearInterval(look);
         this.hide();
         this.onSecond();
-      } else if (!document.hidden && (waited += QUIET) >= PATIENCE) {
+      } else if (!document.hidden && (waited += QUIET) >= (this.stage.isComing ? LONG : PATIENCE)) {
         clearInterval(look);
         location.reload();
       } else if (!this.box) this.show({ title: "The graphics card was reset", text: "One moment, the jelly comes back." });

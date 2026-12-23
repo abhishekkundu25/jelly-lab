@@ -80,12 +80,16 @@ export interface Stage {
   readonly isComplete: boolean;
   /** Whether there is a GPU. Without one `render` does nothing. It comes back by itself, with everything on the table, or never. */
   readonly isAlive: boolean;
+  /** Whether the browser has given a lost GPU back, and everything is being drawn again. */
+  readonly isComing: boolean;
   /** What the driver said about programs that it could not make. */
   readonly failures: readonly string[];
   /** The name of the GPU. */
   readonly gpu: string;
   /** Whether the full jelly was too much for the driver, so that it stays with the simple one. Some lose the GPU when they first draw it. */
   readonly isPlain: boolean;
+  /** Without a GPU the processor draws everything, the page as well. */
+  readonly hasGpu: boolean;
   /** The quality to begin with. Known for good after `start`. */
   readonly begin: Quality;
   /** Draws no more than half as many pixels from now on, whatever the quality, because the GPU cannot do more. */
@@ -209,6 +213,8 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   const gpu = nameOf(renderer.getContext());
   let strength = strengthOf(gpu), mostPixels = strength.mostPixels;
   const room = new Room(renderer, strength === NONE ? 0.5 : 1);
+  // The processor would need seconds for each picture of the full one, and that of Windows ends the GPU process over it.
+  isPlain ||= strength === NONE;
   camera.position.set(0, 2.75, 6.5);
   camera.lookAt(0, 0.55, 0);
 
@@ -985,8 +991,12 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     get isAlive() {
       return isAlive;
     },
+    get isComing() {
+      return !isAlive && !renderer.getContext().isContextLost();
+    },
     failures,
     gpu,
+    hasGpu: strength !== NONE,
     get isPlain() {
       return isPlain;
     },

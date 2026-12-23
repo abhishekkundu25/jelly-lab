@@ -55,6 +55,7 @@ await next("stage");
 await Promise.race([line?.awake, new Promise((done) => setTimeout(done, 30))]);
 const canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
 const stage = createStage(canvas, wasTooMuch());
+if (!stage.hasGpu) window.loading?.calm();
 /** It goes on after the first time, but not with as much to draw. */
 const trouble = new Trouble(stage, canvas, () => {
   if (governor.quality === "low" || quality !== "auto") stage.spare();

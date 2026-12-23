@@ -1,8 +1,9 @@
 // Usage: node scripts/start.mjs [--in chrome|msedge] [--angle d3d11|d3d11-warp|gl|metal|swiftshader] [--size 1280x800] [--ratio 1]
-//        [--sync] [--wait 120] [--folder dist] [--out .shots/start] [--port 5215]
+//        [--sync] [--still] [--wait 120] [--folder dist] [--out .shots/start] [--port 5215]
 // Opens the built page headless and writes down how it starts: every program with the time that it took to link and what the
 // driver said, every draw, the errors, a lost GPU, pictures, and chrome://gpu as text. --sync waits for the GPU after each
-// draw, so the times are those of the draws. Without it nothing is held up, as for a player. Made for Windows.
+// draw, so the times are those of the draws. Without it nothing is held up, as for a player. --still hides the loading screen, which costs much
+// where the processor draws everything. Made for Windows.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
@@ -10,8 +11,8 @@ import { chromium } from "playwright";
 
 const args = process.argv.slice(2), option = (name, fallback) => (args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : fallback);
 const channel = option("--in", "chrome"), angle = option("--angle", process.platform === "win32" ? "d3d11" : "metal"), port = +option("--port", 5215), patience = +option("--wait", 120), ratio = +option("--ratio", 1);
-const [width, height] = option("--size", "1280x800").split("x").map(Number), folder = resolve(option("--folder", "dist")), isSync = args.includes("--sync");
-const out = join(resolve(option("--out", ".shots/start")), `${channel}-${angle}${isSync ? "-sync" : ""}-${width}x${height}`), root = resolve(import.meta.dirname, "..");
+const [width, height] = option("--size", "1280x800").split("x").map(Number), folder = resolve(option("--folder", "dist")), isSync = args.includes("--sync"), isStill = args.includes("--still");
+const out = join(resolve(option("--out", ".shots/start")), `${channel}-${angle}${isSync ? "-sync" : ""}${isStill ? "-still" : ""}-${width}x${height}`), root = resolve(import.meta.dirname, "..");
 mkdirSync(out, { recursive: true });
 const lines = [], say = (text) => (lines.push(text), console.log(text));
 
@@ -133,6 +134,10 @@ try {
   page.on("console", (message) => !/X4000/.test(message.text()) && /error|warning/.test(message.type()) && say(`console ${message.type()}: ${message.text().slice(0, 4000)}`));
   page.on("crash", () => say("the page has crashed"));
   await page.addInitScript(watch, isSync);
+  if (isStill) await page.route((url) => url.pathname === "/", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, body: (await answer.text()).replace("</head>", "<style>#loading > * { display: none !important }</style></head>") });
+  });
   const start = Date.now();
   await page.goto(`http://localhost:${port}/`);
   const isOpen = await page.waitForFunction(() => !window.loading, null, { timeout: 1000 * patience, polling: 250 }).then(() => true, () => false);
@@ -145,6 +150,9 @@ try {
   await page.waitForFunction(() => window.seen.programs.every(({ done }) => done !== null), null, { timeout: 1000 * patience, polling: 500 }).catch(() => say("some programs were never there"));
   await page.waitForTimeout(3000);
   await shoot("3-all");
+  // A GPU that was lost meanwhile has had the time to come back.
+  await page.waitForTimeout(20000);
+  await shoot("4-end");
   const { seen, about } = await page.evaluate(() => {
     const canvas = document.querySelector("#scene"), gl = canvas.getContext("webgl2"), info = gl.getExtension("WEBGL_debug_renderer_info");
     const about = { lost: gl.isContextLost(), canvas: `${canvas.width}x${canvas.height}`, renderer: info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL), text: document.body.innerText.slice(0, 500) };

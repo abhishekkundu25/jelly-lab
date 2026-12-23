@@ -5,6 +5,8 @@ interface Loading {
   full(): number;
   /** Lets it rise so far in so many milliseconds. If that is not called again by then, it goes on more and more slowly. */
   rise(goal: number, time: number): void;
+  /** Lets it rise in steps, and nothing else moves, so that the processor has time for other things. */
+  calm(): void;
   /** Stops waiting for files. */
   arrive(): void;
   /** Stops waiting for errors. */

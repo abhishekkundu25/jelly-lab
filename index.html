@@ -121,6 +121,11 @@
         from { transform: translateY(0) scale(0.4); }
         to { transform: translateY(-300px) scale(1); }
       }
+      /* Where there is no GPU, moving pictures keep the processor from compiling what everybody waits for. */
+      #loading.calm .rock,
+      #loading.calm .bubble {
+        animation: none;
+      }
       @media (prefers-reduced-motion: reduce) {
         #loading .rock {
           animation: none;
@@ -201,7 +206,7 @@
         count.firstChild.textContent = Array.from({ length: 101 }, (_, i) => `${i}%`).join("\n");
 
         /** The way of the liquid: how full the bear is after so many milliseconds. In between it rises evenly. */
-        let way = [[0, 0]], began = 0, running = [];
+        let way = [[0, 0]], began = 0, running = [], isCalm = false;
         function full() {
           const time = performance.now() - began, next = way.findIndex(([at]) => at > time);
           if (next < 1) return next < 0 ? way.at(-1)[1] : way[0][1];
@@ -212,7 +217,8 @@
           way = points;
           began = performance.now();
           const [length] = way.at(-1), old = running, timing = { duration: length, fill: "both" };
-          running = movers.map(([node, at]) => node.animate(way.map(([time, p]) => ({ offset: time / length, transform: at(p) })), timing));
+          const easing = isCalm ? "step-end" : "linear";
+          running = movers.map(([node, at]) => node.animate(way.map(([time, p]) => ({ offset: time / length, transform: at(p), easing })), timing));
           running.push(light.animate(way.map(([time, p]) => ({ offset: time / length, opacity: Math.min(1, 2.5 * p) })), timing));
           // The number stands still until the next one is reached.
           const rows = [];
@@ -243,6 +249,11 @@
             for (let i = 0; i <= steps; i++) points.push([(time * i) / steps, from + ((goal - from) * i) / steps]);
             if (goal < 1) for (let i = 1; i <= 10; i++) points.push([time + 0.12 * i * i * Math.max(time, 400), goal + 0.4 * (1 - goal) * (1 - Math.exp(-i / 3))]);
             follow(points);
+          },
+          /** From now on it rises in steps and nothing else moves. */
+          calm() {
+            isCalm = true;
+            root.classList.add("calm");
           },
           /** Call it when the app runs, which then says itself how far it is. */
           arrive: () => files.disconnect(),

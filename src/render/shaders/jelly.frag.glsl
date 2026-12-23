@@ -2,7 +2,7 @@
 // peeled front and back interfaces.
 //
 // Direct3D takes many seconds to compile all of this. So the first pictures are drawn with PLAIN, which leaves out what is
-// not missed at once: pockets of liquid, seeds, bubbles, neighbours seen in each other, and the second bounce.
+// not missed at once: seeds, bubbles, the shine and the waves of liquid, neighbours seen in each other, and the second bounce.
 in vec2 vUv;
 out vec4 outColor;
 
@@ -199,18 +199,16 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
 }
 
 // Colour carried by a ray in open air: a neighbouring piece or tool if the ray meets one on screen,
-// otherwise table and room.
-vec3 traceOutside(vec3 origin, vec3 dir, float blur, float roomBlur) {
-#ifdef PLAIN
-  return surroundings(origin, dir, roomBlur);
-#else
+// otherwise table and room. Without `looks` it only sees those.
+vec3 traceOutside(vec3 origin, vec3 dir, float blur, float roomBlur, bool looks) {
+#ifndef PLAIN
   float t = 0.06;
   // Only a ray that was in front of a neighbour can hit its face. This also keeps a thin slice from
   // seeing itself, which would darken with every frame.
   Track track = trackOf(origin, dir);
   vec3 at = screenAt(track, 0.0);
   bool ahead = at.z < textureLod(uFaces, at.xy, 0.0).x + 0.02;
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < 8 && looks; i++) {
     float height = origin.y + dir.y * t;
     if (height < 0.0) break;
     at = screenAt(track, t);
@@ -231,8 +229,8 @@ vec3 traceOutside(vec3 origin, vec3 dir, float blur, float roomBlur) {
     ahead = !passed;
     t *= 1.5;
   }
-  return surroundings(origin, dir, roomBlur);
 #endif
+  return surroundings(origin, dir, roomBlur);
 }
 
 vec3 microNormal(vec3 n, vec3 rest, int kind, vec3 view) {
@@ -406,31 +404,37 @@ vec4 seedOn(int pattern, vec3 from, vec3 to, float pixel, out float cover) {
 // strongly as a bubble does.
 vec3 withPocket(vec3 inner, vec3 origin, vec3 dir, vec3 a, vec3 b, float len, Pocket pocket, int core, vec3 extinction, vec3 scattered) {
   float crossing = pocket.first;
-  vec3 at = origin + dir * pocket.enter, wall = coreNormal(core, mix(a, b, pocket.enter / len));
-  float facing = max(-dot(dir, wall), 0.0), airy = smoothstep(-0.006, 0.006, pocket.over);
-  float mirrors = mix(fresnel(facing, 1.12), fresnel(facing, 1.0 / IOR), airy) * smoothstep(0.0, 0.08, pocket.leave - pocket.enter) * step(1e-3, pocket.enter);
+  bool level = crossing > pocket.enter && crossing < pocket.leave - 1e-3, bubble = level && pocket.over < 0.0 && pocket.second < pocket.leave;
+  // The wall, the surface of the liquid, and the far side of a bubble: how far away, which way they look, and what they mirror.
+  vec3 ways = vec3(pocket.enter, crossing, pocket.second), normals[3], mirrors[3];
+  for (int i = 0; i < 3; i++) {
+    normals[i] = mirrors[i] = vec3(0.0);
+    if (i == 1 && !level || i == 2 && !bubble) continue;
+    vec3 rest = mix(a, b, ways[i] / len);
+    normals[i] = i == 0 ? coreNormal(rest) : (i == 1 ? 1.0 : -1.0) * airNormal(rest);
+    mirrors[i] = surroundings(origin + dir * ways[i], reflect(dir, normals[i]), i == 0 ? 1.5 : 1.0);
+  }
+  float facing = max(-dot(dir, normals[0]), 0.0), airy = smoothstep(-0.006, 0.006, pocket.over);
+  float shines = mix(fresnel(facing, 1.12), fresnel(facing, 1.0 / IOR), airy) * smoothstep(0.0, 0.08, pocket.leave - pocket.enter) * step(1e-3, pocket.enter);
   vec3 veil = exp(-extinction * pocket.enter);
   // The jelly in front of it still glows.
   vec3 glow = scattered * (1.0 - veil);
-  vec3 seen = min(surroundings(at, reflect(dir, wall), 1.5), vec3(3.0));
-  inner = mix(inner, seen * veil + glow, 0.8 * mirrors);
-  if (crossing > pocket.enter && crossing < pocket.leave - 1e-3) {
-    vec3 level = airNormal(core, mix(a, b, crossing / len));
-    float down = -dot(dir, level), shine = fresnel(abs(down), down > 0.0 ? 1.33 : 1.0 / 1.33);
-    vec3 above = min(surroundings(origin + dir * crossing, reflect(dir, level), 1.0), vec3(3.0));
-    if (pocket.over < 0.0 && pocket.second < pocket.leave) {
+  inner = mix(inner, min(mirrors[0], vec3(3.0)) * veil + glow, 0.8 * shines);
+  if (level) {
+    float down = -dot(dir, normals[1]), shine = fresnel(abs(down), down > 0.0 ? 1.33 : 1.0 / 1.33);
+    vec3 above = min(mirrors[1], vec3(3.0));
+    if (bubble) {
       // The light in a bubble has come through the liquid around it, and that glows as well.
       int liquid = LIQUID(core);
       vec3 thick = exp(-(uAbsorb[liquid] + 0.6 * uScatter[liquid]) * (crossing - pocket.enter + 0.2));
       above = above * thick + 0.8 * uScatter[liquid] / (uAbsorb[liquid] + uScatter[liquid]) * (1.0 - thick);
       // Its far side mirrors a little too, against the light.
-      vec3 behind = -airNormal(core, mix(a, b, pocket.second / len));
-      inner += veil * thick * fresnel(max(-dot(dir, behind), 0.0), 1.33) * min(surroundings(origin + dir * pocket.second, reflect(dir, behind), 1.0), vec3(4.0));
+      inner += veil * thick * fresnel(max(-dot(dir, normals[2]), 0.0), 1.33) * min(mirrors[2], vec3(4.0));
     }
     inner = mix(inner, above * veil + glow, 0.85 * shine);
   }
   // The liquid climbs a little where it meets the wall.
-  float rim = pocket.enter < 1e-3 ? 0.0 : 1.0 - smoothstep(0.004, 0.016, abs(pocket.over) / length(LEVEL(core).xyz));
+  float rim = pocket.enter < 1e-3 ? 0.0 : 1.0 - smoothstep(0.004, 0.016, abs(pocket.over) / length(airLevel.xyz));
   return inner + 0.22 * rim * veil * (SKY + 0.4 * inner);
 }
 
@@ -496,11 +500,8 @@ void main() {
     outColor = vec4(textureLod(uScene, onScreen(vUv), 0.0).rgb, 1.0);
     return;
   }
-#ifdef PLAIN
-  int core = -1;
-#else
   int core = CORE(code); // -1 where the jelly has no pocket
-#endif
+  if (core >= 0) openCore(core);
   bool varied = uPattern[flavour] >= 0;
   Medium medium = Medium(uAbsorb[flavour], uScatter[flavour], uTexture[flavour].z);
   float strength = kind == DROP ? uTexture[flavour].w : frontRest.w < 0.0 ? CLEAR_STRENGTH : 1.0;
@@ -512,7 +513,7 @@ void main() {
   vec3 view = normalize(ray);
 #ifndef PLAIN
   if (core >= 0 && kind != 0) {
-    Opening opening = lookInto(core, frontRest.xyz, TO_REST(core) * view, (texelFetch(uBackNormal, texel, 0).w - front.w) * length(ray));
+    Opening opening = lookInto(frontRest.xyz, toRest * view, (texelFetch(uBackNormal, texel, 0).w - front.w) * length(ray));
     if (opening.through) {
       outColor = vec4(textureLod(uScene, onScreen(vUv), 0.0).rgb, 1.0);
       return;
@@ -538,9 +539,60 @@ void main() {
   vec3 mirrored = reflect(view, normal);
   float gloss = kind == 2 ? 1.2 : kind == 1 ? 0.0 : 0.6;
   gloss = max(gloss, log2(max(turn, 1e-5) * 650.0));
-  vec3 reflection = reflectance > 0.045
-    ? traceOutside(point + smoothNormal * 0.01, mirrored, 0.0, gloss)
-    : surroundings(point, mirrored, gloss);
+  vec3 inward = refract(view, normal, 1.0 / IOR);
+  float straight = max(texelFetch(uBackNormal, texel, 0).w - front.w, 0.0);
+  float reach = min(straight * 1.8 + 0.8, 3.6);
+  Hit hit = traceInside(point - smoothNormal * 0.004, inward, reach, 10);
+
+  float jitter = 0.35 + 0.3 * interleavedNoise(vec2(place) + 0.5);
+  vec3 extinction = medium.absorb + medium.scatter * 0.6;
+  // Thin jelly still reads as coloured, so the first bit of path counts for more.
+  float skin = 0.45 * (1.0 - exp(-22.0 * hit.distance));
+  vec3 scattered, through;
+  Pocket pocket = Pocket(false, 0.0, 0.0, 0.0, 0.0, 0.0);
+  vec3 endRest = hit.rest;
+  if ((varied || core >= 0) && (!hit.traceable || !belongs(frontRest.xyz, endRest, hit.distance)))
+    endRest = frontRest.xyz + (core >= 0 ? toRest * inward : inward) * hit.distance;
+  if (core >= 0) pocket = meetCore(frontRest.xyz, endRest, hit.distance);
+  varied = varied || pocket.met;
+  if (varied) {
+    int liquid = core >= 0 ? LIQUID(core) : 0;
+    Dye depth, outside = dyeAt(flavour, frontRest.xyz, 0.02);
+    scattered = scatterThrough(point, inward, hit.distance, frontRest.xyz, endRest, flavour, liquid, pocket, strength, 7, jitter, depth);
+    through = exp(-(depth.absorb + 0.6 * depth.scatter) - (outside.absorb * strength + 0.6 * outside.scatter) * skin);
+    float len = max(hit.distance, 1e-3);
+    medium.absorb = depth.absorb / len;
+    medium.scatter = depth.scatter / len;
+    extinction = pocket.met ? outside.absorb + 0.6 * outside.scatter : medium.absorb + 0.6 * medium.scatter;
+  } else {
+    scattered = scatterAlong(point, inward, hit.distance, medium, 5, jitter);
+    through = exp(-extinction * (hit.distance + skin));
+  }
+  float blur = haze * (0.6 + 1.6 * hit.distance);
+
+  bool leaves = !hit.solid && !hit.table;
+  vec3 exitNormal = hit.normal;
+  float inner = fresnel(max(dot(inward, exitNormal), 0.0), 1.0 / IOR);
+  vec3 leaving = refract(inward, -exitNormal, IOR);
+#ifndef PLAIN
+  if (leaves && pocket.met && pocket.leave > hit.distance - 0.01 && !wetAtLast(pocket) && coreAt(endRest) < -0.01) {
+    // It comes out of the open side of a pocket, where there is no surface.
+    inner = 0.0;
+    leaving = inward;
+  }
+#endif
+
+  // The ray that the surface mirrors and the one that leaves on the other side look for the same things. One call for both,
+  // because Direct3D compiles a function anew for each.
+  vec3 reflection = vec3(0.0), beyond = vec3(0.0);
+  for (int i = 0; i < 2; i++) {
+    bool isMirrored = i == 0, looks = !isMirrored || reflectance > 0.045;
+    if (!isMirrored && (!leaves || inner >= 0.995)) break;
+    vec3 seen = traceOutside(
+      isMirrored ? point + (looks ? 0.01 : 0.0) * smoothNormal : hit.point, isMirrored ? mirrored : leaving,
+      isMirrored ? 0.0 : blur, isMirrored ? gloss : blur * 1.5 + 0.5, looks);
+    if (isMirrored) reflection = seen; else beyond = (1.0 - inner) * min(seen, vec3(1.4));
+  }
 
   // A pale room would lay a milky veil over the colour, so only bright things and grazing views
   // mirror at full strength.
@@ -558,58 +610,9 @@ void main() {
     reflection += shape * max(textureLod(uEnvironment, reflect(view, tilted), 1.0).rgb - 4.0, 0.0) * 1.5;
   }
 
-  vec3 inward = refract(view, normal, 1.0 / IOR);
-  float straight = max(texelFetch(uBackNormal, texel, 0).w - front.w, 0.0);
-  float reach = min(straight * 1.8 + 0.8, 3.6);
-  Hit hit = traceInside(point - smoothNormal * 0.004, inward, reach, 10);
-
-  float jitter = 0.35 + 0.3 * interleavedNoise(vec2(place) + 0.5);
-  vec3 extinction = medium.absorb + medium.scatter * 0.6;
-  // Thin jelly still reads as coloured, so the first bit of path counts for more.
-  float skin = 0.45 * (1.0 - exp(-22.0 * hit.distance));
-  vec3 scattered, through;
-  Pocket pocket = Pocket(false, 0.0, 0.0, 0.0, 0.0, 0.0);
-  vec3 endRest = hit.rest;
-  if ((varied || core >= 0) && (!hit.traceable || !belongs(frontRest.xyz, endRest, hit.distance)))
-    endRest = frontRest.xyz + (core >= 0 ? TO_REST(core) * inward : inward) * hit.distance;
-#ifndef PLAIN
-  if (core >= 0) pocket = meetCore(core, frontRest.xyz, endRest, hit.distance);
-#endif
-  varied = varied || pocket.met;
-  if (varied) {
-    int liquid = core >= 0 ? LIQUID(core) : 0;
-    Dye depth, outside = dyeAt(flavour, frontRest.xyz, 0.02);
-    scattered = scatterThrough(point, inward, hit.distance, frontRest.xyz, endRest, flavour, liquid, pocket, strength, 7, jitter, depth);
-    through = exp(-(depth.absorb + 0.6 * depth.scatter) - (outside.absorb * strength + 0.6 * outside.scatter) * skin);
-    float len = max(hit.distance, 1e-3);
-    medium.absorb = depth.absorb / len;
-    medium.scatter = depth.scatter / len;
-    extinction = pocket.met ? outside.absorb + 0.6 * outside.scatter : medium.absorb + 0.6 * medium.scatter;
-  } else {
-    scattered = scatterAlong(point, inward, hit.distance, medium, 5, jitter);
-    through = exp(-extinction * (hit.distance + skin));
-  }
-  float blur = haze * (0.6 + 1.6 * hit.distance);
-
-  vec3 beyond;
-  if (hit.solid) {
-    beyond = textureLod(uScene, project(hit.point), blur).rgb;
-  } else if (hit.table) {
-    beyond = tableDiffuse(hit.point.xz, blur, blur * 0.5) * 0.97;
-  } else {
-    vec3 exitNormal = hit.normal;
-    float cosExit = max(dot(inward, exitNormal), 0.0);
-    float inner = fresnel(cosExit, 1.0 / IOR);
-    vec3 leaving = refract(inward, -exitNormal, IOR);
-#ifndef PLAIN
-    if (pocket.met && pocket.leave > hit.distance - 0.01 && !wetAtLast(pocket) && coreAt(core, endRest) < -0.01) {
-      // It comes out of the open side of a pocket, where there is no surface.
-      inner = 0.0;
-      leaving = inward;
-    }
-#endif
-    beyond = vec3(0.0);
-    if (inner < 0.995) beyond = (1.0 - inner) * min(traceOutside(hit.point, leaving, blur, blur * 1.5 + 0.5), vec3(1.4));
+  if (hit.solid) beyond = textureLod(uScene, project(hit.point), blur).rgb;
+  else if (hit.table) beyond = tableDiffuse(hit.point.xz, blur, blur * 0.5) * 0.97;
+  else {
 #ifndef PLAIN
     if (inner > 0.04) {
       vec3 bounced = reflect(inward, exitNormal);
@@ -639,7 +642,7 @@ void main() {
 #endif
   }
 
-  vec3 inner = beyond * through + scattered;
+  vec3 body = beyond * through + scattered;
 #ifndef PLAIN
   if (uPattern[flavour] >= 0 && isFruit(uPattern[flavour]) && kind != DROP) {
     int pattern = uPattern[flavour];
@@ -652,10 +655,10 @@ void main() {
       vec3 lit = lightInside(point + inward * deep, 0.4 * flesh.absorb + 0.1 * flesh.scatter, 0.3) + SKY;
       float glint = pow(max(dot(seed.xyz, normalize(uToKey - view)), 0.0), 40.0);
       // The flesh in front of it still scatters what light it did, less what came from behind the seed.
-      inner = mix(inner, SEED_COLOR(pattern) * lit * veil + 0.5 * glint * veil + scattered * (1.0 - veil), cover);
+      body = mix(body, SEED_COLOR(pattern) * lit * veil + 0.5 * glint * veil + scattered * (1.0 - veil), cover);
     }
   }
-  if (pocket.met) inner = withPocket(inner, point, inward, frontRest.xyz, endRest, hit.distance, pocket, core, extinction, scattered);
+  if (pocket.met) body = withPocket(body, point, inward, frontRest.xyz, endRest, hit.distance, pocket, core, extinction, scattered);
 
   float pixel = 2.0 * length(uRayY) * eyeDistance / height;
   vec4 bubble = bubbles(frontRest.xyz, hit.rest, kind == DROP || !hit.traceable ? 0.0 : uTexture[flavour].y, normalize(uToKey - view * 0.4), pixel);
@@ -663,9 +666,9 @@ void main() {
   if (bubble.w > 0.0) {
     vec3 veil = exp(-extinction * bubble.z);
     vec3 lit = lightInside(point + inward * bubble.z, extinction, 0.16) + SKY;
-    inner = mix(inner, bubble.x * lit * veil + inner * 0.55, bubble.y);
+    body = mix(body, bubble.x * lit * veil + body * 0.55, bubble.y);
   }
 #endif
 
-  outColor = vec4(max(inner * (1.0 - reflectance) + reflection * reflectance, 0.0), 1.0);
+  outColor = vec4(max(body * (1.0 - reflectance) + reflection * reflectance, 0.0), 1.0);
 }
