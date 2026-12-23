@@ -68,6 +68,7 @@ pub struct World {
     /// The walls and volumes for the picture.
     pub shown_wall: [f32; 4 * MOST],
     pub shown_volume: [f32; MOST],
+    pub cling: [crate::cling::Cling; MOST],
 
     pub count: usize,
     pub pairs: usize,

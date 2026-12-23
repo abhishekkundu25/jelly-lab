@@ -13,6 +13,11 @@ const LEAST = 0.35;
 /** Cells around the pocket. The outermost are only ever read together with one inside. */
 const MARGIN = 1.5;
 
+/** What the shaders need of it. */
+export interface Grid extends Pick<Inside, "from" | "size" | "share"> {
+  readonly cell: number;
+}
+
 /**
  * Which part of an open pocket is full of particles, on a grid in the space of the piece at rest. The shaders show it
  * from this, because a mesh inside jelly would hide the jelly behind it.

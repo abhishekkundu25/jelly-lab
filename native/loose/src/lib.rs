@@ -6,6 +6,7 @@
 //! as if there were liquid behind them that moves with them.
 #![no_std]
 
+mod cling;
 mod kernel;
 mod lane;
 mod lumps;
@@ -44,7 +45,7 @@ macro_rules! addresses {
         }
     )* };
 }
-addresses!(place, speed, volume, kind, wall, floor, pair, close, dry, kinds, solids, sides, taken, moulds, form, shares, piece, points, found, within, shown_wall, shown_volume);
+addresses!(place, speed, volume, kind, wall, floor, pair, close, dry, kinds, solids, sides, taken, moulds, form, shares, piece, points, found, within, shown_wall, shown_volume, cling);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn mould_size() -> usize {
@@ -227,6 +228,28 @@ pub extern "C" fn search(openings: usize, sides: usize) {
 #[unsafe(no_mangle)]
 pub extern "C" fn end_search() {
     places::end_search(world());
+}
+
+/// Fills `cling` for the first `count` particles, which have to be as the last `step` or `feel` left them. See `cling::tell`.
+#[unsafe(no_mangle)]
+pub extern "C" fn tell_cling(count: usize, scale: f32, fast: f32, ahead: f32) {
+    world().count = count;
+    cling::tell(world(), scale, fast, ahead);
+}
+
+/// Looks up the walls next to all particles without a step, for `tell_cling`. The picture does not get them.
+#[unsafe(no_mangle)]
+pub extern "C" fn feel(count: usize, solids: usize) {
+    let w = world();
+    w.count = count;
+    w.solid_count = solids;
+    for i in 0..count {
+        w.x[i] = V::new(w.place[3 * i], w.place[3 * i + 1], w.place[3 * i + 2]);
+        w.walls[i] = [Wall { plane: V::ZERO, speed: V::ZERO }; WALLS];
+        w.whose[i] = [NOBODY; 2];
+        walls::look_around(w, i, 0.0);
+        w.free[i] = LOST;
+    }
 }
 
 #[unsafe(no_mangle)]

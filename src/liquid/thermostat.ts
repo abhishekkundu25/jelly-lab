@@ -15,6 +15,8 @@ export const LEVELS: readonly Level[] = [
  * needs more is a slow one, on which all the rest takes longer too, so there they get less.
  */
 const BUDGET = 12, SLOW_BUDGET = 7;
+/** The same on a thread of their own, where nothing else has to fit into the frame but the way to the page and back. */
+const APART_BUDGET = 9;
 /** Going back to smaller particles needs some room, or it would go to and fro. */
 const ROOM = 0.8, SLACK = 1.1;
 /** Half of a pocket has to be this many particles deep, or a fast piece throws them through its jelly. */
@@ -38,6 +40,9 @@ const TRUST = 10_000;
  */
 const DOUBT = 1.5, TOUCH_DOUBT = 0.7;
 
+/** Everything a thermostat knows. */
+export type Report = Pick<Thermostat, "level" | "solving" | "drawing" | "count"> & Readonly<Record<string, unknown>>;
+
 /**
  * Chooses how large the particles of loose liquid are, so that a slow device can keep up. Their size stays while there
  * are any. A short hidden pour tells what a particle costs before the first cut, and real ones correct that.
@@ -46,6 +51,8 @@ export class Thermostat {
   /** Chosen by hand, for a test. */
   fixed: Level | null = null;
   level = FINEST;
+  /** Whether liquid is on another thread now, where it makes no frame late. */
+  isElsewhere = false;
   /** Milliseconds of the last frame with liquid, and particles in it. */
   solving = 0;
   drawing = 0;
@@ -61,7 +68,18 @@ export class Thermostat {
   private isSure = false;
   private fastest = Infinity;
 
-  constructor(private readonly isTouched = false) {}
+  /** `isApart` says that liquid has a thread of its own. */
+  constructor(readonly isTouched = false, private readonly isApart = false) {}
+
+  /** For one on another thread. */
+  get report(): Report {
+    const { fixed: _, isTouched: __, isApart: ___, isElsewhere: ____, ...rest } = this;
+    return rest;
+  }
+
+  hear(report: Report): void {
+    Object.assign(this, report);
+  }
 
   /** Milliseconds for a thousand particles in a frame, or 0 as long as nobody knows. */
   get price(): number {
@@ -102,7 +120,7 @@ export class Thermostat {
 
   /** Whether liquid has made the last frame late, and larger particles will help next time. A simpler picture is not the answer then. */
   get isOver(): boolean {
-    return this.count > 0 && this.solving + this.drawing > BUDGET && this.canGrow;
+    return !this.isElsewhere && this.count > 0 && this.solving + this.drawing > BUDGET && this.canGrow;
   }
 
   /** Chooses for so much liquid that could come loose now, out of pockets with this as their smallest radius. */
@@ -114,7 +132,7 @@ export class Thermostat {
     const { scale: now } = this.level;
     const fits = (level: Level) => {
       const count = Math.min(volume / (HEAVY * particleOf(level)), level.most);
-      return (count * this.price) / 1000 <= (level === FINEST ? BUDGET * (this.isSure ? 1 : this.isTouched ? TOUCH_DOUBT : DOUBT) : SLOW_BUDGET) * (level.scale < now ? ROOM : level.scale === now ? SLACK : 1);
+      return (count * this.price) / 1000 <= (level === FINEST ? BUDGET * (this.isSure ? 1 : this.isTouched ? TOUCH_DOUBT : DOUBT) : this.isApart ? APART_BUDGET : SLOW_BUDGET) * (level.scale < now ? ROOM : level.scale === now ? SLACK : 1);
     };
     this.level = some.find(fits) ?? last;
     this.canGrow = this.level !== last;

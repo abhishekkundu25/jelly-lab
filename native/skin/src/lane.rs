@@ -8,6 +8,7 @@ use core::ops::{Add, AddAssign, BitAnd, Div, Mul, Sub};
 pub struct F(pub v128);
 
 impl F {
+    pub const ZERO: F = F(f32x4(0.0, 0.0, 0.0, 0.0));
     #[inline(always)]
     pub fn all(a: f32) -> F {
         F(f32x4_splat(a))

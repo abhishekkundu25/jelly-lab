@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { MouldId } from "../core/types";
 import { CORES, MOST_BLOBS } from "../geometry/core";
 import type { PocketView } from "../liquid";
+import type { Grid } from "../liquid/inside";
 import { mediumIndex, type Flavour } from "./flavours";
 import type { Grain } from "./media";
 
@@ -84,6 +85,8 @@ export class Cores {
   /** Call it when the liquid has moved. */
   update(viewOf: (id: number) => PocketView | undefined): void {
     let used = 0;
+    /** Both parts of a new cut show the grid of the whole for a moment. */
+    const known = new Map<Grid, number>();
     const out = new THREE.Vector3(), turn = new THREE.Matrix3();
     for (const [id, { slot, form, grain: { middle, scale }, medium }] of this.slots) {
       const view = viewOf(id);
@@ -104,11 +107,15 @@ export class Cores {
       const q = bent.premultiply(back).multiply(turn).elements;
       air[0] = q[0]!, air[1] = q[4]!, air[2] = q[8]!;
       air[4] = q[1]!, air[5] = q[5]!, air[6] = q[2]!;
-      air[3] = inside && used + inside.share.length <= MOST_CORNERS ? used : -1;
+      const place = inside && (known.get(inside) ?? used);
+      air[3] = inside && place! + inside.share.length <= MOST_CORNERS ? place! : -1;
       if (!inside || air[3] < 0) continue;
       const { share, cell, from, size } = inside;
-      for (let i = 0; i < share.length; i++) this.corners[used + i] = 255 * Math.min(1, share[i]!) + 0.5;
-      used += share.length;
+      if (!known.has(inside)) {
+        for (let i = 0; i < share.length; i++) this.corners[used + i] = 255 * Math.min(1, share[i]!) + 0.5;
+        known.set(inside, used);
+        used += share.length;
+      }
       air[7] = 1 / (scale * cell);
       air[8] = (middle[0] - from.x) / cell, air[9] = (middle[1] - from.y) / cell, air[10] = (middle[2] - from.z) / cell;
       air[11] = size[0];

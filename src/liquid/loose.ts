@@ -31,6 +31,8 @@ const MOST_SOLIDS = 128, MOST_SIDES = 2048;
 const soak = ({ thick }: Thickness): number => 1 / (0.1 + 0.4 * thick);
 /** Less than this part of a particle goes as a whole. */
 const CRUMB = 0.12;
+/** Bytes of a `Cling` in native/loose/src/cling.rs. */
+export const CLING = 48;
 /** Whole numbers for a particle in a snapshot, and their units. */
 const WORDS = 8, PLACE = 4e-4, SPEED = 2e-3, VOLUME = PARTICLE / 4000;
 /** The grids of distances to the surface of a mould. Liquid feels a wall from `REACH` on. */
@@ -73,6 +75,9 @@ interface Kernel {
   find_pairs(count: number): void;
   pair_count(): number;
   step(count: number, solids: number, dt: number, weight: number): number;
+  cling(): number;
+  tell_cling(count: number, scale: number, fast: number, ahead: number): void;
+  feel(count: number, solids: number): void;
 }
 
 let compiled: WebAssembly.Module | undefined;
@@ -137,6 +142,8 @@ export class Loose {
   private lastKey = 0;
   private readonly moulds = new Map<MouldId, number>();
   private seed = 1;
+  /** Of the pieces that liquid is near to, in the order of the compiled code: their numbers in the last call. */
+  near: readonly number[] = [];
 
   constructor(private readonly kinds: readonly Thickness[]) {
     compiled ??= new WebAssembly.Module(Uint8Array.from(atob(MODULE), (c) => c.charCodeAt(0)));
@@ -250,7 +257,7 @@ export class Loose {
       this.pairs = 0;
       return taken;
     }
-    const near = this.describe(solids), { scale, pace } = this.now;
+    const near = (this.near = this.describe(solids)), { scale, pace } = this.now;
     for (let i = 0; i < this.count; i++) {
       const y = this.place[3 * i + 1]!;
       this.floor[i] = y < 0.5 ? puddle.depthAt(this.place[3 * i]!, this.place[3 * i + 2]!) / scale : 0;
@@ -334,6 +341,19 @@ export class Loose {
     const { shownWall, shownVolume, innerShown: [wall, volume] } = this;
     shownWall.set(wall.subarray(0, 4 * count));
     for (let i = 0; i < count; i++) (shownWall[4 * i + 3]! *= scale), (shownVolume[i] = volume[i]! * scale ** 3);
+  }
+
+  /** Finds the walls next to all particles without a step, for `cling`. */
+  feel(solids: readonly Solid[]): void {
+    this.near = this.describe(solids);
+    this.kernel.feel(this.count, this.near.length);
+  }
+
+  /** How each particle goes on, for a picture that is drawn `ahead` seconds later. The pieces have the numbers of `near`. */
+  cling(ahead: number): Uint8Array {
+    const { scale, pace } = this.now;
+    this.kernel.tell_cling(this.count, scale, scale / pace, ahead / pace);
+    return new Uint8Array(this.kernel.memory.buffer, this.kernel.cling(), CLING * this.count);
   }
 
   save(): Int16Array {

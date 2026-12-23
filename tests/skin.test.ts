@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { GAP, PARTICLE } from "../src/liquid/loose.ts";
-import { Mesher, type Jelly, type Surface } from "../src/render/skin.ts";
+import { Mesher, type Jelly, type Surface } from "../src/liquid/mesher.ts";
 
 type P = [number, number, number];
 const mesher = new Mesher(4096, [5, 9, 13]);

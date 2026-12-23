@@ -3,7 +3,8 @@ import type { Audio } from "../audio";
 import type { BodyShape, BodyState, CutPlane, DeformedSurface, MouldId, TearEvent, Vec3 } from "../core/types";
 import { createFilled, createMould, cutBody, deformSurface } from "../geometry";
 import { createPhysics, SUBSTEP } from "../physics";
-import { Liquids, poseOf, sidesOf, type Side } from "../liquid";
+import { poseOf, sidesOf, type Side } from "../liquid";
+import { RemoteLiquids } from "../liquid/remote";
 import { LIQUIDS, type Flavour, type Stage } from "../render";
 import { openLine, Partner } from "../worker/partner";
 import { Beat } from "./beat";
@@ -77,7 +78,7 @@ export class Lab {
   resets = 0;
   /** The liquid inside new jellies, or null for solid ones. */
   private liquid: Flavour | null = null;
-  readonly liquids = new Liquids(LIQUIDS.map(({ id }) => id));
+  readonly liquids = new RemoteLiquids(LIQUIDS.map(({ id }) => id));
   private readonly timeline = new Timeline();
   /** The moment on show while time runs backwards, else null. */
   private moment: number | null = null;
@@ -321,6 +322,7 @@ export class Lab {
   prepare(): void {
     this.partner.prepare(this.lastCount);
     this.lastCount = 0;
+    this.liquids.flush(this.pieces.values(), this.warp !== null);
   }
 
   private refresh({ state, surface }: Piece): void {

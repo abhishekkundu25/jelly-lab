@@ -366,7 +366,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   function setQuality(quality: Quality): void {
     detail = DETAIL[quality];
-    flow.coarse = quality === "low";
+    if (liquids) liquids.coarse = isCoarse();
     shownLiquid = -1;
     lights.setDetail(detail);
     layersInUse = layers.slice(0, detail.layers);
@@ -381,6 +381,9 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     if (wanted) resize(...wanted);
     toolsMoved = true;
   }
+
+  /** Whether the surface of liquid is simpler as well. */
+  const isCoarse = () => detail === DETAIL.low;
 
   const pixelRatioOf = ({ minPixelRatio, maxPixels }: Detail, width: number, height: number, wantedRatio: number) =>
     Math.min(Math.max(wantedRatio, minPixelRatio), Math.sqrt(maxPixels / (width * height)));
@@ -708,14 +711,14 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   /** Returns whether anything on its way down has changed, and whether a puddle has. Those cast no shadow, nor does a level. */
   function showLiquid(): [falls: boolean, pours: boolean] {
-    const { version, drops, puddle, thermostat } = liquids!, start = thermostat ? performance.now() : 0;
+    const { version, film, pool: puddle, thermostat, coarse } = liquids!, start = thermostat ? performance.now() : 0;
     shownLiquid = version;
     cores.update((id) => liquids!.viewOf(id));
     const pours = puddle.version !== shownPuddle;
     shownPuddle = puddle.version;
     if (pours) pool.show(puddle.chart);
-    const falls = flow.show(drops, bodies.values());
-    thermostat?.drew(performance.now() - start);
+    const falls = film ? flow.place(film) : flow.show(liquids!.drops, bodies.values(), coarse);
+    if (!film) thermostat?.drew(performance.now() - start);
     return [falls, pours];
   }
 
@@ -833,6 +836,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     splash: (point, direction, amount, flavour) => debris.spawn(point, direction, amount, juiceIndex(flavour)),
     setLiquids(all) {
       liquids = all;
+      all.coarse = isCoarse();
       shownLiquid = shownPuddle = -1;
     },
     clearDebris() {

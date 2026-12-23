@@ -8,6 +8,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 mod balls;
+mod carry;
 mod field;
 mod grid;
 mod jelly;
@@ -46,6 +47,9 @@ pub struct Lists {
     /// Where the vertices of the jelly go, `jelly::CHUNK` at most.
     pub jelly_place: *mut [f32; 3],
     pub jelly_normal: *mut [f32; 3],
+    /// How each particle goes on, and how each vertex does.
+    pub cling: *mut carry::Cling,
+    pub motion: *mut carry::Motion,
 }
 
 pub struct Skin {
@@ -60,6 +64,7 @@ pub struct Skin {
     pub field: field::Field,
     pub jelly: jelly::Jelly,
     pub balls: balls::Balls,
+    pub carry: carry::Carry,
     /// The kind that all vertices have, or -1.
     pub coded: i32,
     pub coded_vertices: usize,
@@ -109,6 +114,9 @@ pub unsafe extern "C" fn make(particles: usize, vertices: usize, blocks: usize) 
         skin.balls = balls::Balls::new(&mut room);
         skin.jelly = jelly::Jelly::new(&mut room, particles);
         (l.jelly_place, l.jelly_normal) = (skin.jelly.place, skin.jelly.normal);
+        l.cling = room.take(particles);
+        l.motion = room.take(vertices);
+        skin.carry = carry::Carry::new(&mut room, particles);
         skin.coded = -1;
         &skin.lists
     }
@@ -147,4 +155,19 @@ pub unsafe extern "C" fn wrap(cell: f32, off: f32) {
         balls::draw(skin, off);
         net::paint(skin);
     }
+}
+
+/// Finds how each vertex of the surface goes on, from `cling`. `gap` is how far particles are apart.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn carry(gap: f32) {
+    unsafe {
+        let skin = &mut *(&raw mut SKIN);
+        skin.carry.carry(&skin.lists, skin.count, gap);
+    }
+}
+
+/// The codes of the vertices are somebody else's by now.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn forget_codes() {
+    unsafe { (*(&raw mut SKIN)).coded = -1 }
 }
