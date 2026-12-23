@@ -179,6 +179,8 @@ interface Layer {
   /** Where on screen the first three are. The colour of the first layer is there too, the others are whole. */
   pane: Pane;
   shade: ScreenPass;
+  /** The same with less in it, for as long as the browser compiles that. */
+  plain: ScreenPass;
 }
 
 /** What two areas of the screen share. */
@@ -348,6 +350,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     color: floatTarget(1, 1, i === 0 ? {} : mipmapped),
     pane: i === 0 ? pane : innerPane,
     shade: new ScreenPass(jellyShader, uniforms, {}, [cores.block, cores.shares]),
+    plain: new ScreenPass(jellyShader, uniforms, { PLAIN: 1 }, [cores.block, cores.shares]),
     };
   });
   layers.forEach((layer) => {
@@ -642,7 +645,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     pane.open(layers[0]!.color);
     for (const layer of layersInUse.toReversed()) {
       layer.shade.uniforms.uPicture!.value = lastPicture.texture;
-      layer.shade.draw(renderer, layer.color, layer === layers[0] && area ? pane.inside(area) : null);
+      (isFull ? layer.shade : layer.plain).draw(renderer, layer.color, layer === layers[0] && area ? pane.inside(area) : null);
     }
   }
 
@@ -871,8 +874,9 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   /** The programs that were sent, those of the first picture first. */
   type Program = { isReady(): boolean };
   const programs = () => [...(renderer.info.programs as unknown as Program[])];
-  let needed: Program[] = [], sent = 0;
-  let isAlive = false, isComplete = false, isTrying = false;
+  /** Those of the first picture, those and the rest, and all with that of the full jelly, which takes longest by far. */
+  let needed: Program[] = [], others: Program[] = [], all: Program[] = [], sent = 0;
+  let isAlive = false, isComplete = false, isFull = false, isTrying = false;
   /** Grows when the GPU is lost, so that whoever waited for the one before stops. */
   let life = 0;
 
@@ -921,22 +925,32 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   /** The programs of the tools need the room as the tools mirror it, so they come last. */
   async function finish(patience = Infinity): Promise<void> {
-    if (isComplete || !isAlive) return;
-    tools.scene.environment ??= room.prefilter();
-    send(drawRest);
-    isAlive = true;
-    if (!(await until(programs(), patience))) return;
-    drawRest();
-    isComplete = true;
+    if (!isAlive) return;
+    if (all.length === 0) {
+      tools.scene.environment = room.prefilter();
+      send(drawRest);
+      others = programs();
+      send(() => layers[0]!.shade.draw(renderer, layers[0]!.color));
+      all = programs();
+      isAlive = true;
+    }
+    if (!isComplete && (await until(others, patience))) {
+      drawRest();
+      isComplete = true;
+    }
+    if (!isFull && (await until(all, patience))) {
+      isFull = true;
+      drawPlain();
+    }
   }
 
   const lose = (): void => {
     life++;
-    isAlive = isComplete = false;
+    isAlive = isComplete = isFull = false;
+    all = [];
   };
   // three.js sends everything again but what was drawn only once.
   const restore = (): void => {
-    tools.scene.environment = null;
     sendAll();
     void start().then(() => finish());
   };
@@ -1044,7 +1058,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       }
       tableMesh.geometry.dispose();
       for (const material of [dryTable, wetTable, mirrorMaterial, firstFront, nextFront, nextBack]) material.dispose();
-      for (const pass of [liquidDims, liquidAdds, faces, enlarge, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.map((l) => l.shade)]) pass.dispose();
+      for (const pass of [liquidDims, liquidAdds, faces, enlarge, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.flatMap((l) => [l.shade, l.plain])]) pass.dispose();
       for (const target of [behind, solids, gradedBehind, lastPicture, mirror, mirrorSoft, focused, soft, graded, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.faces, l.color])]) target.dispose();
       nothing.dispose();
       nothingBehind.dispose();

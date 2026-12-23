@@ -103,9 +103,10 @@ function watch(isSync) {
 
 const shaders = join(root, "src/render/shaders"), files = readdirSync(shaders).filter((name) => /\.(frag|vert)\.glsl$/.test(name)).map((name) => [name.replace(".glsl", ""), readFileSync(join(shaders, name), "utf8").replace(/\r/g, "").trim()]);
 /** Which of our files a program is made of. Those of three.js have names of their own. */
-const nameOf = ([vertex, fragment]) => {
+const nameOf = (sources) => {
+  const [vertex, fragment] = sources.map((text) => text.replace(/\r/g, ""));
   const ours = files.filter(([name, text]) => (name.endsWith("vert") ? vertex : fragment).includes(text)).map(([name]) => name).filter((name) => name !== "fullscreen.vert");
-  const extra = ["PANE", "PUDDLE", "BEHIND", "FRONT", "BEYOND", "JELLY"].filter((name) => new RegExp(`#define ${name} `).test(fragment));
+  const extra = ["PANE", "PUDDLE", "BEHIND", "FRONT", "BEYOND", "JELLY", "PLAIN"].filter((name) => new RegExp(`#define ${name} `).test(fragment));
   return [...(ours.length ? ours : [/#define SHADER_NAME (\S+)/.exec(fragment)?.[1] ?? /#define SHADER_TYPE (\S+)/.exec(fragment)?.[1] ?? "?"]), ...extra].join(" ");
 };
 
@@ -126,6 +127,10 @@ try {
   await shoot("1-first");
   await page.waitForTimeout(5000);
   await shoot("2-later");
+  // Until nothing is compiled any more.
+  await page.waitForFunction(() => window.seen.programs.every(({ done }) => done !== null), null, { timeout: 1000 * patience, polling: 500 }).catch(() => say("some programs were never there"));
+  await page.waitForTimeout(3000);
+  await shoot("3-all");
   const { seen, about } = await page.evaluate(() => {
     const canvas = document.querySelector("#scene"), gl = canvas.getContext("webgl2"), info = gl.getExtension("WEBGL_debug_renderer_info");
     const about = { lost: gl.isContextLost(), canvas: `${canvas.width}x${canvas.height}`, renderer: info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL), text: document.body.innerText.slice(0, 500) };

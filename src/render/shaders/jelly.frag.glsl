@@ -1,5 +1,8 @@
 // Shades one layer of jelly over everything behind it, by tracing the refracted ray through the
 // peeled front and back interfaces.
+//
+// Direct3D takes many seconds to compile all of this. So the first pictures are drawn with PLAIN, which leaves out what is
+// not missed at once: pockets of liquid, seeds, bubbles, neighbours seen in each other, and the second bounce.
 in vec2 vUv;
 out vec4 outColor;
 
@@ -198,6 +201,9 @@ Hit traceInside(vec3 origin, vec3 dir, float reach, int steps) {
 // Colour carried by a ray in open air: a neighbouring piece or tool if the ray meets one on screen,
 // otherwise table and room.
 vec3 traceOutside(vec3 origin, vec3 dir, float blur, float roomBlur) {
+#ifdef PLAIN
+  return surroundings(origin, dir, roomBlur);
+#else
   float t = 0.06;
   // Only a ray that was in front of a neighbour can hit its face. This also keeps a thin slice from
   // seeing itself, which would darken with every frame.
@@ -226,9 +232,13 @@ vec3 traceOutside(vec3 origin, vec3 dir, float blur, float roomBlur) {
     t *= 1.5;
   }
   return surroundings(origin, dir, roomBlur);
+#endif
 }
 
 vec3 microNormal(vec3 n, vec3 rest, int kind, vec3 view) {
+#ifdef PLAIN
+  return n;
+#else
   if (kind == 0 || kind == DROP) {
     vec3 q = rest * 2.6;
     vec3 slow = vec3(noise3(q), noise3(q + 17.0), noise3(q + 41.0)) - 0.5;
@@ -253,6 +263,7 @@ vec3 microNormal(vec3 n, vec3 rest, int kind, vec3 view) {
     amount *= 0.62;
   }
   return normalize(n - 0.8 * (side * bump.x + up * bump.y));
+#endif
 }
 
 // Light that reaches a point inside, on its way to being scattered towards the eye.
@@ -485,7 +496,11 @@ void main() {
     outColor = vec4(textureLod(uScene, onScreen(vUv), 0.0).rgb, 1.0);
     return;
   }
+#ifdef PLAIN
+  int core = -1;
+#else
   int core = CORE(code); // -1 where the jelly has no pocket
+#endif
   bool varied = uPattern[flavour] >= 0;
   Medium medium = Medium(uAbsorb[flavour], uScatter[flavour], uTexture[flavour].z);
   float strength = kind == DROP ? uTexture[flavour].w : frontRest.w < 0.0 ? CLEAR_STRENGTH : 1.0;
@@ -495,6 +510,7 @@ void main() {
   vec3 point = uEye + ray * (front.w + uFocusZ);
   float eyeDistance = length(ray) * (front.w + uFocusZ);
   vec3 view = normalize(ray);
+#ifndef PLAIN
   if (core >= 0 && kind != 0) {
     Opening opening = lookInto(core, frontRest.xyz, TO_REST(core) * view, (texelFetch(uBackNormal, texel, 0).w - front.w) * length(ray));
     if (opening.through) {
@@ -510,6 +526,7 @@ void main() {
       eyeDistance += opening.way;
     }
   }
+#endif
   vec3 smoothNormal = normalize(front.xyz);
   if (dot(smoothNormal, view) > -0.03) smoothNormal = normalize(smoothNormal - (dot(smoothNormal, view) + 0.03) * view);
   vec3 normal = microNormal(smoothNormal, frontRest.xyz, kind, view);
@@ -555,7 +572,9 @@ void main() {
   vec3 endRest = hit.rest;
   if ((varied || core >= 0) && (!hit.traceable || !belongs(frontRest.xyz, endRest, hit.distance)))
     endRest = frontRest.xyz + (core >= 0 ? TO_REST(core) * inward : inward) * hit.distance;
+#ifndef PLAIN
   if (core >= 0) pocket = meetCore(core, frontRest.xyz, endRest, hit.distance);
+#endif
   varied = varied || pocket.met;
   if (varied) {
     int liquid = core >= 0 ? LIQUID(core) : 0;
@@ -582,13 +601,16 @@ void main() {
     float cosExit = max(dot(inward, exitNormal), 0.0);
     float inner = fresnel(cosExit, 1.0 / IOR);
     vec3 leaving = refract(inward, -exitNormal, IOR);
+#ifndef PLAIN
     if (pocket.met && pocket.leave > hit.distance - 0.01 && !wetAtLast(pocket) && coreAt(core, endRest) < -0.01) {
       // It comes out of the open side of a pocket, where there is no surface.
       inner = 0.0;
       leaving = inward;
     }
+#endif
     beyond = vec3(0.0);
     if (inner < 0.995) beyond = (1.0 - inner) * min(traceOutside(hit.point, leaving, blur, blur * 1.5 + 0.5), vec3(1.4));
+#ifndef PLAIN
     if (inner > 0.04) {
       vec3 bounced = reflect(inward, exitNormal);
       Hit second = traceInside(hit.point - exitNormal * 0.01, bounced, 2.4, 6);
@@ -611,9 +633,14 @@ void main() {
       vec3 lost = exp(-(varied ? medium.absorb + 0.6 * medium.scatter : extinction) * second.distance);
       beyond += inner * (far * lost + scatterAlong(hit.point, bounced, second.distance, medium, 2, jitter));
     }
+#else
+    // About what the second bounce would bring.
+    beyond += 0.8 * inner * KEY;
+#endif
   }
 
   vec3 inner = beyond * through + scattered;
+#ifndef PLAIN
   if (uPattern[flavour] >= 0 && isFruit(uPattern[flavour]) && kind != DROP) {
     int pattern = uPattern[flavour];
     float cover, size = 2.0 * length(uRayY) * eyeDistance / height;
@@ -638,6 +665,7 @@ void main() {
     vec3 lit = lightInside(point + inward * bubble.z, extinction, 0.16) + SKY;
     inner = mix(inner, bubble.x * lit * veil + inner * 0.55, bubble.y);
   }
+#endif
 
   outColor = vec4(max(inner * (1.0 - reflectance) + reflection * reflectance, 0.0), 1.0);
 }
