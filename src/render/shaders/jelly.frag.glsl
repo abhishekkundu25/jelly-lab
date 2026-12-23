@@ -25,7 +25,6 @@ uniform float uFocusZ;
 uniform vec3 uToKey;
 uniform bool uToolPresent;
 uniform bool uLiquidLater; // whether liquid.frag draws loose liquid over this
-#ifdef PANE
 // The targets of the jelly are only as large as it is on screen. Rays are followed in coordinates of this pane.
 uniform mat4 uToPane; // from the world to clip coordinates of the pane
 uniform vec4 uOnScreen; // from a place in the pane to the same on screen, as a scale and a shift
@@ -41,14 +40,6 @@ uniform ivec2 uTargetCorner;
 vec2 onScreen(vec2 uv) { return uv * uOnScreen.xy + uOnScreen.zw; }
 vec2 inPicture(vec2 uv) { return uv * uLast.xy + uLast.zw; }
 vec2 inNext(vec2 uv) { return uv * uNext.xy + uNext.zw; }
-#else
-#define TO_CLIP uViewProjection
-#define LOW vec2(0.0)
-#define HIGH vec2(1.0)
-#define onScreen(uv) uv
-#define inPicture(uv) uv
-#define inNext(uv) uv
-#endif
 uniform vec4 uJellyArea; // the same of all jelly, with a margin
 uniform vec4 uTexture[MEDIA]; // haze, bubbles, anisotropy, how much stronger drops and crumbs are coloured
 
@@ -474,16 +465,10 @@ vec4 bubbles(vec3 from, vec3 to, float density, vec3 toLight, float pixel) {
 }
 
 void main() {
-#ifdef PANE
   ivec2 place = ivec2(gl_FragCoord.xy) + uTargetCorner, texel = place - uCorner;
   bool outside = any(lessThan(texel, ivec2(0))) || any(greaterThanEqual(texel, textureSize(uFrontNormal, 0)));
   vec4 front = outside ? vec4(100.0) : texelFetch(uFrontNormal, texel, 0);
   float height = uScreen.y;
-#else
-  ivec2 place = ivec2(gl_FragCoord.xy), texel = place;
-  vec4 front = texelFetch(uFrontNormal, texel, 0);
-  float height = float(textureSize(uFrontNormal, 0).y);
-#endif
   float turn = 2.0 * max(length(dFdx(front.xyz)), length(dFdy(front.xyz)));
   vec3 ray = uForward + uRayX * (vUv.x * 2.0 - 1.0) + uRayY * (vUv.y * 2.0 - 1.0);
   vec2 plane = uEye.xz - ray.xz * uEye.y / min(ray.y, -0.02);

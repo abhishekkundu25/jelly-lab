@@ -152,8 +152,6 @@ interface Layer {
   /** Where on screen the first three are. The colour of the first layer is there too, the others are whole. */
   pane: Pane;
   shade: ScreenPass;
-  /** The same where the first three are smaller than the screen. */
-  shadePane: ScreenPass;
 }
 
 /** What two areas of the screen share. */
@@ -324,7 +322,6 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     color: floatTarget(1, 1, i === 0 ? {} : mipmapped),
     pane: i === 0 ? pane : innerPane,
     shade: new ScreenPass(jellyShader, uniforms, {}, [cores.block, cores.shares]),
-    shadePane: new ScreenPass(jellyShader, uniforms, { PANE: 1 }, [cores.block, cores.shares]),
     };
   });
   layers.forEach((layer) => {
@@ -615,10 +612,9 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     }
     [lastPicture, layers[0]!.color] = [layers[0]!.color, lastPicture];
     pane.open(layers[0]!.color);
-    const whole = pane.whole && lastPane.whole;
     for (const layer of layersInUse.toReversed()) {
       layer.shade.uniforms.uPicture!.value = lastPicture.texture;
-      (whole ? layer.shade : layer.shadePane).draw(renderer, layer.color, layer === layers[0] && area ? pane.inside(area) : null);
+      layer.shade.draw(renderer, layer.color, layer === layers[0] && area ? pane.inside(area) : null);
     }
   }
 
@@ -782,7 +778,6 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     drop.show();
     pool.show(drop.chart);
     render(0);
-    layers[0]!.shadePane.draw(renderer, layers[0]!.color);
     hole.visual = stone.visual = grinder = null;
     tools.set({ type: "none" });
     lights.clearWet();
@@ -883,7 +878,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       }
       tableMesh.geometry.dispose();
       for (const material of [dryTable, wetTable, mirrorMaterial, firstFront, nextFront, nextBack]) material.dispose();
-      for (const pass of [liquidDims, liquidAdds, faces, enlarge, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.flatMap((l) => [l.shade, l.shadePane])]) pass.dispose();
+      for (const pass of [liquidDims, liquidAdds, faces, enlarge, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.map((l) => l.shade)]) pass.dispose();
       for (const target of [behind, solids, gradedBehind, lastPicture, mirror, mirrorSoft, focused, soft, graded, marble, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.faces, l.color])]) target.dispose();
       nothing.dispose();
       nothingBehind.dispose();
