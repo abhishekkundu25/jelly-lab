@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import { Larder, makeSound, RATE, type EventName, type Recipe } from "../src/audio/larder";
+import { renderLoops, type Loops } from "../src/audio/loops";
 import * as sounds from "../src/audio/sounds";
 import { createPhysics } from "../src/physics";
 import { Helper } from "../src/worker/helper";
@@ -37,6 +38,16 @@ function workshop(random: () => number) {
   new Partner(createPhysics(), line).supply(larder);
   return { larder, line };
 }
+
+test("the worker makes the sounds that never end", () => {
+  let got: Loops | null = null;
+  const line: Line = { onReport: null, send: (order) => helper.take(structuredClone(order)) };
+  const helper = new Helper((report) => line.onReport?.(structuredClone(report)), seeded(9));
+  expect(new Partner(createPhysics(), line).makeLoops((loops) => (got = loops))).toBe(true);
+  while (helper.work());
+  expect(got).toEqual(renderLoops(seeded(9)));
+  expect(new Partner(createPhysics(), null).makeLoops(() => {})).toBe(false);
+});
 
 describe("the larder", () => {
   test.each(Object.keys(DIRECT) as EventName[])("%s from the worker has the samples it had before", (name) => {

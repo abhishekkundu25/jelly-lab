@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { Beat } from "../src/app/beat.ts";
+import { FIRST } from "../src/core/first.ts";
 import type { CutPlane, MouldId } from "../src/core/types.ts";
 import { createFilled, createMould, cutBody, deformSurface } from "../src/geometry/index.ts";
 import { createPhysics, SUBSTEP, type Movable } from "../src/physics/index.ts";
@@ -163,4 +164,24 @@ describe("the beat", () => {
       expect(Math.abs(time / SUBSTEP - done)).toBeLessThanOrEqual(2.01);
     }
   });
+});
+
+test("the page waits for the first jelly only if the worker has been loaded, and gets it once", async () => {
+  let loaded = () => {};
+  const line = Object.assign(new SlowLine(), { awake: new Promise<void>((done) => (loaded = done)) });
+  const partner = new Partner(createPhysics(), line);
+  await partner.waitForFirst();
+  loaded();
+  await line.awake;
+  let here = false;
+  const waiting = partner.waitForFirst().then(() => (here = true));
+  await Promise.resolve();
+  expect(here).toBe(false);
+  let moulds = 0;
+  const receive = line.onReport!;
+  line.onReport = (report) => (report.kind === "mould" && moulds++, receive(report));
+  partner.prepareMoulds([FIRST.mould, FIRST.mould]);
+  line.run(5);
+  await waiting;
+  expect(moulds).toBe(1);
 });

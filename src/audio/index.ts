@@ -47,15 +47,14 @@ export interface Audio {
   gravity(floating: boolean): void;
 }
 
-/** A sound file without a sound in it. */
-const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
-
 /**
- * The first context blocks the page for a tenth of a second while the browser starts its audio. That also starts,
- * without blocking anything, for a file that is only loaded. So call this a while before `createAudio`.
+ * The first context blocks the page for a tenth of a second while the browser starts its audio. Asking for the list of
+ * devices starts that too, but blocks nothing and asks nobody. So call this a while before `createAudio`. Loading a
+ * silent file does the same, but then the context of a page that is opened again blocks for 0.4 seconds in Chrome.
  */
 export function wakeAudio(): void {
-  new Audio(SILENCE).load();
+  // Pages without https have no list, and others may be refused it.
+  navigator.mediaDevices?.enumerateDevices().catch(() => {});
 }
 
 export function createAudio(): Audio {
