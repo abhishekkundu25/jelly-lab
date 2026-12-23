@@ -1,6 +1,6 @@
 // Usage: node scripts/play.mjs <scenario|all> [--url http://localhost:5170/] [--w 1440 --h 900]
 // Drives the real app with the mouse and writes a contact sheet to .shots/<scenario>.png, with frame times on stdout.
-import { chromium } from "playwright";
+import { chromium } from "./silent.mjs";
 import { mkdirSync } from "node:fs";
 
 const [which = "all", ...rest] = process.argv.slice(2);

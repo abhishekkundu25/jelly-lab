@@ -133,7 +133,7 @@ interface Detail extends LightDetail {
 /** So many milliseconds after `createStage` it no longer waits for programs that the first picture does not need. */
 const SOON = 1500;
 /** If the GPU is lost within so many milliseconds after the change to the full jelly, that was the reason. */
-const BLAME = 15_000;
+const BLAME = 5000;
 /** Between two looks at whether a program is there. */
 const LOOK = 15;
 

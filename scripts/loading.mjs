@@ -1,7 +1,7 @@
 // Usage: node scripts/loading.mjs
 // Draws the pictures of the loading screen again and writes them into index.html, with the places of all that moves.
 // Run it when the first jelly, the table, the light or the camera at the start have changed, and look at the result.
-import { chromium } from "playwright";
+import { chromium } from "./silent.mjs";
 import { createServer } from "vite";
 import { readFileSync, writeFileSync } from "node:fs";
 

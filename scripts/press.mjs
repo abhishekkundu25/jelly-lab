@@ -1,7 +1,7 @@
 // Usage: node scripts/press.mjs [url]
 // Presses the bear while the loading screen turns into the game, at the first picture, when it is full and while it
 // fades, and drags. Fails if the jelly does not come along. Needs a page with `lab` on window, as `npm run dev` has it.
-import { chromium, webkit } from "playwright";
+import { chromium, webkit } from "./silent.mjs";
 
 const url = process.argv[2] ?? "http://localhost:5173/";
 const moments = {

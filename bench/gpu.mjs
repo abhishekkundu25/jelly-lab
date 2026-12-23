@@ -6,7 +6,7 @@
 //   limits   what the GPU can do at best
 // Builds dev/gpu.html to .builds/webgpu and drives it in a headless Chrome. Each part holds the lock below two minutes.
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
+import { chromium } from "../scripts/silent.mjs";
 import { build, preview } from "vite";
 import { takeTurn } from "./lock.ts";
 

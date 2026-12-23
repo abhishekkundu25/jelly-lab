@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
-import { chromium } from "playwright";
+import { chromium } from "./silent.mjs";
 
 const args = process.argv.slice(2), option = (name, fallback) => (args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : fallback);
 const channel = option("--in", "chrome"), angle = option("--angle", process.platform === "win32" ? "d3d11" : "metal"), port = +option("--port", 5215), patience = +option("--wait", 120), ratio = +option("--ratio", 1);

@@ -1,6 +1,6 @@
 // Usage: node scripts/shot.mjs <url> <out.png> [--w 1280 --h 800] [--wait ms] [--eval "js"] [--steps file.mjs]
 // Real GPU, headless Chrome. A steps file default-exports async (page, shot) => {}; shot(name) saves <out>-<name>.png.
-import { chromium } from "playwright";
+import { chromium } from "./silent.mjs";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";

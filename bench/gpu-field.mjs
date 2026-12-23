@@ -6,7 +6,7 @@
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
+import { chromium } from "../scripts/silent.mjs";
 import { build, preview } from "vite";
 import { takeTurn } from "./lock.ts";
 import { EDGE, MOULDS } from "../src/field/layout.ts";

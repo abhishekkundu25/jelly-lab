@@ -4,7 +4,7 @@
 import { createReadStream, existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
-import { chromium } from "playwright";
+import { chromium } from "../scripts/silent.mjs";
 
 const PORT = 5197;
 const folder = join(resolve(import.meta.dirname, ".."), ".builds/offload");

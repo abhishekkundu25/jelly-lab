@@ -20,7 +20,7 @@ import { execFileSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { chromium } from "playwright";
+import { chromium } from "../scripts/silent.mjs";
 import { build } from "vite";
 import { takeTurn } from "./lock.ts";
 import { compare, compareMoving, difference } from "./render/compare.mjs";

@@ -15,7 +15,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { cpSync, createReadStream, existsSync, mkdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
-import { chromium } from "playwright";
+import { chromium } from "../scripts/silent.mjs";
 import { build } from "vite";
 import { drive } from "./frame/drive.mjs";
 import { neighbours, untilQuiet } from "./frame/quiet.mjs";

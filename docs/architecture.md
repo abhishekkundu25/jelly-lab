@@ -102,3 +102,14 @@ Physics does not import render. Render does not import physics. The app connects
 60 fps with one full-size body, and 60 fps with 12 pieces that came from it, on an Apple M-series laptop. Physics gets 6 ms, surface deformation 2 ms, a frame with a cut 16 ms.
 
 `src/app/governor.ts` watches the frame rate in the Auto setting. When frames stay slower than 48 fps for 1.5 seconds it lowers the quality one step (high, medium, low) and does not raise it again.
+
+## The start, and when the GPU goes away
+Chrome and Edge on Windows translate every shader for Direct3D 11, whose compiler copies each function to every place that calls it. The full jelly takes 5 to 28 seconds there. Whoever asks for a program before it is there holds up the GPU for the whole browser, which then ends that process.
+
+- `createStage` sends off what the first picture needs, with a simple jelly (`PLAIN` in `jelly.frag.glsl`) that compiles in about a second. `start` waits without asking for anything, draws the room and the stone, and opens. The tools, the liquid on the table and the full jelly follow.
+- In a shader that has branches, read textures with `textureLod` or `textureGrad`. Call costly functions from one place, in a loop if need be.
+- If the GPU is lost within five seconds after the change to the full jelly, the page stays with the simple one and remembers that for this version of the browser. Without a GPU it never asks for the full one.
+- `src/render/gpu.ts` tells by the name of the GPU, and by how long it takes for the room, with which quality to begin and how many pixels are the most.
+- `src/app/trouble.ts` says what is wrong. A lost GPU has four seconds to come back, then the page loads itself again, once. The second time it offers a simpler picture.
+
+`node scripts/tough.mjs` tries all of that. `node scripts/start.mjs` takes a start apart, program by program, and is made for Windows.

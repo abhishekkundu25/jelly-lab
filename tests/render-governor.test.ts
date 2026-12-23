@@ -62,3 +62,24 @@ test("the quality is not lowered for a browser that shows 30 pictures per second
 test("a machine too slow for any quality keeps the simplest picture", () => {
   expect(run({ draw: needing(100) }, 300).last).toBe("low");
 });
+
+test("a single picture that takes very long is reason enough, unless the page was hidden or busy itself", () => {
+  const governor = new Governor();
+  expect(governor.watch(0.6)).toBe(false);
+  expect(governor.watch(0.6, false, true)).toBe(true);
+  expect(governor.quality).toBe("medium");
+  expect(governor.watch(0.6, false, true)).toBe(true);
+  expect(governor.quality).toBe("low");
+  expect(governor.watch(0.6, false, true)).toBe(false);
+  expect(governor.isLost).toBe(true);
+});
+
+test("one that begins with less tries the better picture soon", () => {
+  const governor = new Governor("low");
+  let time = 0;
+  while (governor.quality === "low" && time < 60) {
+    governor.watch(1 / 60);
+    time += 1 / 60;
+  }
+  expect(time).toBeLessThan(15);
+});
