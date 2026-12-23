@@ -16,8 +16,8 @@ const int COUNT = 36;
 vec3 blurPhotons(vec2 uv) {
   vec2 t = 0.5 / vec2(textureSize(uPhotons, 0));
   return 0.25 * (
-    texture(uPhotons, uv - t).rgb + texture(uPhotons, uv + t).rgb +
-    texture(uPhotons, uv + vec2(t.x, -t.y)).rgb + texture(uPhotons, uv + vec2(-t.x, t.y)).rgb);
+    textureLod(uPhotons, uv - t, 0.0).rgb + textureLod(uPhotons, uv + t, 0.0).rgb +
+    textureLod(uPhotons, uv + vec2(t.x, -t.y), 0.0).rgb + textureLod(uPhotons, uv + vec2(-t.x, t.y), 0.0).rgb);
 }
 
 float blockedLight() {
@@ -31,8 +31,8 @@ float blockedLight() {
     float r = sqrt((float(i) + 0.5) / float(SEARCH)) * SHADOW_SEARCH * scale;
     float a = float(i) * 2.399963;
     vec2 q = vUv + vec2(cos(a), sin(a)) * r;
-    float covered = step(0.5, texture(uDepth, q).w);
-    height += covered * max(texture(uFar, q).w, 0.0);
+    float covered = step(0.5, textureLod(uDepth, q, 0.0).w);
+    height += covered * max(textureLod(uFar, q, 0.0).w, 0.0);
     weight += covered;
   }
   height = weight > 0.0 ? height / weight : 0.0;
@@ -43,7 +43,7 @@ float blockedLight() {
   for (int i = 0; i < COUNT; i++) {
     float r = sqrt((float(i) + 0.5) / float(COUNT)) * radius;
     float a = float(i) * 2.399963 + turn;
-    vec4 depth = texture(uDepth, vUv + vec2(cos(a), sin(a)) * r);
+    vec4 depth = textureLod(uDepth, vUv + vec2(cos(a), sin(a)) * r, 0.0);
     // Light that the room bounces under a tool keeps its shadow from going black.
     blocked += min(depth.w, 1.0) * (depth.r > TOOL_DEPTH ? 0.7 : 1.0);
   }
@@ -51,5 +51,5 @@ float blockedLight() {
 }
 
 void main() {
-  outColor = vec4(1.0 - blockedLight() + blurPhotons(vUv) + texture(uSoftPhotons, vUv).rgb, 1.0);
+  outColor = vec4(1.0 - blockedLight() + blurPhotons(vUv) + textureLod(uSoftPhotons, vUv, 0.0).rgb, 1.0);
 }

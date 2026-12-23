@@ -2,7 +2,7 @@ in vec2 vUv;
 out vec4 outColor;
 uniform sampler2D uSource;
 uniform bool uFirst;
-vec3 tap(vec2 o) { return texture(uSource, vUv + o / vec2(textureSize(uSource, 0))).rgb; }
+vec3 tap(vec2 o) { return textureLod(uSource, vUv + o / vec2(textureSize(uSource, 0)), 0.0).rgb; }
 vec3 dimmed(vec2 o) {
   vec3 c = tap(o);
   return c / (1.0 + luminance(c) * 0.12);

@@ -14,7 +14,7 @@ void main() {
   vec3 view = normalize(vWorld - eye);
   vec3 n = normalize(vNormal);
   float cosView = clamp(-dot(n, view), 0.0, 1.0);
-  vec3 depth = max(texture(uLightDepth, regionUv(vWorld.xz - uToKey.xz / uToKey.y * vWorld.y)).rgb, 0.0);
+  vec3 depth = max(textureLod(uLightDepth, regionUv(vWorld.xz - uToKey.xz / uToKey.y * vWorld.y), 0.0).rgb, 0.0);
   Dye dye = dyeAt(vFlavour, vRest, 0.04);
   if (vCore >= 0) {
     int liquid = LIQUID(vCore);

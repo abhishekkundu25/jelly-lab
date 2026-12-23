@@ -34,12 +34,20 @@ vec3 keyAt(vec2 xz, float lod) {
 
 vec3 ambientAt(vec2 xz) {
   vec2 uv = regionUv(xz);
-  return openOutside(texture(uAmbientMap, uv).rgb, uv);
+  return openOutside(textureLod(uAmbientMap, uv, 0.0).rgb, uv);
 }
 
+// The way on the table from one pixel to the next, across and up the screen. main() sets it before anything else.
+// Leaving that to texture() would have the same result, but only where every pixel comes by. Direct3D cannot do it behind a
+// branch, so there the whole shader is unrolled and all of it is worked out for each pixel, if it compiles at all.
+vec2 footX = vec2(0.0), footY = vec2(0.0);
+
+vec4 stoneAt(vec2 uv, vec2 dx, vec2 dy, float bias) { return textureGrad(uStone, uv, dx * exp2(bias), dy * exp2(bias)); }
+
 vec3 stoneAlbedo(vec2 xz, float bias) {
-  vec3 fine = texture(uStone, xz / STONE_SIZE, bias).rgb;
-  vec3 broad = texture(uStone, xz.yx / (STONE_SIZE * 2.7) + 0.37, bias + 3.0).rgb;
+  const float BROAD = STONE_SIZE * 2.7;
+  vec3 fine = stoneAt(xz / STONE_SIZE, footX / STONE_SIZE, footY / STONE_SIZE, bias).rgb;
+  vec3 broad = stoneAt(xz.yx / BROAD + 0.37, footX.yx / BROAD, footY.yx / BROAD, bias + 3.0).rgb;
   return fine * (0.60 + 0.2 * broad);
 }
 

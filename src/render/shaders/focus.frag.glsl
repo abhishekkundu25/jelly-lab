@@ -10,7 +10,7 @@ uniform float uAperture;
 
 // Radius as a fraction of the image height; z is measured from the focus plane.
 float blurAt(vec2 uv) {
-  float d = texture(uOpaqueDepth, uv).r * 2.0 - 1.0;
+  float d = textureLod(uOpaqueDepth, uv, 0.0).r * 2.0 - 1.0;
   float z = 2.0 * uClip.x * uClip.y / (uClip.y + uClip.x - d * (uClip.y - uClip.x)) - uFocusZ;
   z = min(z, textureLod(uFrontNormal, uv * uFrame.xy + uFrame.zw, 0.0).w) - uFocusShift;
   float beyond = sign(z) * max(abs(z) - 1.05, 0.0);

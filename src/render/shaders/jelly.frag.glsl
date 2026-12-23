@@ -485,6 +485,10 @@ void main() {
   float height = float(textureSize(uFrontNormal, 0).y);
 #endif
   float turn = 2.0 * max(length(dFdx(front.xyz)), length(dFdy(front.xyz)));
+  vec3 ray = uForward + uRayX * (vUv.x * 2.0 - 1.0) + uRayY * (vUv.y * 2.0 - 1.0);
+  vec2 plane = uEye.xz - ray.xz * uEye.y / min(ray.y, -0.02);
+  footX = dFdx(plane);
+  footY = dFdy(plane);
   if (front.w > 50.0) {
     outColor = vec4(textureLod(uScene, vUv, 0.0).rgb, 1.0);
     return;
@@ -503,7 +507,6 @@ void main() {
   medium.absorb *= strength;
   float haze = uTexture[flavour].x;
 
-  vec3 ray = uForward + uRayX * (vUv.x * 2.0 - 1.0) + uRayY * (vUv.y * 2.0 - 1.0);
   vec3 point = uEye + ray * (front.w + uFocusZ);
   float eyeDistance = length(ray) * (front.w + uFocusZ);
   vec3 view = normalize(ray);
