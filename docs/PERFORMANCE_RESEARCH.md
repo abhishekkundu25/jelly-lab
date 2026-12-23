@@ -186,3 +186,4 @@ Untested: grabs, tools, cuts, tears, piles, other firmness and damping, and whet
 | 32 | rendering | Shading every other pixel saves time | 26% slower in a row | Dropped |
 | 33 | rendering | All jellies drawn as one mesh | Script per frame with 29 pieces 1.05 to 0.54 ms | In the app |
 | 34 | rendering | Pictures of the reference are a fixed standard | Not to the last pixel. A dead branch in its own shader changes 0.06 to 0.07% of the pixels in `pieces` and `knife`, so about half of the limit of 0.12% measures the compiler there | Protocol |
+| 35 | offload | Loose liquid can be worked out on another thread, though a page reads the answer a frame late | It can, if each vertex is moved along with the jelly it clings to. Script per frame, 4 pieces pouring: 3.6 to 0.8 ms, worst 13.0 to 5.4. Four times slower: 8.8 to 2.6, worst 28 to 14. The browser as a whole uses 40% more processor time meanwhile. Details in [loose liquid](research/liquid-offload.md) | In the app |

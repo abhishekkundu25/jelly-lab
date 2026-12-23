@@ -35,7 +35,16 @@ A ray through jelly needs the mean colour along its way. The colours lie in eigh
 - Liquid in which nothing gets anywhere for half a second sleeps until a piece moves.
 - What touches the puddle goes over into it bit by bit, and so does a coat on a jelly that is too thin to run.
 
-`src/liquid/thermostat.ts` chooses how large the particles are, so that loose liquid and its surface fit a slow device: a machine that needs more than 12 ms of a frame with the smallest ones gets larger ones that need about 7 ms. A few steps of a hidden pour, after the first jelly is filled, tell what a particle costs. (Another one, `src/app/pour.ts`, runs while the game loads, so that the engine has compiled everything before the first cut.) Real pours correct that. The size changes only while there are no particles. The compiled code knows one size: `Loose.refine` gives it everything in larger units of length and time instead. A snapshot remembers its size. While liquid takes more than its share and larger particles would help, the governor does not lower the quality of the picture. Without a thermostat, as in tests, particles always have the smallest size. `?liquid` in the address shows what was chosen and what it costs, and a tap there tries the other sizes.
+All of that runs on a thread of its own while some liquid is loose. `Liquids` is the same code in both places. The app has a `RemoteLiquids` (`remote.ts`), which is an ordinary `Liquids` until the first cut of a pocket and then hands everything to a `Keeper` (`keeper.ts`, `worker.ts`):
+
+- The page goes on with closed pockets and finds the poses of all pieces. It sends what happened in a frame as one letter (`messages.ts`), with the surfaces of the jelly that has moved. The worker answers with the surface of loose liquid, the grids of open pockets, the chart of the puddles and snapshots.
+- An answer is read after the frame, so it is a frame old when it is shown. Liquid in a pocket is kept in the space of its piece, and is not late. Each vertex of the surface knows how fast it is and which one or two pieces it clings to (`native/loose/src/cling.rs`, `native/skin/src/carry.rs`), and `Skin.place` moves it to where it is by now.
+- Letters have numbers, and answers from before a rewind or a new game do not count. A late worker gets fewer and longer steps.
+- Without a worker, before it is ready, or when it falls silent, all liquid is worked out in the page. So do most tests. `tests/liquid.remote.test.ts` has a worker that is fast, late or dead.
+
+[Loose liquid on another thread](research/liquid-offload.md) has the reasons and the measurements.
+
+`src/liquid/thermostat.ts` chooses how large the particles are, so that loose liquid and its surface fit a slow device: a machine that needs more than 12 ms of a frame with the smallest ones gets larger ones that need about 7 ms, or 9 ms on a thread of its own. A few steps of a hidden pour, after the first jelly is filled, tell what a particle costs. (Another one, `src/app/pour.ts`, runs while the game loads, so that the engine has compiled everything before the first cut.) Real pours correct that. The size changes only while there are no particles. The compiled code knows one size: `Loose.refine` gives it everything in larger units of length and time instead. A snapshot remembers its size. While liquid takes more than its share of the page's time and larger particles would help, the governor does not lower the quality of the picture. Without a thermostat, as in tests, particles always have the smallest size. `?liquid` in the address shows what was chosen and what it costs, and a tap there tries the other sizes.
 
 `native/puddle` is the module for the table (`node native/puddle/build.mjs`):
 
@@ -45,7 +54,7 @@ A ray through jelly needs the mean colour along its way. The colours lie in eigh
 
 `src/render/pool.ts` turns the chart into maps: a smooth depth with slopes, the colour, and the light that the surface bends onto the stone. The table shader follows rays to this surface at half size (`shaders/puddle.glsl`), which is what jelly and tools show of it. `shaders/liquid.frag.glsl` draws puddles and loose liquid once more at full size over the finished jelly, alike, so that they blend where they meet. A table without puddles uses a shader that knows nothing of them.
 
-`native/skin` is another small module (`node native/skin/build.mjs`), which makes a mesh of the particles for each picture. `src/render/skin.ts` calls it.
+`native/skin` is another small module (`node native/skin/build.mjs`), which makes a mesh of the particles for each picture. `src/liquid/mesher.ts` calls it, and `src/render/skin.ts` shows the mesh.
 
 - Each particle spreads its volume over a grid of blocks with a smooth kernel, and the surface is where the sum is one half. A first round only tells each particle whether it is in a drop, a thread, a sheet or deep inside. In the second it is as much heavier as keeps the volume of such a shape.
 - A wall gives a surface of its own, and each of the two is cut off where the other begins. The solver takes jelly for flatter than it is, so the vertices of the jelly first move the walls to where they show.

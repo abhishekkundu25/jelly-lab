@@ -35,6 +35,8 @@ One worker, and every result of it is a cache of a pure function. The page uses 
 - **Moulds** and **sounds** are made ahead of time. Each sound is heard once, so repeats differ as before. The set takes 0.9 MB, and at most 1.5 MB with impacts that are on their way.
 - **Even steps** (`src/app/beat.ts`). Frame times differ by some microseconds, which gave 11, 12 or 13 substeps per frame. Now each frame gets the same number until time is off by more than one substep (1.4 ms). Without this a step could not be known in advance.
 
+Loose liquid has another worker, see [loose liquid](liquid-offload.md).
+
 Files: `src/worker/partner.ts` (page), `helper.ts` (worker), `messages.ts`. It needs no SharedArrayBuffer and so no special headers. Without `Worker` the page works as before.
 
 ### Why not the other designs
