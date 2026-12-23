@@ -30,31 +30,41 @@ function pour(thermostat: Thermostat, price: number, dt = FRAME): void {
 describe("the thermostat", () => {
   test("leaves everything as it is until it knows something, and on a fast machine", () => {
     expect(new Thermostat().choose(VOLUME, RADIUS)).toBe(FINEST);
-    expect(after(0.3).choose(VOLUME, RADIUS)).toBe(FINEST);
+    expect(after(0.6).choose(VOLUME, RADIUS)).toBe(FINEST);
     // Three jellies at once.
-    expect(after(0.3).choose(3 * VOLUME, RADIUS)).toBe(FINEST);
+    expect(after(0.6).choose(3 * VOLUME, RADIUS)).toBe(FINEST);
   });
 
   test("makes particles larger the slower a device is, and smaller ones for less liquid", () => {
-    const scales = [0.3, 1, 1.2, 2.5].map((ms) => after(ms).choose(VOLUME, RADIUS).scale);
+    const scales = [0.6, 2, 2.4, 5].map((ms) => after(ms).choose(VOLUME, RADIUS).scale);
     expect(scales).toEqual([1, 1.6, 1.8, 2]);
-    expect(after(1.3).choose(0.2 * VOLUME, RADIUS)).toBe(FINEST);
+    expect(after(2.6).choose(0.2 * VOLUME, RADIUS)).toBe(FINEST);
   });
 
   test("keeps particles small in a pocket that is not deep", () => {
-    expect(after(5).choose(0.26, 0.15).scale).toBe(1.3);
-    expect(after(5).choose(0.26, 0.05)).toBe(FINEST);
+    expect(after(10).choose(0.26, 0.15).scale).toBe(1.3);
+    expect(after(10).choose(0.26, 0.05)).toBe(FINEST);
   });
 
   test("knows as much from a clock that tells only whole milliseconds", () => {
     const thermostat = new Thermostat();
     for (let i = 0, t = 0; thermostat.tries; i++, t += 16.67) thermostat.tryOut(Math.floor(t + 1.3) - Math.floor(t), 512);
-    expect(thermostat.price).toBeGreaterThan(8);
-    expect(thermostat.price).toBeLessThan(13);
+    expect(thermostat.price).toBeGreaterThan(4);
+    expect(thermostat.price).toBeLessThan(6.5);
+  });
+
+  test("trusts a phone less than a computer before its first cut", () => {
+    const [computer, phone] = [false, true].map((isTouched) => {
+      const thermostat = new Thermostat(isTouched);
+      while (thermostat.tries) thermostat.tryOut(1, 512);
+      return thermostat.choose(VOLUME, RADIUS);
+    });
+    expect(computer).toBe(FINEST);
+    expect(phone!.scale).toBeGreaterThan(1);
   });
 
   test("gives up the smallest particles for a small reason only after a real pour", () => {
-    const thermostat = after(0.5);
+    const thermostat = after(1);
     expect(thermostat.choose(VOLUME, RADIUS)).toBe(FINEST);
     for (let i = 0; i < 3; i++) pour(thermostat, 4.4);
     expect(thermostat.choose(VOLUME, RADIUS).scale).toBe(1.3);
@@ -67,7 +77,7 @@ describe("the thermostat", () => {
   });
 
   test("is corrected by a real pour, and does not go to and fro", () => {
-    const thermostat = after(0.3);
+    const thermostat = after(0.6);
     thermostat.choose(VOLUME, RADIUS);
     pour(thermostat, 11);
     const slow = thermostat.choose(VOLUME, RADIUS);
@@ -81,13 +91,13 @@ describe("the thermostat", () => {
   });
 
   test("does not blame a late frame for the steps that it has to make up for", () => {
-    const thermostat = after(0.3);
+    const thermostat = after(0.6);
     pour(thermostat, 2.5, 2 * FRAME);
     expect(thermostat.choose(VOLUME, RADIUS)).toBe(FINEST);
   });
 
   test("keeps the picture as it is while liquid is what makes frames late", () => {
-    const thermostat = after(0.3), governor = new Governor(), blamed = new Governor();
+    const thermostat = after(0.6), governor = new Governor(), blamed = new Governor();
     thermostat.choose(VOLUME, RADIUS);
     for (let i = 0; i < 100; i++) {
       thermostat.solved(20, 3000, 0.04);

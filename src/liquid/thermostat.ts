@@ -29,11 +29,14 @@ const KEEP = 0.98;
  */
 const WARM_UP = 8, ROUND = 8, TRIALS = WARM_UP + 4 * ROUND;
 /** A particle costs this many times as much in a real pour, with walls around it and its surface. */
-const REAL = 4.2;
+const REAL = 2.1;
 /** For how many particles of a real pour the hidden one counts. */
 const TRUST = 10_000;
-/** As long as only the hidden pour tells, a device has to be slower than it must be by this much to lose the smallest particles. */
-const DOUBT = 1.5;
+/**
+ * As long as only the hidden pour tells, a computer has to be slower than it must be by this much to lose the smallest
+ * particles: when it has just woken up, it seems slow. A phone loses them sooner, as its first cut must not stutter.
+ */
+const DOUBT = 1.5, TOUCH_DOUBT = 0.7;
 
 /**
  * Chooses how large the particles of loose liquid are, so that a slow device can keep up. Their size stays while there
@@ -57,6 +60,8 @@ export class Thermostat {
   /** Whether a real pour has told something. */
   private isSure = false;
   private fastest = Infinity;
+
+  constructor(private readonly isTouched = false) {}
 
   /** Milliseconds for a thousand particles in a frame, or 0 as long as nobody knows. */
   get price(): number {
@@ -109,7 +114,7 @@ export class Thermostat {
     const { scale: now } = this.level;
     const fits = (level: Level) => {
       const count = Math.min(volume / (HEAVY * particleOf(level)), level.most);
-      return (count * this.price) / 1000 <= (level === FINEST ? BUDGET * (this.isSure ? 1 : DOUBT) : SLOW_BUDGET) * (level.scale < now ? ROOM : level.scale === now ? SLACK : 1);
+      return (count * this.price) / 1000 <= (level === FINEST ? BUDGET * (this.isSure ? 1 : this.isTouched ? TOUCH_DOUBT : DOUBT) : SLOW_BUDGET) * (level.scale < now ? ROOM : level.scale === now ? SLACK : 1);
     };
     this.level = some.find(fits) ?? last;
     this.canGrow = this.level !== last;
