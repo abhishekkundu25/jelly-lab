@@ -231,7 +231,8 @@ export class Lab {
     const source = this.pieces.get(id);
     if (!source || this.pieces.size >= this.maxPieces) return [];
     const result = this.partner.cut(source.state, plane);
-    if (!result) return [];
+    // Rarely a cut leaves no part that is worth keeping. Then the jelly stays whole.
+    if (!result || result.pieces.length === 0 || !this.physics.bodies.has(id)) return [];
     const { shape } = source.state, whole = poseOf(source.state);
     const states = this.physics.splitBody(id, result, welded);
     this.partner.hasSplit(welded);
