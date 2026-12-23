@@ -12,6 +12,8 @@ import type { MouldId } from "../core/types";
 const REMEMBERED = 16;
 /** Memory is given out with some to spare, so that it fits the next time too. */
 const SPARE = 1.3;
+/** Blocks that wait to be used again. The smallest go first. */
+const MOST_USED = 6;
 
 type Post = (answer: Answer, transfer: ArrayBuffer[]) => void;
 type Of<Kind extends Order["kind"]> = Extract<Order, { kind: Kind }>;
@@ -202,12 +204,11 @@ export class Keeper {
     return { frame, tiles: tiles.length, block };
   }
 
-  /** At least so many bytes, of those that came back if there are such. */
+  /** At least so many bytes: the smallest block that came back and is large enough, or the large ones would go for little things. */
   private memory(bytes: number): ArrayBuffer {
-    const at = this.used.findIndex(({ byteLength }) => byteLength >= bytes);
+    const at = this.used.sort((a, b) => a.byteLength - b.byteLength).findIndex(({ byteLength }) => byteLength >= bytes);
     if (at >= 0) return this.used.splice(at, 1)[0]!;
-    // Those that came back are too small by now.
-    this.used.splice(0, this.used.length - 4);
+    this.used.splice(0, this.used.length - MOST_USED);
     return new ArrayBuffer(Math.ceil((SPARE * bytes) / 8) * 8);
   }
 }

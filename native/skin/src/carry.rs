@@ -60,7 +60,7 @@ pub struct Carry {
 
 /// Adds to the wall of the same piece, or in the first free place.
 #[inline(always)]
-fn add(walls: &mut [Wall], one: Wall, much: f32) {
+fn add(walls: &mut [Wall], one: &Wall, much: f32) {
     if let Some(wall) = walls.iter_mut().find(|wall| wall.whose == one.whose || wall.whose == NOBODY) {
         wall.whose = one.whose;
         wall.normal += one.normal * F::all(much);
@@ -96,7 +96,12 @@ impl Carry {
             self.count = 0;
             let grid = 1.0 / (EDGE * gap);
             for i in 0..count {
+                // What lies in a pocket has no surface.
+                if *lists.volume.add(i) <= 0.0 {
+                    continue;
+                }
                 let one = &*lists.cling.add(i);
+                let walled = one.whose[0] != NOBODY || one.whose[1] != NOBODY;
                 let speed = F::new(1.0, one.speed[0], one.speed[1], one.speed[2]);
                 for (place, share) in corners(*lists.place.add(i), grid) {
                     let node = &mut *self.node.add(place);
@@ -112,9 +117,9 @@ impl Carry {
                     let node = &mut *self.nodes.add(*node as usize - 1);
                     node.speed += speed * F::all(share);
                     for k in 0..2 {
-                        if one.whose[k] != NOBODY {
+                        if walled && one.whose[k] != NOBODY {
                             let [x, y, z, far] = one.planes[k];
-                            add(&mut node.walls, Wall { whose: one.whose[k], normal: F::new(1.0, x, y, z), far }, share);
+                            add(&mut node.walls, &Wall { whose: one.whose[k], normal: F::new(1.0, x, y, z), far }, share);
                         }
                     }
                 }
@@ -134,14 +139,20 @@ impl Carry {
                 let Some(node) = (*self.node.add(place) as usize).checked_sub(1) else { continue };
                 let node = &*self.nodes.add(node);
                 speed += node.speed * F::all(share);
-                for wall in node.walls {
-                    if wall.whose != NOBODY {
-                        add(&mut walls, wall, share);
+                // The second is only there after a first.
+                for wall in &node.walls {
+                    if wall.whose == NOBODY {
+                        break;
                     }
+                    add(&mut walls, wall, share);
                 }
             }
         }
         let [all, x, y, z] = speed.list();
+        if walls[0].whose == NOBODY {
+            let own = if all > 1e-6 { 1.0 / all } else { 0.0 };
+            return Motion { speed: [x * own, y * own, z * own], whose: [NOBODY; 2], much: [0; 2] };
+        }
         let mut best = [(0.0, NOBODY); 2];
         for Wall { whose, normal, far } in walls {
             let [count, nx, ny, nz] = normal.list();
