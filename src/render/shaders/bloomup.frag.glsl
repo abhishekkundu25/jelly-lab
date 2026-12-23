@@ -6,6 +6,6 @@ void main() {
   vec3 c = vec3(0.0);
   for (int y = -1; y <= 1; y++)
     for (int x = -1; x <= 1; x++)
-      c += float((2 - abs(x)) * (2 - abs(y))) * texture(uSource, vUv + vec2(x, y) * t).rgb;
+      c += float((2 - abs(x)) * (2 - abs(y))) * textureLod(uSource, vUv + vec2(x, y) * t, 0.0).rgb;
   outColor = vec4(c / 16.0, 1.0);
 }

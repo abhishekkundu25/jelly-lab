@@ -9,31 +9,32 @@ uniform sampler2D uMirror;
 uniform sampler2D uMirrorSoft;
 
 void main() {
+  footX = dFdx(vWorld.xz);
+  footY = dFdy(vWorld.xz);
   vec3 view = normalize(vWorld - uEye);
   vec3 n = normalize(vNormal);
   if (n.y < 0.98) {
-    vec3 side = stoneAlbedo(vWorld.xz + vWorld.y, 0.0) * texture(uSoftEnvironment, n).rgb;
+    vec3 side = stoneAlbedo(vWorld.xz + vWorld.y, 0.0) * textureLod(uSoftEnvironment, n, 0.0).rgb;
     outColor = vec4(side, 1.0);
     return;
   }
 
   vec2 xz = vWorld.xz;
-  float grain = texture(uStone, xz / STONE_SIZE).a;
+  float grain = stoneAt(xz / STONE_SIZE, footX / STONE_SIZE, footY / STONE_SIZE, 0.0).a;
 #ifdef PUDDLE
-  vec2 dx = dFdx(xz), dy = dFdy(xz);
   float along = meetPuddle(uEye, view), cover = 0.0;
   vec3 puddle = vec3(0.0);
   if (along > 0.0) {
     vec3 point = uEye + view * along;
-    cover = coverOf(point, 0.7 * length(dx));
-    puddle = puddleSeen(point, view, dx, dy);
+    cover = coverOf(point, 0.7 * length(footX));
+    puddle = puddleSeen(point, view, footX, footY);
     outColor = vec4(puddle, 1.0);
     if (cover == 1.0) return;
   }
 #endif
   vec4 film = filmAt(xz);
 #ifdef PUDDLE
-  vec3 diffuse = nearPuddle(xz) ? stoneBy(xz, dx, dy, film, vec3(1.0), 0.0) : litStone(xz, film, 0.0, 0.0);
+  vec3 diffuse = nearPuddle(xz) ? stoneBy(xz, footX, footY, film, vec3(1.0), 0.0) : litStone(xz, film, 0.0, 0.0);
 #else
   vec3 diffuse = litStone(xz, film, 0.0, 0.0);
 #endif
@@ -46,8 +47,8 @@ void main() {
   float openness = luminance(open) * mix(1.0, luminance(min(keyAt(xz, 2.0), vec3(1.0))), 0.35);
 
   vec2 screen = gl_FragCoord.xy / uTargetSize;
-  vec3 dry = texture(uSoftEnvironment, reflect(view, stoneNormal)).rgb * mix(1.0, openness, 0.5);
-  vec4 smeared = texture(uMirrorSoft, screen);
+  vec3 dry = textureLod(uSoftEnvironment, reflect(view, stoneNormal), 0.0).rgb * mix(1.0, openness, 0.5);
+  vec4 smeared = textureLod(uMirrorSoft, screen, 0.0);
   dry = dry * (1.0 - smeared.a) + smeared.rgb;
   float dryF = (0.028 + 0.5 * schlick) * (0.75 + 0.5 * grain);
 

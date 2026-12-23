@@ -8,7 +8,7 @@ void main() {
   for (int i = 0; i < 24; i++) {
     float r = sqrt((float(i) + 0.5) / 24.0) * 0.022;
     float a = float(i) * 2.399963;
-    sum += texture(uSource, vUv + vec2(cos(a) * size.y / size.x * 0.8, sin(a) * 1.2) * r);
+    sum += textureLod(uSource, vUv + vec2(cos(a) * size.y / size.x * 0.8, sin(a) * 1.2) * r, 0.0);
   }
   outColor = sum / 24.0;
 }

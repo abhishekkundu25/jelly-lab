@@ -2,12 +2,13 @@ import * as THREE from "three";
 import type { BodyShape, DeformedSurface, MouldId, Vec3 } from "../core/types";
 import { Cores } from "./cores";
 import { Debris } from "./debris";
-import { bakeStone, createRoom, TO_KEY } from "./environment";
+import { Room, TO_KEY } from "./environment";
 import type { Liquids } from "../liquid";
 import { thicknessOf } from "../liquid/kinds";
 import { Puddle } from "../liquid/puddle";
 import { Skin } from "./skin";
 import { LIQUIDS, MEDIA, juiceIndex, mediumIndex, type Flavour } from "./flavours";
+import { NONE, nameOf, strengthAfter, strengthOf } from "./gpu";
 import { Hole, type HoleVisual } from "./hole";
 import type { GrinderVisual } from "./grinder";
 import { Herd } from "./herd";
@@ -68,8 +69,27 @@ export interface Look {
 
 export interface Stage {
   readonly camera: THREE.PerspectiveCamera;
-  /** Call it once before the first picture, or that stalls. The browser compiles shaders from `createStage` on, so the later the shorter. */
-  warmUp(): void;
+  /**
+   * Call it once before the first picture. Waits until the browser has compiled what that needs, without holding up the page,
+   * and draws it once where nobody sees it. The rest is what may never be needed. Where compiling takes long it is left to `complete`.
+   */
+  start(): Promise<void>;
+  /** Does what `start` has left out. Call it when somebody can play. */
+  complete(): Promise<void>;
+  /** Whether everything has been drawn once, so that nothing stalls any more. */
+  readonly isComplete: boolean;
+  /** Whether there is a GPU. Without one `render` does nothing. It comes back by itself, with everything on the table, or never. */
+  readonly isAlive: boolean;
+  /** What the driver said about programs that it could not make. */
+  readonly failures: readonly string[];
+  /** The name of the GPU. */
+  readonly gpu: string;
+  /** Whether the full jelly was too much for the driver, so that it stays with the simple one. Some lose the GPU when they first draw it. */
+  readonly isPlain: boolean;
+  /** The quality to begin with. Known for good after `start`. */
+  readonly begin: Quality;
+  /** Draws no more than half as many pixels from now on, whatever the quality, because the GPU cannot do more. */
+  spare(): void;
   resize(width: number, height: number, pixelRatio: number): void;
   addBody(id: number, shape: BodyShape, surface: DeformedSurface, look: Look): void;
   /** surface buffers changed; upload them */
@@ -106,12 +126,23 @@ interface Detail extends LightDetail {
   mirror: number;
 }
 
+/** So many milliseconds after `createStage` it no longer waits for programs that the first picture does not need. */
+const SOON = 1500;
+/** If the GPU is lost within so many milliseconds after the change to the full jelly, that was the reason. */
+const BLAME = 15_000;
+/** Between two looks at whether a program is there. */
+const LOOK = 15;
+
 const DETAIL: Record<Quality, Detail> = {
   high: { maxPixels: 4.2e6, minPixelRatio: 1.5, layers: 3, bloomLevels: 5, mirror: 0.5, map: 1024, photons: 640, softPhotons: 160 },
   medium: { maxPixels: 2.3e6, minPixelRatio: 1.25, layers: 3, bloomLevels: 5, mirror: 0.5, map: 768, photons: 448, softPhotons: 128 },
   low: { maxPixels: 1.2e6, minPixelRatio: 1, layers: 2, bloomLevels: 4, mirror: 0.4, map: 512, photons: 288, softPhotons: 96 },
 };
 const NOTHING_IN_FRONT = 100;
+/** Higher than anything whose height is not known. */
+const HIGHEST = 50;
+/** No picture has fewer pixels, or nothing can be made out. */
+const FEWEST = 1.5e5;
 /** Drops and crumbs are tiny, so at true strength they would look like water. Liquids are strong already. */
 const DROP = 6, LIQUID_DROP = 1.2;
 /** Jelly that stands beside other jelly shows it as it was in the last picture, so a few more settle it. */
@@ -152,8 +183,8 @@ interface Layer {
   /** Where on screen the first three are. The colour of the first layer is there too, the others are whole. */
   pane: Pane;
   shade: ScreenPass;
-  /** The same where the first three are smaller than the screen. */
-  shadePane: ScreenPass;
+  /** The same with less in it, for as long as the browser compiles that. */
+  plain: ScreenPass;
 }
 
 /** What two areas of the screen share. */
@@ -167,23 +198,25 @@ function tableGeometry(): THREE.BufferGeometry {
   return new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)).reverse(), 160);
 }
 
-export function createStage(canvas: HTMLCanvasElement): Stage {
+/** `isPlain` tells that the full jelly has been too much here before. */
+export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, powerPreference: "high-performance" });
   renderer.autoClear = false;
   /** The grinder rises out of the table. */
   const aboveTable = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.001);
   renderer.clippingPlanes = [aboveTable];
   const camera = new THREE.PerspectiveCamera(VERTICAL_FOV, 1, 0.2, 60);
+  const gpu = nameOf(renderer.getContext());
+  let strength = strengthOf(gpu), mostPixels = strength.mostPixels;
+  const room = new Room(renderer, strength === NONE ? 0.5 : 1);
   camera.position.set(0, 2.75, 6.5);
   camera.lookAt(0, 0.55, 0);
 
-  const room = createRoom(renderer);
-  const marble = bakeStone(renderer);
   const cores = new Cores();
   const liquidMedia = LIQUIDS.map(mediumIndex);
   const pool = new Pool(renderer, liquidMedia);
   const lights = new LightMaps(renderer, cores, pool);
-  const tools = new Tools(room.prefiltered.texture);
+  const tools = new Tools();
   const debris = new Debris();
   const flow = new Skin(liquidMedia);
   let liquids: Liquids | null = null;
@@ -202,7 +235,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   nothingBehind.needsUpdate = true;
 
   const shared = {
-    uStone: { value: marble.texture },
+    uStone: { value: room.stone.texture },
     uKeyMap: { value: lights.key.texture },
     uAmbientMap: { value: lights.ambient.texture },
     uWetMap: { value: lights.wet.texture },
@@ -324,7 +357,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     color: floatTarget(1, 1, i === 0 ? {} : mipmapped),
     pane: i === 0 ? pane : innerPane,
     shade: new ScreenPass(jellyShader, uniforms, {}, [cores.block, cores.shares]),
-    shadePane: new ScreenPass(jellyShader, uniforms, { PANE: 1 }, [cores.block, cores.shares]),
+    plain: new ScreenPass(jellyShader, uniforms, { PLAIN: 1 }, [cores.block, cores.shares]),
     };
   });
   layers.forEach((layer) => {
@@ -388,7 +421,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const isCoarse = () => detail === DETAIL.low;
 
   const pixelRatioOf = ({ minPixelRatio, maxPixels }: Detail, width: number, height: number, wantedRatio: number) =>
-    Math.min(Math.max(wantedRatio, minPixelRatio), Math.sqrt(maxPixels / (width * height)));
+    Math.min(Math.max(wantedRatio, minPixelRatio), Math.sqrt(Math.min(maxPixels, mostPixels) / (width * height)));
 
   /**
    * Fits the canvas to the page. A canvas that changes its size waits until the GPU has done all it was asked for,
@@ -615,10 +648,9 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     }
     [lastPicture, layers[0]!.color] = [layers[0]!.color, lastPicture];
     pane.open(layers[0]!.color);
-    const whole = pane.whole && lastPane.whole;
     for (const layer of layersInUse.toReversed()) {
       layer.shade.uniforms.uPicture!.value = lastPicture.texture;
-      (whole ? layer.shade : layer.shadePane).draw(renderer, layer.color, layer === layers[0] && area ? pane.inside(area) : null);
+      (isFull ? layer.shade : layer.plain).draw(renderer, layer.color, layer === layers[0] && area ? pane.inside(area) : null);
     }
   }
 
@@ -725,6 +757,20 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   }
 
   function render(dt: number): void {
+    if (!isAlive) return;
+    if (isComplete || isTrying) return picture(dt);
+    // Programs that are not there yet would hold up everything.
+    const before = { liquids, hole: hole.visual, stone: stone.visual, grinder };
+    liquids = hole.visual = stone.visual = grinder = null;
+    tools.set({ type: "none" });
+    picture(dt);
+    ({ liquids, grinder } = before);
+    hole.visual = before.hole;
+    stone.visual = before.stone;
+    tools.set(shownTool);
+  }
+
+  function picture(dt: number): void {
     const flows = liquids !== null && liquids.version !== shownLiquid;
     debris.update(Math.min(dt, 0.05), jellyMoves() || flows);
     const [falls, pours] = flows ? showLiquid() : [false, false];
@@ -745,7 +791,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       const lit = new THREE.Box3(bounds.min, bounds.max);
       tools.grinder.extend(lit);
       // The bounds are taken from a part of the vertices. Of a tool in the hand the height is not known.
-      const top = tools.inHand ? Infinity : Math.max(lit.max.y + 0.05, debris.top, flow.bounds.max.y);
+      const top = tools.inHand ? HIGHEST : Math.max(lit.max.y + 0.05, debris.top, flow.bounds.max.y);
       lights.cast(jelly, tools.scene, lit, top);
     }
     const dried = lights.dry(jelly, moved || pours, dt, dt + drying);
@@ -768,32 +814,51 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     develop(area);
   }
 
-  /** Draws everything once, very small. */
-  function drawAll(): void {
+  /** Draws what the first picture needs once, where nobody sees it. */
+  function drawPlain(): void {
+    without(() => render(0));
+  }
+
+  /** The same for all that comes later: the tools, the machines, liquid. */
+  function drawRest(): void {
+    without(() => {
+      isTrying = true;
+      hole.visual = { center: [0, 1, 0], radius: 0.3, feeding: 1 };
+      stone.visual = { position: [0, 1, 1], turn: 0, power: 1 };
+      grinder = { position: [0, 0, 0], turn: 0, load: 0, presence: 1 };
+      tools.showAll();
+      const drop = new Puddle(LIQUIDS.map(({ id }) => thicknessOf(id)));
+      drop.add(0, 0, 0, 0.01, 0.1);
+      drop.show();
+      pool.show(drop.chart);
+      render(0);
+      isTrying = false;
+    });
+  }
+
+  /** Draws something without what the game has on the table, and puts that back. */
+  function without(drawing: () => void): void {
+    const before = { liquids, hole: hole.visual, stone: stone.visual, grinder, tool: shownTool };
     // Without the liquid of the game. Its first picture leaves out numbers of the blocks that three.js must have seen once.
-    const given = liquids;
     liquids = null;
-    hole.visual = { center: [0, 1, 0], radius: 0.3, feeding: 1 };
-    stone.visual = { position: [0, 1, 1], turn: 0, power: 1 };
-    grinder = { position: [0, 0, 0], turn: 0, load: 0, presence: 1 };
-    tools.showAll();
-    const drop = new Puddle(LIQUIDS.map(({ id }) => thicknessOf(id)));
-    drop.add(0, 0, 0, 0.01, 0.1);
-    drop.show();
-    pool.show(drop.chart);
-    render(0);
-    layers[0]!.shadePane.draw(renderer, layers[0]!.color);
-    hole.visual = stone.visual = grinder = null;
-    tools.set({ type: "none" });
+    cores.sendAll();
+    pending = SETTLING;
+    drawing();
+    hole.visual = before.hole;
+    stone.visual = before.stone;
+    grinder = before.grinder;
+    tools.set(before.tool);
     lights.clearWet();
     pool.show(null);
     focus = null;
-    toolsMoved = true;
-    liquids = given;
+    bodiesMoved = toolsMoved = true;
+    pending = SETTLING;
+    liquids = before.liquids;
+    shownLiquid = shownPuddle = -1;
   }
 
   /** The first use of a shader waits until it is compiled. So all are sent off before anything is drawn. */
-  function sendShaders(): void {
+  function send(drawing: () => void): void {
     const { render } = renderer;
     renderer.render = (scene, camera) => {
       const { overrideMaterial } = scene as THREE.Scene, own = new Map<THREE.Mesh, THREE.Mesh["material"]>();
@@ -804,17 +869,134 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       renderer.compile(scene, camera);
       for (const [mesh, material] of own) mesh.material = material;
     };
-    drawAll();
+    isAlive = true;
+    drawing();
+    isAlive = false;
     renderer.render = render;
     renderer.getContext().flush();
   }
 
-  setQuality("high");
-  sendShaders();
+  /** The programs that were sent, those of the first picture first. */
+  type Program = { isReady(): boolean };
+  const programs = () => [...(renderer.info.programs as unknown as Program[])];
+  /** Those of the first picture, those and the rest, and all with that of the full jelly, which takes longest by far. */
+  let needed: Program[] = [], others: Program[] = [], all: Program[] = [], sent = 0;
+  let isAlive = false, isComplete = false, isFull = false, isTrying = false;
+  /** Grows when the GPU is lost, so that whoever waited for the one before stops. */
+  let life = 0;
+
+  function sendAll(): void {
+    sent = performance.now();
+    send(() => {
+      room.bake();
+      drawPlain();
+    });
+    needed = programs();
+  }
+
+  /** Whoever asks for a program that is not there yet holds up the GPU for all pages, and Chrome ends it after some seconds of that. */
+  async function until(list: readonly Program[], patience = Infinity): Promise<boolean> {
+    const now = life, gl = renderer.getContext();
+    while (!list.every((one) => one.isReady())) {
+      if (now !== life || gl.isContextLost() || performance.now() - sent > patience) return false;
+      await new Promise((done) => setTimeout(done, LOOK));
+    }
+    return now === life && !gl.isContextLost();
+  }
+
+  /** How long the GPU takes for the room, which is the first thing that it draws. */
+  async function bake(): Promise<boolean> {
+    const gl = renderer.getContext() as WebGL2RenderingContext, began = performance.now(), now = life;
+    room.bake();
+    const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    if (!done) return false;
+    while (gl.getSyncParameter(done, gl.SYNC_STATUS) === gl.UNSIGNALED) {
+      if (now !== life || gl.isContextLost()) return false;
+      await new Promise((then) => setTimeout(then));
+    }
+    gl.deleteSync(done);
+    strength = strengthAfter(strength, performance.now() - began);
+    if (strength.mostPixels < mostPixels) mostPixels = strength.mostPixels;
+    return now === life && !gl.isContextLost();
+  }
+
+  async function start(): Promise<void> {
+    if (!(await until(needed)) || !(await bake())) return;
+    isAlive = true;
+    drawPlain();
+    if (performance.now() - sent < SOON) await finish(SOON);
+  }
+
+  /** The programs of the tools need the room as the tools mirror it, so they come last. */
+  async function finish(patience = Infinity): Promise<void> {
+    if (!isAlive) return;
+    if (all.length === 0) {
+      tools.scene.environment = room.prefilter();
+      send(drawRest);
+      others = programs();
+      if (!isPlain) send(() => layers[0]!.shade.draw(renderer, layers[0]!.color));
+      all = programs();
+      isAlive = true;
+    }
+    if (!isComplete && (await until(others, patience))) {
+      drawRest();
+      isComplete = true;
+    }
+    if (!isPlain && !isFull && (await until(all, patience))) {
+      isFull = true;
+      fullSince = performance.now();
+      drawPlain();
+    }
+  }
+
+  let fullSince = 0;
+  const lose = (): void => {
+    if (isFull && performance.now() - fullSince < BLAME) isPlain = true;
+    life++;
+    isAlive = isComplete = isFull = false;
+    all = [];
+  };
+  // three.js sends everything again but what was drawn only once.
+  const restore = (): void => {
+    sendAll();
+    void start().then(() => finish());
+  };
+  canvas.addEventListener("webglcontextlost", lose);
+  canvas.addEventListener("webglcontextrestored", restore);
+
+  const failures: string[] = [];
+  renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
+    const says = [gl.getProgramInfoLog(program), gl.getShaderInfoLog(vertex), gl.getShaderInfoLog(fragment)].map((text) => text?.trim()).filter(Boolean).join("\n");
+    failures.push(says || "A program did not link.");
+    console.error("A program did not link:", says);
+  };
+
+  setQuality(strength.begin);
+  sendAll();
 
   return {
     camera,
-    warmUp: drawAll,
+    start,
+    complete: () => finish(),
+    get isComplete() {
+      return isComplete;
+    },
+    get isAlive() {
+      return isAlive;
+    },
+    failures,
+    gpu,
+    get isPlain() {
+      return isPlain;
+    },
+    get begin() {
+      return strength.begin;
+    },
+    spare() {
+      mostPixels = Math.max(FEWEST, Math.min(mostPixels, screenSize.x * screenSize.y) / 2);
+      if (wanted) resize(...wanted);
+    },
     resize,
     addBody(id, shape, deformed, { flavour, filling, mould, clear }) {
       removeBody(id);
@@ -874,6 +1056,10 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     },
     render,
     dispose() {
+      lose();
+      canvas.removeEventListener("webglcontextlost", lose);
+      canvas.removeEventListener("webglcontextrestored", restore);
+      room.dispose();
       herd.dispose();
       debris.mesh.geometry.dispose();
       flow.mesh.geometry.dispose();
@@ -883,8 +1069,8 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       }
       tableMesh.geometry.dispose();
       for (const material of [dryTable, wetTable, mirrorMaterial, firstFront, nextFront, nextBack]) material.dispose();
-      for (const pass of [liquidDims, liquidAdds, faces, enlarge, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.flatMap((l) => [l.shade, l.shadePane])]) pass.dispose();
-      for (const target of [behind, solids, gradedBehind, lastPicture, mirror, mirrorSoft, focused, soft, graded, marble, room.cube, room.soft, room.prefiltered, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.faces, l.color])]) target.dispose();
+      for (const pass of [liquidDims, liquidAdds, faces, enlarge, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.flatMap((l) => [l.shade, l.plain])]) pass.dispose();
+      for (const target of [behind, solids, gradedBehind, lastPicture, mirror, mirrorSoft, focused, soft, graded, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.faces, l.color])]) target.dispose();
       nothing.dispose();
       nothingBehind.dispose();
       hole.dispose();

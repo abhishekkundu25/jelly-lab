@@ -2,7 +2,7 @@ in vec2 vUv;
 out vec4 outColor;
 uniform sampler2D uSource;
 void main() {
-  vec4 centre = texture(uSource, vUv);
+  vec4 centre = textureLod(uSource, vUv, 0.0);
   float own = centre.a;
   // The grade ignores a blur below this.
   if (abs(own) < 0.0012) {
@@ -17,7 +17,7 @@ void main() {
   for (int i = 0; i < 28; i++) {
     float r = sqrt((float(i) + 0.5) / 28.0) * radius;
     float a = float(i) * 2.399963;
-    vec4 tap = texture(uSource, vUv + vec2(cos(a), sin(a)) * r * aspect);
+    vec4 tap = textureLod(uSource, vUv + vec2(cos(a), sin(a)) * r * aspect, 0.0);
     float w = tap.a < own - 0.001 ? smoothstep(0.0, 1.0, abs(tap.a) / max(r, 1e-5)) : 1.0;
     w = max(w, 0.001);
     sum += w * min(tap.rgb, vec3(12.0));

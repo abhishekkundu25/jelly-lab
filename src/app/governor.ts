@@ -6,10 +6,12 @@ const SMOOTH = 1 / 48;
 const PATIENCE = 1.5;
 /** The same for a quality that was too much before. */
 const LESS_PATIENCE = 0.75;
-/** Longer gaps are a hidden tab or a page that is loading, not slow drawing. */
+/** One picture that takes this long is reason enough. Windows takes the GPU away from a page that keeps it busy for two seconds. */
 const GAP = 0.25;
 /** Seconds of smooth frames before a better picture gets another chance. Doubles whenever that was a mistake. */
 const WAIT = 30;
+/** The same for the first time, if it did not begin with the best. */
+const FIRST_WAIT = 8;
 /** Frames at the lowest quality that take this much of the time at the highest are not late because of drawing. */
 const NO_HELP = 0.85;
 
@@ -31,10 +33,19 @@ export class Governor {
   private atBest = Infinity;
   /** Whether the quality in use has been given up before. */
   private retry = false;
-  quality: Quality = "high";
+  /** Whether a picture was very late although it was the simplest. Set it back once something was done about that. */
+  isLost = false;
 
-  /** Returns true when `quality` has changed. `excused` is a frame that was late for a reason that will be gone soon. */
-  watch(frame: number, excused = false): boolean {
+  constructor(public quality: Quality = "high") {
+    if (quality !== "high") this.wait = FIRST_WAIT;
+  }
+
+  /**
+   * Returns true when `quality` has changed. `excused` is a frame that was late for a reason that will be gone soon. A very
+   * long one can also be a hidden tab or a page that is busy, and only the caller knows, who says so with `isIdle`.
+   */
+  watch(frame: number, excused = false, isIdle = false): boolean {
+    if (frame > GAP && isIdle && !excused) return this.fall();
     if (frame > GAP || excused) return false;
     if (this.settle > 0) {
       this.settle -= frame;
@@ -65,6 +76,14 @@ export class Governor {
       }
     }
     if (at > 0 && this.smooth >= this.wait) return this.change(at - 1, true);
+    return false;
+  }
+
+  private fall(): boolean {
+    const at = ORDER.indexOf(this.quality);
+    this.wait = Math.max(WAIT, 2 * this.wait);
+    if (at < ORDER.length - 1) return this.change(at + 1, false);
+    this.isLost = true;
     return false;
   }
 

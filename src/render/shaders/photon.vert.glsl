@@ -42,9 +42,9 @@ void main() {
   vEnergy = vec3(0.0);
   vec2 cell = vec2(gl_VertexID % uGrid, gl_VertexID / uGrid);
   vec2 uv = (cell + jitter(cell)) / float(uGrid);
-  vec4 depth = texture(uDepth, uv);
+  vec4 depth = textureLod(uDepth, uv, 0.0);
   if (depth.w < 0.5) return;
-  vec4 near = texture(uNear, uv);
+  vec4 near = textureLod(uNear, uv, 0.0);
   if (near.w <= 0.0) return;
 
   vec2 ground = uRegion.xy + (uv - 0.5) * 2.0 * uRegion.z;
@@ -56,12 +56,12 @@ void main() {
   float fresnel = 0.023 + 0.977 * pow(1.0 - facing, 5.0);
 
   if (uScattered) {
-    float height = max(texture(uFar, uv).w, 0.0);
+    float height = max(textureLod(uFar, uv, 0.0).w, 0.0);
     vec2 lean = vec2(0.0);
     for (int i = 0; i < 12; i++) {
       float a = float(i) * 2.399963;
       vec2 o = vec2(cos(a), sin(a)) * sqrt((float(i) + 0.5) / 12.0) * 0.4 / (2.0 * uRegion.z);
-      lean += texture(uNear, uv + o).xz / 12.0;
+      lean += textureLod(uNear, uv + o, 0.0).xz / 12.0;
     }
     vec2 gathered = ground - lean * 0.42 * max(near.w - height, 0.0);
     place(gathered, 0.1 + 0.24 * min(near.w * 0.5 + height, 1.2), 0.95 * pow(passed, vec3(0.33)) * smoothstep(0.0, 0.62, facing));
@@ -72,10 +72,10 @@ void main() {
   if (inside == vec3(0.0)) return;
 
   vec3 exitPoint = entry;
-  vec4 far = texture(uFar, uv);
+  vec4 far = textureLod(uFar, uv, 0.0);
   for (int i = 0; i < 4; i++) {
     exitPoint = entry + inside * max(entry.y - max(far.w, 0.0), 0.0) / max(-inside.y, 0.15);
-    far = texture(uFar, toUv(exitPoint));
+    far = textureLod(uFar, toUv(exitPoint), 0.0);
     if (far.w > entry.y || far.xyz == vec3(0.0)) break;
   }
 

@@ -40,7 +40,7 @@ void main() {
 #endif
 #ifdef FRONT
   if (uToolPresent) {
-    float d = texture(uOpaqueDepth, uv).r * 2.0 - 1.0;
+    float d = textureLod(uOpaqueDepth, uv, 0.0).r * 2.0 - 1.0;
     float opaqueZ = 2.0 * uClip.x * uClip.y / (uClip.y + uClip.x - d * (uClip.y - uClip.x)) - uFocusZ;
     if (vZ > opaqueZ + 0.004) discard;
   } else if (-vHeight * (vZ + uFocusZ) > 0.004 * (uEye.y - vHeight)) discard; // behind the table by as much

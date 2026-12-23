@@ -96,6 +96,9 @@ void main() {
   vec4 plain = textureLod(uSource, vUv, 0.0);
   outColor = plain;
   vec3 dir = normalize(uForward + uRayX * (vUv.x * 2.0 - 1.0) + uRayY * (vUv.y * 2.0 - 1.0));
+  vec2 plane = uEye.xz - dir.xz * uEye.y / min(dir.y, -0.02);
+  footX = dFdx(plane);
+  footY = dFdy(plane);
   vec3 eye = (uEye - uCenter) / uHorizon;
   float along = dot(eye, dir);
   float room = along * along - dot(eye, eye) + REACH * REACH;

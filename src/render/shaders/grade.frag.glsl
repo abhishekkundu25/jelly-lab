@@ -31,10 +31,10 @@ vec3 encode(vec3 c) {
 }
 
 void main() {
-  vec3 sharp = texture(uSource, vUv * uSourceFrame.xy + uSourceFrame.zw).rgb;
-  vec4 soft = texture(uSoft, vUv);
+  vec3 sharp = textureLod(uSource, vUv * uSourceFrame.xy + uSourceFrame.zw, 0.0).rgb;
+  vec4 soft = textureLod(uSoft, vUv, 0.0);
   vec3 c = mix(sharp, soft.rgb, smoothstep(0.0012, 0.0032, soft.a));
-  c = mix(c, (texture(uBloom, vUv).rgb + texture(uWideBloom, vUv).rgb) * uBloomGain, 0.03);
+  c = mix(c, (textureLod(uBloom, vUv, 0.0).rgb + textureLod(uWideBloom, vUv, 0.0).rgb) * uBloomGain, 0.03);
   vec2 q = (vUv - 0.5) * vec2(min(uAspect, 1.5), 1.0);
   c *= 1.0 - 0.32 * smoothstep(0.1, 0.95, dot(q, q));
   if (uPower > 0.0) {

@@ -5,6 +5,7 @@ import { createHand } from "./app/hand";
 import { createMallet } from "./app/mallet";
 import { createPoke } from "./app/poke";
 import { createSpatula } from "./app/spatula";
+import { memory, Trouble, wantsSimple, wasTooMuch } from "./app/trouble";
 import { createStone } from "./app/stone";
 import { createSwipe } from "./app/swipe";
 import { createFloat } from "./app/float";
@@ -53,7 +54,14 @@ await next("stage");
 // The browser loads it only while the page is idle. That takes a few milliseconds, or more than it is worth.
 await Promise.race([line?.awake, new Promise((done) => setTimeout(done, 30))]);
 const canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
-const stage = createStage(canvas);
+const stage = createStage(canvas, wasTooMuch());
+/** It goes on after the first time, but not with as much to draw. */
+const trouble = new Trouble(stage, canvas, () => {
+  if (governor.quality === "low" || quality !== "auto") stage.spare();
+  governor.watch(Infinity, false, true);
+  applyQuality();
+});
+if (wantsSimple()) stage.spare();
 await next("sound");
 const view = new View(stage.camera, canvas);
 const audio = createAudio();
@@ -62,7 +70,7 @@ await next("jelly");
 await lab.partner.waitForFirst();
 lab.warmUp(FIRST.mould);
 await next("picture");
-stage.warmUp();
+await stage.start();
 await next("pour");
 lab.warmUpPour(FIRST.mould);
 await next("first");
@@ -85,8 +93,8 @@ const gadgets: Record<GadgetId, Gadget> = {
   float: createFloat(bench),
 };
 
-const governor = new Governor();
-const remembered = localStorage.getItem(QUALITY_KEY);
+const governor = new Governor(stage.begin);
+const remembered = memory.get(() => localStorage, QUALITY_KEY);
 let quality: QualityChoice = remembered === "high" || remembered === "medium" || remembered === "low" ? remembered : "auto";
 function applyQuality(): void {
   const chosen = quality === "auto" ? governor.quality : quality;
@@ -143,7 +151,7 @@ const ui = createUi(document.querySelector<HTMLElement>("#ui")!, { flavours: FLA
   },
   onQuality(choice) {
     quality = choice;
-    localStorage.setItem(QUALITY_KEY, choice);
+    memory.set(() => localStorage, QUALITY_KEY, choice);
     applyQuality();
   },
   onReset: startOver,
@@ -256,12 +264,35 @@ function follow(dt: number): void {
 }
 
 let last = performance.now();
+/** Seconds that the page itself was busy in the last frame, and whether it was hidden since. */
+let worked = 0, wasHidden = false;
+document.addEventListener("visibilitychange", () => (wasHidden = true));
+/** How many frames in a row went wrong. It gets over one, but not over a second of them. */
+let wrong = 0;
+const TOO_WRONG = 60;
 let pieceCount = 0;
 /** Nothing moves as long as the loading screen shows how the jelly stands. */
 let opening: "not yet" | "now" | null = "not yet";
 function frame(now: number): void {
+  if (wrong === TOO_WRONG) return trouble.stuck();
   requestAnimationFrame(frame);
-  if (quality === "auto" && governor.watch((now - last) / 1000, thermostat.isOver)) applyQuality();
+  // Everything stands still until there is a GPU again, also the loading screen.
+  if (!stage.isAlive) return void (last = now);
+  const gap = (now - last) / 1000;
+  if (quality === "auto" && governor.watch(gap, thermostat.isOver, !wasHidden && worked < gap / 2)) applyQuality();
+  if (governor.isLost) {
+    governor.isLost = false;
+    stage.spare();
+  }
+  wasHidden = false;
+  wrong++;
+  const start = performance.now();
+  advance(now);
+  worked = (performance.now() - start) / 1000;
+  wrong = 0;
+}
+
+function advance(now: number): void {
   const real = Math.min(LONGEST_FRAME, Math.max(0, (now - last) / 1000));
   last = now;
   const dt = opening ? 0 : real * (slowMotion ? SLOW : 1);
@@ -293,6 +324,8 @@ function frame(now: number): void {
   opening = "now";
   openUp((pressed) => {
     opening = null;
+    trouble.check();
+    void stage.complete();
     // The jelly hops and lands with a wobble, unless somebody has got hold of it.
     if (pressed || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     for (const id of lab.pieces.keys()) lab.push(id, new Vector3(0.5, 14, 0));

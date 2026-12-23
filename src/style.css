@@ -15,3 +15,61 @@ body {
   user-select: none;
   -webkit-user-select: none;
 }
+
+/* When the GPU is gone or nothing goes on. It lies over the loading screen as well. */
+#trouble {
+  position: fixed;
+  z-index: 10;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  box-sizing: border-box;
+  width: min(430px, 100vw - 32px);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  padding: 22px 26px;
+  border-radius: 22px;
+  background: rgb(255 253 249 / 0.96);
+  box-shadow: 0 18px 60px rgb(60 40 20 / 0.28);
+  color: #41352a;
+  font: 16px/1.45 ui-rounded, "SF Pro Rounded", "Segoe UI", Roboto, system-ui, sans-serif;
+  text-align: center;
+}
+#trouble h2 {
+  margin: 0;
+  font-size: 20px;
+}
+#trouble p {
+  margin: 8px 0 0;
+}
+#trouble button {
+  margin-top: 16px;
+  padding: 12px 24px;
+  border: 0;
+  border-radius: 99px;
+  background: #d8355f;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+#trouble details {
+  margin-top: 14px;
+  font-size: 13px;
+}
+#trouble summary {
+  cursor: pointer;
+}
+#trouble pre {
+  overflow: auto;
+  max-height: 180px;
+  margin: 8px 0 0;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgb(80 60 40 / 0.08);
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
