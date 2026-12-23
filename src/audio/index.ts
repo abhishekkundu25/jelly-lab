@@ -1,5 +1,6 @@
 import { Larder } from "./larder";
-import { createSynth, renderLoops, type Synth } from "./synth";
+import { renderLoops, type Loops } from "./loops";
+import { createSynth, type Synth } from "./synth";
 
 export interface Audio {
   /** Sounds that are ready before they are heard, once somebody makes them. Without, each is made on the spot. */
@@ -8,6 +9,8 @@ export interface Audio {
   expectImpact(seconds: number, speed: number, size: number): void;
   /** this sound may come soon for a piece of this size */
   expect(sound: "tear" | "part" | "gulp", size: number): void;
+  /** What sounds without end while something goes on. Without `loops` they are made here, which takes a while. */
+  setLoops(loops?: Loops): void;
   /** call on the first user gesture; safe to call again */
   unlock(): void;
   setMuted(muted: boolean): void;
@@ -45,13 +48,12 @@ export interface Audio {
 }
 
 export function createAudio(): Audio {
-  // The first context of a page blocks it for about a tenth of a second, so it must exist before the first
-  // touch. The browser keeps it suspended until then.
+  // It must exist before the first touch. The browser keeps it suspended until then.
   const ctx = new AudioContext({ latencyHint: "interactive" });
   const volume = new GainNode(ctx, { gain: 1 });
   volume.connect(ctx.destination);
   const larder = new Larder();
-  const synth = createSynth(ctx, volume, renderLoops(), Math.random, larder);
+  const synth = createSynth(ctx, volume, Math.random, larder);
   let unlocked = false;
   let muted = false;
 
@@ -61,6 +63,7 @@ export function createAudio(): Audio {
 
   return {
     larder,
+    setLoops: (loops = renderLoops()) => synth.setLoops(loops),
     expectImpact: (seconds, speed, size) => send((s, t) => s.expectImpact(t + seconds, speed, size)),
     expect: (name, size) => send(() => larder.expect({ name, amount: size, size: 0 })),
     unlock() {

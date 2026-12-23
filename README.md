@@ -59,6 +59,8 @@ The settings have a Graphics choice. Auto starts at High and steps down when the
 | `npm run build` | Checks types and builds to `dist/` |
 | `npm run build:site` | Builds what GitHub Pages serves. A push to `main` publishes it. |
 | `npm run play -- all` | Plays every tool in headless Chrome and writes contact sheets and frame times (needs `npm run dev`) |
+| `node scripts/loading.mjs` | Draws the pictures of the loading screen again, after a change to the first jelly, the table or the light |
+| `node scripts/press.mjs` | Tests that the bear can be grabbed while the loading screen fades (needs `npm run dev`) |
 
 `npm run play` expects the dev server on port 5170: `npm run dev -- --port 5170`.
 

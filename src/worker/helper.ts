@@ -1,5 +1,6 @@
 import { makeSound } from "../audio/larder.ts";
-import type { BodyShape, BodyState, CutPlane, CutResult, DeformedSurface } from "../core/types.ts";
+import { renderLoops } from "../audio/loops.ts";
+import type { BodyShape, BodyState, CutPlane, CutResult, DeformedSurface, MouldId } from "../core/types.ts";
 import { createMould, cutBody, deformSurface } from "../geometry/index.ts";
 import { derive } from "../physics/derive.ts";
 import { createPhysics, SUBSTEP } from "../physics/index.ts";
@@ -24,7 +25,9 @@ export class Helper {
   private readonly cuts = new Map<ShapeKey, Of<"cut">>();
   private readonly urgent: Of<"sound">[] = [];
   /** Moulds and sounds that nobody waits for. */
-  private readonly rest: (Of<"mould"> | Of<"sound">)[] = [];
+  private readonly rest: (Of<"mould"> | Of<"sound"> | Of<"loops">)[] = [];
+  /** Moulds that the page has. */
+  private readonly given = new Set<MouldId>();
   private lastKey = 0;
   private course = 0;
   /** Steps of the course that are worked out. */
@@ -77,6 +80,7 @@ export class Helper {
         this.cuts.set(order.key, order);
         return;
       case "mould":
+      case "loops":
         this.rest.push(order);
         return;
       case "sound":
@@ -103,6 +107,7 @@ export class Helper {
     else if (this.rest.length > 0) {
       const order = this.rest.shift()!;
       if (order.kind === "mould") this.mould(order);
+      else if (order.kind === "loops") this.loops();
       else this.sound(order);
     }
     return this.cuts.size + this.urgent.length + this.counts.length + this.rest.length > 0;
@@ -111,6 +116,11 @@ export class Helper {
   private sound({ recipe }: Of<"sound">): void {
     const samples = makeSound(recipe, this.random);
     this.post({ kind: "sound", recipe, samples }, [samples.buffer]);
+  }
+
+  private loops(): void {
+    const loops = renderLoops(this.random);
+    this.post({ kind: "loops", loops }, Object.values(loops).map((samples) => samples.buffer));
   }
 
   private follow({ course, bodies, gravity, material, moment, cut, counts }: Of<"follow">): void {
@@ -162,6 +172,8 @@ export class Helper {
   }
 
   private mould({ mould }: Of<"mould">): void {
+    if (this.given.has(mould)) return;
+    this.given.add(mould);
     const shape = createMould(mould);
     this.post({ kind: "mould", mould, shape, key: this.add(shape), derived: derive(shape) }, []);
   }

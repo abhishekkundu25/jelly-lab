@@ -68,6 +68,8 @@ export interface Look {
 
 export interface Stage {
   readonly camera: THREE.PerspectiveCamera;
+  /** Call it once before the first picture, or that stalls. The browser compiles shaders from `createStage` on, so the later the shorter. */
+  warmUp(): void;
   resize(width: number, height: number, pixelRatio: number): void;
   addBody(id: number, shape: BodyShape, surface: DeformedSurface, look: Look): void;
   /** surface buffers changed; upload them */
@@ -766,8 +768,11 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     develop(area);
   }
 
-  /** Draws everything once, very small, because the first use of a shader stalls while it compiles. */
-  function warmUp(): void {
+  /** Draws everything once, very small. */
+  function drawAll(): void {
+    // Without the liquid of the game. Its first picture leaves out numbers of the blocks that three.js must have seen once.
+    const given = liquids;
+    liquids = null;
     hole.visual = { center: [0, 1, 0], radius: 0.3, feeding: 1 };
     stone.visual = { position: [0, 1, 1], turn: 0, power: 1 };
     grinder = { position: [0, 0, 0], turn: 0, load: 0, presence: 1 };
@@ -784,13 +789,32 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     pool.show(null);
     focus = null;
     toolsMoved = true;
+    liquids = given;
+  }
+
+  /** The first use of a shader waits until it is compiled. So all are sent off before anything is drawn. */
+  function sendShaders(): void {
+    const { render } = renderer;
+    renderer.render = (scene, camera) => {
+      const { overrideMaterial } = scene as THREE.Scene, own = new Map<THREE.Mesh, THREE.Mesh["material"]>();
+      if (overrideMaterial) (scene as THREE.Scene).traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.material) own.set(mesh, mesh.material), (mesh.material = overrideMaterial);
+      });
+      renderer.compile(scene, camera);
+      for (const [mesh, material] of own) mesh.material = material;
+    };
+    drawAll();
+    renderer.render = render;
+    renderer.getContext().flush();
   }
 
   setQuality("high");
-  warmUp();
+  sendShaders();
 
   return {
     camera,
+    warmUp: drawAll,
     resize,
     addBody(id, shape, deformed, { flavour, filling, mould, clear }) {
       removeBody(id);

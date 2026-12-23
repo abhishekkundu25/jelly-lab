@@ -4,6 +4,7 @@ import { createUi, type ToolId, type UiHandlers } from "../src/ui";
 
 const query = new URLSearchParams(location.search);
 const audio = createAudio();
+audio.setLoops();
 const blob = document.querySelector<HTMLElement>("#blob")!;
 const log = document.querySelector<HTMLElement>("#log")!;
 const calls: string[] = [];

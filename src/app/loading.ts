@@ -1,11 +1,13 @@
-import type { PerspectiveCamera } from "three";
-import { Vector3 } from "three";
-
-/** The mould in index.html that fills while the page loads, or nothing on a page without it. */
+/** The bear in index.html that fills while the page loads. A page without it has nothing here. */
 interface Loading {
   readonly root: HTMLElement;
-  readonly rest: { readonly left: number; readonly top: number; readonly scale: number };
-  step(fill: number, text?: string): void;
+  /** How full it is, 0 to 1. */
+  full(): number;
+  /** Lets it rise so far in so many milliseconds. If that is not called again by then, it goes on more and more slowly. */
+  rise(goal: number, time: number): void;
+  /** Stops waiting for files. */
+  arrive(): void;
+  /** Stops waiting for errors. */
   stop(): void;
 }
 declare global {
@@ -14,69 +16,77 @@ declare global {
   }
 }
 
-/** Size of the drawing of the mould, as in index.html. */
-const WIDTH = 530, HEIGHT = 428;
-/** Seconds in which the drawing turns into the jelly. */
-const LENGTH = 0.45;
+/** What the page does before anybody can play, in this order, and how many milliseconds that takes on a fast computer. */
+const PARTS = { stage: 120, sound: 20, jelly: 60, picture: 35, pour: 45, first: 15 };
+type Part = keyof typeof PARTS;
+/** The last part fills only so much of what is left, because a full bear says that the game is ready. */
+const ALMOST = 0.85;
+/** Milliseconds in which the rest fills up, and in which the pictures fade, once the game can be played. */
+const REST = 130, FADE = 120;
 
-const smooth = (from: number, to: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
-  return t * t * (3 - 2 * t);
-};
-const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
+const names = Object.keys(PARTS) as Part[];
+let current = -1;
+let began = 0;
 
-/** Fills the mould to the top. Resolves when the browser has seen it, since the start of the app blocks the page. */
-export function fillUp(): Promise<void> {
-  if (!window.loading) return Promise.resolve();
-  window.loading.step(1, "Setting");
-  return new Promise((done) => {
+/** Lets the browser show what has changed. Without that, nothing moves while the page is busy. */
+const breathe = (): Promise<void> =>
+  new Promise((done) => {
     // A hidden tab has no frames.
-    setTimeout(done, 100);
-    requestAnimationFrame(() => setTimeout(done));
+    if (document.hidden) setTimeout(done);
+    else requestAnimationFrame(() => setTimeout(done));
   });
+
+/**
+ * Call it before each part. The bear rises by the share that the part has in what is left to do. How fast the computer
+ * is shows in the parts that are done, so a slow one has a slow bear, and not one that waits at the end of each part.
+ */
+export async function next(part: Part): Promise<void> {
+  const { loading } = window;
+  if (!loading) return;
+  const now = performance.now();
+  if (current < 0) {
+    loading.arrive();
+    began = now;
+  }
+  current = names.indexOf(part);
+  const sum = (list: Part[]) => list.reduce((all, name) => all + PARTS[name], 0);
+  const done = sum(names.slice(0, current)), pace = done > 0 ? (now - began) / done : 1;
+  const from = loading.full(), share = PARTS[part] / sum(names.slice(current));
+  loading.rise(from + ALMOST * (1 - from) * share, pace * PARTS[part]);
+  await breathe();
 }
 
 /**
- * Turns the drawn jelly into the real one: moves it to where that is on the screen, and fades. Returns what to call
- * after each frame, with the points on the skin of the real jelly. That returns false when it is over.
+ * Call it when the game can be played and has drawn its first picture, which looks like the full bear. Fills it, and
+ * takes the pictures away. Calls `done` at the end, or as soon as something is pressed, with whether that was so.
  */
-export function openUp(camera: PerspectiveCamera, canvas: HTMLCanvasElement): (dt: number, skin: Float32Array) => boolean {
+export function openUp(done: (pressed: boolean) => void): void {
   const { loading } = window;
-  if (!loading) return () => false;
+  if (!loading) return done(false);
+  const { root } = loading;
   loading.stop();
-  const { root, rest } = loading;
-  const find = (name: string) => root.querySelector<HTMLElement>(name)!;
-  const place = find(".place"), mould = find(".mould"), stone = find(".stone"), shade = find(".shade"), label = find("p");
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const point = new Vector3();
-  let time = 0;
-  label.style.opacity = "0";
-  return (dt, skin) => {
-    time += dt;
-    const t = time / LENGTH;
-    if (t >= 1) {
+  loading.rise(1, REST);
+  const presses = ["pointerdown", "keydown"] as const;
+  let playing = false;
+  const play = (pressed: boolean) => {
+    if (playing) return;
+    playing = true;
+    for (const type of presses) removeEventListener(type, press, true);
+    done(pressed);
+  };
+  const fade = () => {
+    clearTimeout(filling);
+    root.animate({ opacity: [1, 0] }, { duration: FADE, fill: "forwards" });
+    setTimeout(() => {
       root.remove();
       delete window.loading;
-      return false;
-    }
-    const fade = 1 - smooth(0, 0.5, t);
-    stone.style.opacity = shade.style.opacity = `${fade}`;
-    mould.style.opacity = `${1 - smooth(0.2, 0.85, t)}`;
-    if (still || skin.length === 0) return true;
-    const page = canvas.getBoundingClientRect();
-    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-    for (let i = 0; i < skin.length; i += 12) {
-      point.set(skin[i]!, skin[i + 1]!, skin[i + 2]!).project(camera);
-      const x = page.left + ((point.x + 1) / 2) * page.width, y = page.bottom - ((point.y + 1) / 2) * page.height;
-      left = Math.min(left, x);
-      right = Math.max(right, x);
-      top = Math.min(top, y);
-      bottom = Math.max(bottom, y);
-    }
-    const near = smooth(0, 0.25, t);
-    const x = mix(rest.left, left, near), y = mix(rest.top, top, near);
-    const wide = mix(rest.scale, (right - left) / WIDTH, near), high = mix(rest.scale, (bottom - top) / HEIGHT, near);
-    place.style.transform = `translate(${x}px, ${y}px) scale(${wide}, ${high})`;
-    return true;
+      play(false);
+    }, FADE);
   };
+  const filling = setTimeout(fade, REST);
+  const press = () => {
+    if (window.loading && loading.full() < 1) fade();
+    play(true);
+  };
+  for (const type of presses) addEventListener(type, press, true);
 }

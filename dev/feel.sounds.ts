@@ -1,6 +1,7 @@
 // Renders every sound offline and shows its waveform, log-frequency spectrogram and loudness numbers.
 // ?only=impact,smash limits the set. window.done is true once finished, window.report holds the numbers.
-import { createSynth, renderLoops, type Synth } from "../src/audio/synth";
+import { renderLoops } from "../src/audio/loops";
+import { createSynth, type Synth } from "../src/audio/synth";
 
 const RATE = 48000;
 const FFT = 2048;
@@ -236,7 +237,8 @@ for (const [name, scene] of Object.entries(scenes)) {
   if (only && !only.some((part) => name.startsWith(part))) continue;
   const ctx = new OfflineAudioContext(2, RATE * scene.seconds, RATE);
   const started = performance.now();
-  const synth = createSynth(ctx, ctx.destination, loops);
+  const synth = createSynth(ctx, ctx.destination);
+  synth.setLoops(loops);
   const built = performance.now();
   scene.play(synth);
   const scripted = performance.now();

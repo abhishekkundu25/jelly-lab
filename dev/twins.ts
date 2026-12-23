@@ -56,6 +56,7 @@ class Side {
     this.label = section.querySelector(".label")!;
     this.echo = section.querySelector(".echo")!;
     this.stage = createStage(this.canvas);
+    this.stage.warmUp();
     this.stage.setQuality("medium");
     this.view = new View(this.stage.camera, this.canvas);
     const fit = () => this.stage.resize(this.canvas.clientWidth, this.canvas.clientHeight, devicePixelRatio);

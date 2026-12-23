@@ -1,5 +1,7 @@
 import type { Larder } from "../audio/larder.ts";
+import type { Loops } from "../audio/loops.ts";
 import type { BodyShape, BodyState, CutPlane, CutResult, DeformedSurface, ImpactEvent, MouldId } from "../core/types.ts";
+import { FIRST } from "../core/first.ts";
 import { cutBody, rememberMould } from "../geometry/index.ts";
 import { remember } from "../physics/derive.ts";
 import type { Foreseen, Movable } from "../physics/index.ts";
@@ -11,11 +13,15 @@ const AHEAD = 3;
 /** After this many steps in a row that came too late, the worker gets a pause of so many steps. */
 const MOST_LATE = 4;
 const PAUSE = 60;
+/** Milliseconds to wait for the first jelly. */
+const PATIENCE = 1000;
 
 /** A line to a helper on another thread. */
 export interface Line {
   send(order: Order, transfer: ArrayBuffer[]): void;
   onReport: ((report: Report) => void) | null;
+  /** Settles when the helper has been loaded. It then makes the first jelly without being asked. */
+  readonly awake?: Promise<void>;
 }
 
 /** Starts the worker. Returns null where there are none, and then the page does everything itself. */
@@ -23,8 +29,16 @@ export function openLine(): Line | null {
   if (typeof Worker === "undefined") return null;
   try {
     const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-    const line: Line = { send: (order, transfer) => worker.postMessage(order, transfer), onReport: null };
-    worker.onmessage = ({ data }: MessageEvent<Report>) => line.onReport?.(data);
+    let wake = (): void => {};
+    const awake = new Promise<void>((done) => (wake = done));
+    const line: Line = { send: (order, transfer) => worker.postMessage(order, transfer), onReport: null, awake };
+    const early: Report[] = [];
+    // The first jelly can be here before anybody listens.
+    worker.onmessage = ({ data }: MessageEvent<Report>) => {
+      if (data.kind === "awake") return wake();
+      early.push(data);
+      if (line.onReport) for (const report of early.splice(0)) line.onReport(report);
+    };
     return line;
   } catch {
     return null;
@@ -58,7 +72,11 @@ export class Partner {
   onImpacts: ((impacts: readonly ImpactEvent[], steps: number) => void) | null = null;
   /** What became of steps and cuts: taken from the worker, ordered but not there in time, or never ordered. */
   readonly tally = { step: 0, lateStep: 0, ownStep: 0, cut: 0, lateCut: 0, ownCut: 0 };
+  private awake = false;
+  private hasFirst = false;
+  private onFirst = (): void => {};
   private larder: Larder | null = null;
+  private takeLoops: ((loops: Loops) => void) | null = null;
   private readonly keys = new WeakMap<BodyShape, ShapeKey>();
   private readonly gone = new FinalizationRegistry<ShapeKey>((key) => this.send({ kind: "forget", key }));
   private lastKey = 0;
@@ -96,7 +114,17 @@ export class Partner {
     this.line = line;
     if (!line) return;
     line.onReport = (report) => this.receive(report);
+    void line.awake?.then(() => (this.awake = true));
     world.foresee = (count) => this.foresee(count);
+  }
+
+  /** Waits for the first jelly, unless the page is faster on its own because the worker has not even been loaded. */
+  async waitForFirst(): Promise<void> {
+    if (!this.awake || this.hasFirst) return;
+    await new Promise<void>((done) => {
+      this.onFirst = done;
+      setTimeout(done, PATIENCE);
+    });
   }
 
   /** Whether there is a worker. */
@@ -107,6 +135,13 @@ export class Partner {
   /** Has the moulds made before anybody picks them. */
   prepareMoulds(moulds: readonly MouldId[]): void {
     for (const mould of moulds) this.send({ kind: "mould", mould });
+  }
+
+  /** Makes the sounds that never end. Returns false when there is nobody to do it. */
+  makeLoops(use: (loops: Loops) => void): boolean {
+    this.takeLoops = use;
+    this.send({ kind: "loops" });
+    return this.helps;
   }
 
   /** Makes the sounds for a larder. */
@@ -277,9 +312,16 @@ export class Partner {
         this.meet(report.shape, report.key);
         remember(report.shape, report.derived);
         rememberMould(report.mould, report.shape);
+        if (report.mould === FIRST.mould) {
+          this.hasFirst = true;
+          this.onFirst();
+        }
         return;
       case "sound":
         this.larder?.put(report.recipe, report.samples);
+        return;
+      case "loops":
+        this.takeLoops?.(report.loops);
         return;
     }
   }

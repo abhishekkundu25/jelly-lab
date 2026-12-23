@@ -12,16 +12,18 @@ import type { Gadget } from "./app/gadget";
 import { Governor } from "./app/governor";
 import { createGrinder } from "./app/grinder";
 import { createHole } from "./app/hole";
-import { fillUp, openUp } from "./app/loading";
+import { next, openUp } from "./app/loading";
 import type { Bench, Pointer, Tool } from "./app/tool";
 import { View } from "./app/view";
 import { createAudio } from "./audio";
+import { FIRST } from "./core/first";
 import { GRINDER } from "./core/grinder";
 import type { MouldId } from "./core/types";
 import { Thermostat } from "./liquid/thermostat";
 import { createStage, FLAVOURS, LIQUIDS, type Flavour, type Quality } from "./render";
 import { createTrail } from "./ui/trail";
 import { createUi, type GadgetId, type QualityChoice, type ToolId } from "./ui";
+import { openLine } from "./worker/partner";
 
 const MOULDS: readonly { id: MouldId; name: string }[] = [
   { id: "wedge", name: "Fruit slice" },
@@ -44,13 +46,26 @@ const LONGEST_FRAME = 1 / 30;
 const MOST_PIECES: Record<Quality, number> = { high: 36, medium: 28, low: 18 };
 const QUALITY_KEY = "jelly-lab.quality";
 
-await fillUp();
+/** The helper makes the first jelly while the page is busy with the parts that only it can do. */
+const line = openLine();
 
+await next("stage");
+// The browser loads it only while the page is idle. That takes a few milliseconds, or more than it is worth.
+await Promise.race([line?.awake, new Promise((done) => setTimeout(done, 30))]);
 const canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
 const stage = createStage(canvas);
+await next("sound");
 const view = new View(stage.camera, canvas);
 const audio = createAudio();
-const lab = new Lab(stage, audio, view);
+const lab = new Lab(stage, audio, view, line);
+await next("jelly");
+await lab.partner.waitForFirst();
+lab.warmUp(FIRST.mould);
+await next("picture");
+stage.warmUp();
+await next("pour");
+lab.warmUpPour(FIRST.mould);
+await next("first");
 const thermostat = (lab.liquids.thermostat = new Thermostat(matchMedia("(pointer: coarse)").matches));
 if (new URLSearchParams(location.search).has("liquid")) void import("./app/gauge").then(({ showGauge }) => showGauge(thermostat));
 const bench: Bench = { lab, view, stage, audio };
@@ -80,8 +95,8 @@ function applyQuality(): void {
 }
 
 let toolId: ToolId = "hand";
-let mould: MouldId = "pudding";
-let flavour: Flavour = FLAVOURS[0]!;
+let mould: MouldId = FIRST.mould;
+let flavour: Flavour = FLAVOURS.find(({ id }) => id === FIRST.flavour)!;
 let slowMotion = false;
 
 const dampingFor = (wobble: number) => 0.7 * (1 - wobble) ** 1.5;
@@ -242,14 +257,15 @@ function follow(dt: number): void {
 
 let last = performance.now();
 let pieceCount = 0;
-let opening: ReturnType<typeof openUp> | null = openUp(stage.camera, canvas);
+/** Nothing moves as long as the loading screen shows how the jelly stands. */
+let opening: "not yet" | "now" | null = "not yet";
 function frame(now: number): void {
   requestAnimationFrame(frame);
   if (quality === "auto" && governor.watch((now - last) / 1000, thermostat.isOver)) applyQuality();
   const real = Math.min(LONGEST_FRAME, Math.max(0, (now - last) / 1000));
   last = now;
-  const dt = real * (slowMotion ? SLOW : 1);
-  if (pointers.size === 0) follow(real);
+  const dt = opening ? 0 : real * (slowMotion ? SLOW : 1);
+  if (pointers.size === 0 && !opening) follow(real);
   view.update(real);
   const tool = tools[toolId];
   lab.begin();
@@ -273,15 +289,18 @@ function frame(now: number): void {
   trail(tool.marks);
   canvas.style.cursor = tool.cursor ?? (tool.visual.type === "none" && toolId !== "time" ? (working === null ? "grab" : "grabbing") : "none");
   stage.render(dt);
-  if (opening) {
-    const [jelly] = lab.pieces.values();
-    if (!opening(real, jelly?.surface.position ?? new Float32Array())) opening = null;
-  }
+  if (opening !== "not yet") return;
+  opening = "now";
+  openUp((pressed) => {
+    opening = null;
+    // The jelly hops and lands with a wobble, unless somebody has got hold of it.
+    if (pressed || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    for (const id of lab.pieces.keys()) lab.push(id, new Vector3(0.5, 14, 0));
+  });
 }
 
-// The first jelly stands where the loading screen has drawn it, hops, and lands with a wobble.
+// It stands where the loading screen shows it, see dev/loading.ts.
 lab.reset(mould, flavour, 0.01);
-if (!matchMedia("(prefers-reduced-motion: reduce)").matches) for (const id of lab.pieces.keys()) lab.push(id, new Vector3(0.5, 14, 0));
 showHint();
 requestAnimationFrame(frame);
 
