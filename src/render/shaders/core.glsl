@@ -31,6 +31,9 @@ const float KERNEL_DEPTH = 0.138;
 
 float cornerAt(int i) { return float((uShares[i >> 4][(i >> 2) & 3] >> uint((i & 3) << 3)) & 255u); }
 
+// Direct3D copies a function to each place that calls it, and compiling every copy takes long. Whatever is needed for several
+// points is therefore called in a loop, from one place.
+
 // Above 0 in air, below in liquid. Near the surface it is the distance from there.
 float airAt(int core, vec3 rest) {
   mat4 air = AIR(core);
@@ -41,21 +44,27 @@ float airAt(int core, vec3 rest) {
   ivec3 size = ivec3(air[2].w, air[3].xy);
   vec3 p = clamp(rest * air[1].w + air[2].xyz, vec3(0.0), vec3(size) - 1.001), f = fract(p);
   ivec3 at = ivec3(p);
-  int i = int(air[0].w) + at.x + size.x * (at.y + size.y * at.z), up = size.x, in2 = size.x * size.y;
-  vec4 near = vec4(cornerAt(i), cornerAt(i + up), cornerAt(i + in2), cornerAt(i + in2 + up));
-  vec4 far = vec4(cornerAt(i + 1), cornerAt(i + up + 1), cornerAt(i + in2 + 1), cornerAt(i + in2 + up + 1));
-  vec4 row = mix(near, far, f.x);
-  return KERNEL_DEPTH * (0.5 - mix(mix(row.x, row.y, f.y), mix(row.z, row.w, f.y), f.z) / 255.0);
+  int first = int(air[0].w) + at.x + size.x * (at.y + size.y * at.z);
+  float share = 0.0;
+  for (int i = 0; i < 8; i++) {
+    ivec3 corner = ivec3(i & 1, (i >> 1) & 1, i >> 2);
+    vec3 part = mix(1.0 - f, f, vec3(corner));
+    share += part.x * part.y * part.z * cornerAt(first + corner.x + size.x * (corner.y + size.y * corner.z));
+  }
+  return KERNEL_DEPTH * (0.5 - share / 255.0);
 }
+
+// One of four corners of a cube that are equally far from each other.
+vec3 tipOf(int i) { return vec3(i == 0 || i == 3 ? 1.0 : -1.0, i == 2 || i == 3 ? 1.0 : -1.0, i == 1 || i == 3 ? 1.0 : -1.0); }
 
 // Out of the liquid, in the world.
 vec3 airNormal(int core, vec3 rest) {
   mat4 air = AIR(core);
-  vec3 g;
+  vec3 g = vec3(1e-6);
   if (air[0].w < 0.0) g = LEVEL(core).xyz - 2.0 * (air[0].xyz * rest + air[1].xyz * rest.yzx + air[1].zxy * rest.zxy);
-  else {
-    vec2 e = vec2(0.9, -0.9) / air[1].w;
-    g = e.xyy * airAt(core, rest + e.xyy) + e.yyx * airAt(core, rest + e.yyx) + e.yxy * airAt(core, rest + e.yxy) + e.xxx * airAt(core, rest + e.xxx) + 1e-6;
+  else for (int i = 0; i < 4; i++) {
+    vec3 e = 0.9 / air[1].w * tipOf(i);
+    g += e * airAt(core, rest + e);
   }
   return normalize(g * TO_REST(core));
 }
@@ -72,18 +81,26 @@ vec2 crossings(int core, vec3 a, vec3 dir, float room, float over) {
     return vec2(steep > 1e-5 ? 2.0 * abs(over) / steep : NEVER, again > 0.0 ? again : NEVER);
   }
   vec2 found = vec2(NEVER);
-  float before = over, last = 0.0;
-  for (int i = 1; i <= 12; i++) {
-    float t = room * float(i) / 12.0, here = airAt(core, a + dir * t);
-    if (here > 0.0 != before > 0.0) {
-      // Straight between the two, and once more from there.
-      float low = last, high = t, middle = mix(last, t, before / (before - here)), value = airAt(core, a + dir * middle);
+  float low = 0.0, before = over, high = 0.0, here = 0.0, middle = 0.0;
+  // Twelve steps, and after one that has crossed the surface another look where a straight line between its ends would.
+  bool closer = false;
+  int i = 1;
+  for (int n = 0; n < 14 && i <= 12; n++) {
+    float t = closer ? middle : room * float(i) / 12.0, value = airAt(core, a + dir * t);
+    if (closer) {
       float place = value > 0.0 == before > 0.0 ? mix(middle, high, value / (value - here)) : mix(low, middle, before / (before - value));
-      if (found.x == NEVER) found.x = place;
-      else return vec2(found.x, place);
+      if (found.x != NEVER) return vec2(found.x, place);
+      found.x = place;
+    } else {
+      high = t;
+      here = value;
+      middle = mix(low, high, before / (before - here));
     }
+    closer = !closer && here > 0.0 != before > 0.0;
+    if (closer) continue;
     before = here;
-    last = t;
+    low = high;
+    i++;
   }
   return found;
 }
@@ -137,8 +154,11 @@ Pocket meetCore(int core, vec3 a, vec3 b, float len) {
 
 // Outward, in the world.
 vec3 coreNormal(int core, vec3 rest) {
-  const vec2 e = vec2(0.01, -0.01);
-  vec3 g = e.xyy * coreAt(core, rest + e.xyy) + e.yyx * coreAt(core, rest + e.yyx) + e.yxy * coreAt(core, rest + e.yxy) + e.xxx * coreAt(core, rest + e.xxx);
+  vec3 g = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    vec3 e = 0.01 * tipOf(i);
+    g += e * coreAt(core, rest + e);
+  }
   return normalize(g * TO_REST(core));
 }
 

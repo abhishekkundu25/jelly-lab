@@ -60,7 +60,11 @@ export class Room {
     anisotropy: 8,
   });
 
-  constructor(private readonly renderer: THREE.WebGLRenderer) {}
+  /** With less than all of the size its details are soft, for a computer without a GPU. */
+  constructor(private readonly renderer: THREE.WebGLRenderer, size = 1) {
+    this.cube.setSize(1024 * size, 1024 * size);
+    this.stone.setSize(2048 * size, 2048 * size);
+  }
 
   bake(): void {
     const { renderer, stone } = this, { width, height } = stone;

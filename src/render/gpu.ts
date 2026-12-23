@@ -9,7 +9,7 @@ export interface Strength {
 }
 
 /** Without a GPU, or as good as that. */
-const NONE: Strength = { begin: "low", mostPixels: 3e5 };
+export const NONE: Strength = { begin: "low", mostPixels: 3e5 };
 /** Built into a processor, or old. */
 const WEAK: Strength = { begin: "low", mostPixels: 1.4e6 };
 const UNKNOWN: Strength = { begin: "medium", mostPixels: 4.2e6 };

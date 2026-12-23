@@ -8,7 +8,7 @@ import { thicknessOf } from "../liquid/kinds";
 import { Puddle } from "../liquid/puddle";
 import { Skin } from "./skin";
 import { LIQUIDS, MEDIA, juiceIndex, mediumIndex, type Flavour } from "./flavours";
-import { nameOf, strengthAfter, strengthOf } from "./gpu";
+import { NONE, nameOf, strengthAfter, strengthOf } from "./gpu";
 import { Hole, type HoleVisual } from "./hole";
 import type { GrinderVisual } from "./grinder";
 import { Herd } from "./herd";
@@ -201,10 +201,12 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   const aboveTable = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.001);
   renderer.clippingPlanes = [aboveTable];
   const camera = new THREE.PerspectiveCamera(VERTICAL_FOV, 1, 0.2, 60);
+  const gpu = nameOf(renderer.getContext());
+  let strength = strengthOf(gpu), mostPixels = strength.mostPixels;
+  const room = new Room(renderer, strength === NONE ? 0.5 : 1);
   camera.position.set(0, 2.75, 6.5);
   camera.lookAt(0, 0.55, 0);
 
-  const room = new Room(renderer);
   const cores = new Cores();
   const liquidMedia = LIQUIDS.map(mediumIndex);
   const pool = new Pool(renderer, liquidMedia);
@@ -387,8 +389,6 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   let pending = SETTLING;
   let wasAnimated = false;
 
-  const gpu = nameOf(renderer.getContext());
-  let strength = strengthOf(gpu), mostPixels = strength.mostPixels;
   let detail = DETAIL.high;
   let layersInUse: readonly Layer[] = layers;
   let bloomInUse: readonly THREE.WebGLRenderTarget[] = bloom;
