@@ -92,14 +92,16 @@ impl Near {
     pub unsafe fn nearest(&self, lists: &Lists, at: [f32; 3]) -> usize {
         unsafe {
             let (mut best, mut least) = (0, f32::INFINITY);
-            for wide in [2, 4] {
+            for wide in [2, 4, 6] {
                 self.all(lists, at, wide, |j, far| {
                     if far < least {
                         (best, least) = (j, far);
                     }
                     true
                 });
-                if least < f32::INFINITY {
+                // The cells come again and again, so what is in them can be far away, and of another liquid.
+                let sure = 0.5 * wide as f32 * self.size;
+                if least < sure * sure {
                     break;
                 }
             }
