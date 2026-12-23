@@ -1,5 +1,6 @@
+import { FIRST } from "../core/first.ts";
 import { Helper } from "./helper.ts";
-import type { Order } from "./messages.ts";
+import type { Order, Report } from "./messages.ts";
 
 const page = globalThis as unknown as {
   postMessage(message: unknown, transfer: ArrayBuffer[]): void;
@@ -20,4 +21,8 @@ page.onmessage = ({ data }) => {
   busy = true;
   port2.postMessage(null);
 };
+page.postMessage({ kind: "awake" } satisfies Report, []);
+// The page waits for this one. An order for it would only come when the page is idle, at least in Chrome.
+helper.take({ kind: "mould", mould: FIRST.mould });
+helper.work();
 helper.warmUp();

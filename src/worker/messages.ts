@@ -1,4 +1,5 @@
 import type { Recipe } from "../audio/larder.ts";
+import type { Loops } from "../audio/loops.ts";
 import type { Samples } from "../audio/sounds.ts";
 import type { BodyShape, CutPlane, CutResult, ImpactEvent, MouldId } from "../core/types.ts";
 import type { Derived } from "../physics/derive.ts";
@@ -31,7 +32,8 @@ export type Order =
   | { readonly kind: "cut"; readonly job: number; readonly key: ShapeKey; readonly position: Float32Array; readonly plane: CutPlane }
   | { readonly kind: "mould"; readonly mould: MouldId }
   /** An urgent sound will be heard within a few frames. */
-  | { readonly kind: "sound"; readonly recipe: Recipe; readonly urgent: boolean };
+  | { readonly kind: "sound"; readonly recipe: Recipe; readonly urgent: boolean }
+  | { readonly kind: "loops" };
 
 export interface StepReport extends Moment {
   readonly kind: "step";
@@ -57,4 +59,7 @@ export type Report =
       readonly derived: readonly Derived[];
     }
   | { readonly kind: "mould"; readonly mould: MouldId; readonly shape: BodyShape; readonly key: ShapeKey; readonly derived: Derived }
-  | { readonly kind: "sound"; readonly recipe: Recipe; readonly samples: Samples };
+  | { readonly kind: "sound"; readonly recipe: Recipe; readonly samples: Samples }
+  | { readonly kind: "loops"; readonly loops: Loops }
+  /** It has been loaded and begins with the first jelly. */
+  | { readonly kind: "awake" };

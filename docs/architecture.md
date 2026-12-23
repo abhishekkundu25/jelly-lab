@@ -54,6 +54,17 @@ A ray through jelly needs the mean colour along its way. The colours lie in eigh
 
 How thick each liquid is stands in `kinds.ts`. Physics uses the lattice of the solid jelly, in which the cells with liquid are softer (`Lattice.liquid`). The timeline keeps a snapshot of all liquid with its frames.
 
+## Loading
+
+While the page loads, a bear of glass stands on the table and fills with the first jelly. `index.html` draws it from four pictures that the renderer has made: the table, the glass bear, the jelly bear and the light that falls through it. They lie exactly where the renderer draws the same things, in a window of any shape, so the change to the real jelly cannot be seen.
+
+`node scripts/loading.mjs` makes the pictures again and writes them into `index.html`, with the heights of the liquid in each part of the bear. Run it when the first jelly (`src/core/first.ts`), its mould, the table, the light, the look of jelly or the camera at the start have changed. If the mould has changed, change the ellipsoids in `dev/loading.ts` too. The pictures add about 52 kB to the compressed page.
+
+- **Motion.** The start of the app blocks the main thread for up to a tenth of a second at a time, and longer on a phone. So everything that moves is an animation of a transform or an opacity that is known in advance, and the browser goes on with it alone. The number is a list of all numbers that moves behind a window.
+- **Truth.** `vite.config.ts` writes the sizes of the files into the page, and from the files that are here the page knows how long the rest takes. After that `src/main.ts` calls `next` before each part of the start, and `src/app/loading.ts` weighs the parts by what they cost. The bear gets to the top only when the game takes input and has drawn its first picture. If you add work to the start, measure it and give it a weight.
+- **Order.** The browser compiles all shaders at once while the page does other things, so `createStage` sends them off and `stage.warmUp` comes late. The worker makes the first jelly and the endless sounds. Loading a silent file starts the audio of the browser before the page asks for it.
+- **The change.** The jelly stands still until the pictures are gone, or until somebody presses something. `node scripts/press.mjs` tests that a press in that moment holds the jelly.
+
 ## Time
 
 `src/app/timeline.ts` keeps node positions 30 times per second, up to 45 seconds or 96 MB, whichever comes first. Frames in which nothing moved are left out. Rewinding interpolates between frames and does not step the physics.

@@ -109,6 +109,7 @@ test("the hidden pour while the game loads leaves nothing behind", () => {
     get: (_, name) => (name === "addBody" ? (id: number) => shown.add(id) : name === "removeBody" ? (id: number) => shown.delete(id) : name === "setLiquids" ? (all: unknown) => (liquids = all) : nothing),
   }) as never;
   const lab = new Lab(stage, new Proxy({}, { get: () => nothing }) as never, {} as never);
+  lab.warmUpPour("bear");
   expect(shown.size).toBe(0);
   expect(liquids).toBe(lab.liquids);
   expect(lab.liquids.volume).toBe(0);

@@ -1,9 +1,12 @@
 import { clamp, type Random } from "./dsp";
 import { Larder, makeSound, RATE, type EventName, type Recipe } from "./larder";
-import { growlLoop, motorLoop, rumbleLoop, shimmerLoop, sliceLoop, squishLoop, wobbleLoop, type Samples } from "./sounds";
+import type { Loops } from "./loops";
+import type { Samples } from "./sounds";
 
 /** Every call takes the context time at which it should be heard, so that a test can script a scene. */
 export interface Synth {
+  /** Gives it the sounds that never end. Until then it has only the short ones. */
+  setLoops(loops: Loops): void;
   impact(time: number, speed: number, size: number, pan: number): void;
   /** An impact is known to come at a time that is not here yet. */
   expectImpact(time: number, speed: number, size: number): void;
@@ -24,27 +27,6 @@ export interface Synth {
   plop(time: number, pan: number): void;
   gravity(time: number, floating: boolean): void;
 }
-
-export interface Loops {
-  squish: Samples;
-  slice: Samples;
-  wobble: Samples;
-  shimmer: Samples;
-  rumble: Samples;
-  growl: Samples;
-  motor: Samples;
-}
-
-/** Takes tens of milliseconds, so render these before the first touch. */
-export const renderLoops = (random: Random = Math.random): Loops => ({
-  squish: squishLoop(RATE, random),
-  slice: sliceLoop(RATE, random),
-  wobble: wobbleLoop(RATE, random),
-  shimmer: shimmerLoop(RATE, random),
-  rumble: rumbleLoop(RATE, random),
-  growl: growlLoop(RATE, random),
-  motor: motorLoop(RATE, random),
-});
 
 const MAX_VOICES = 12;
 const MIN_IMPACT_SPEED = 0.2;
@@ -106,7 +88,6 @@ function ceilingCurve(): Float32Array<ArrayBuffer> {
 export function createSynth(
   ctx: BaseAudioContext,
   destination: AudioNode,
-  loops: Loops,
   random: Random = Math.random,
   larder = new Larder(),
 ): Synth {
@@ -179,19 +160,23 @@ export function createSynth(
     };
   }
 
-  const squish = createLayer(loops.squish, 2400);
-  const slice = createLayer(loops.slice, 2000);
-  const wobble = createLayer(loops.wobble, 600);
-  const shimmerBack = createLayer(loops.shimmer.slice().reverse(), 2200);
-  const shimmerOn = createLayer(loops.shimmer, 2200);
-  const rumble = createLayer(loops.rumble, 400);
-  const growl = createLayer(loops.growl, 900);
-  const motor = createLayer(loops.motor, 2200);
-  const mash = createLayer(loops.squish, 1800);
+  const createLayers = (loops: Loops) => ({
+    squish: createLayer(loops.squish, 2400),
+    slice: createLayer(loops.slice, 2000),
+    wobble: createLayer(loops.wobble, 600),
+    shimmerBack: createLayer(loops.shimmer.slice().reverse(), 2200),
+    shimmerOn: createLayer(loops.shimmer, 2200),
+    rumble: createLayer(loops.rumble, 400),
+    growl: createLayer(loops.growl, 900),
+    motor: createLayer(loops.motor, 2200),
+    mash: createLayer(loops.squish, 1800),
+  });
+  let layers: ReturnType<typeof createLayers> | null = null;
 
   let clock = { time: 0, hand: 0 };
 
   return {
+    setLoops: (loops) => void (layers = createLayers(loops)),
     impact(time, speed, size, pan) {
       const impact = impactOf(speed, size);
       if (impact) play("impact", time, impact.level, pan, impact.recipe.amount, size);
@@ -226,15 +211,15 @@ export function createSynth(
     },
     setSquish(time, amount) {
       const a = clamp(amount, 0, 1);
-      squish(time, 0.2 * Math.pow(a, 1.3), 0.3 + 0.7 * a, 0.8 + 0.35 * a);
+      layers?.squish(time, 0.2 * Math.pow(a, 1.3), 0.3 + 0.7 * a, 0.8 + 0.35 * a);
     },
     setSlice(time, amount) {
       const a = clamp(amount, 0, 1);
-      slice(time, 0.12 * Math.pow(a, 1.2), 0.45 + 0.55 * a, 0.85 + 0.25 * a);
+      layers?.slice(time, 0.12 * Math.pow(a, 1.2), 0.45 + 0.55 * a, 0.85 + 0.25 * a);
     },
     setWobble(time, energy, size) {
       const e = clamp(energy, 0, 1);
-      wobble(time, 0.05 * Math.pow(e, 1.5), 0.6 + 0.4 * e, clamp(Math.pow(clamp(size, 0.03, 1), -0.2), 1, 1.8));
+      layers?.wobble(time, 0.05 * Math.pow(e, 1.5), 0.6 + 0.4 * e, clamp(Math.pow(clamp(size, 0.03, 1), -0.2), 1, 1.8));
     },
     setRewind(time, power, speed) {
       const p = clamp(power, 0, 1);
@@ -242,8 +227,8 @@ export function createSynth(
       const level = 0.2 * Math.pow(p, 1.4) * (0.45 + 0.55 * Math.min(1, pace));
       const pitch = 0.62 * Math.pow(2, 0.42 * Math.min(pace, 3.5));
       const brightness = 0.35 + 0.65 * Math.min(1, pace / 2.5);
-      shimmerBack(time, speed >= 0 ? level : 0, brightness, pitch);
-      shimmerOn(time, speed < 0 ? level : 0, brightness, pitch);
+      layers?.shimmerBack(time, speed >= 0 ? level : 0, brightness, pitch);
+      layers?.shimmerOn(time, speed < 0 ? level : 0, brightness, pitch);
 
       const passed = Math.min(0.1, time - clock.time);
       const hand = clock.hand + passed * Math.min(15, 4.2 * pace) * (p > 0.15 ? 1 : 0);
@@ -258,8 +243,8 @@ export function createSynth(
     setHole(time, presence, feeding) {
       const p = clamp(presence, 0, 1);
       const f = clamp(feeding, 0, 1) * p;
-      rumble(time, 0.13 * p + 0.07 * f, 0.6 + 0.4 * f, 0.9 + 0.2 * f);
-      growl(time, 0.15 * Math.pow(f, 1.2), 0.4 + 0.6 * f, 0.85 + 0.25 * f);
+      layers?.rumble(time, 0.13 * p + 0.07 * f, 0.6 + 0.4 * f, 0.9 + 0.2 * f);
+      layers?.growl(time, 0.15 * Math.pow(f, 1.2), 0.4 + 0.6 * f, 0.85 + 0.25 * f);
     },
     gulp(time, size, pan) {
       play("gulp", time, 0.28 + 0.14 * Math.sqrt(clamp(size, 0, 1)), pan, size);
@@ -267,8 +252,8 @@ export function createSynth(
     setGrinder(time, presence, load) {
       const p = clamp(presence, 0, 1);
       const l = clamp(load, 0, 1) * p;
-      motor(time, 0.075 * p * (1 + 0.5 * l), 0.35 + 0.35 * p + 0.3 * l, (0.35 + 0.65 * p) * (1 - 0.3 * l));
-      mash(time, 0.17 * Math.pow(l, 1.2), 0.5 + 0.5 * l, 0.72 + 0.12 * l);
+      layers?.motor(time, 0.075 * p * (1 + 0.5 * l), 0.35 + 0.35 * p + 0.3 * l, (0.35 + 0.65 * p) * (1 - 0.3 * l));
+      layers?.mash(time, 0.17 * Math.pow(l, 1.2), 0.5 + 0.5 * l, 0.72 + 0.12 * l);
     },
     gush(time, strength, pan) {
       play("gush", time, 0.3 + 0.12 * strength, pan);

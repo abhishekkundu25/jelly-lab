@@ -10,6 +10,7 @@ const query = new URLSearchParams(location.search);
 const number = (name: string, fallback: number) => Number(query.get(name) ?? fallback);
 const canvas = document.querySelector("canvas")!;
 const stage = createStage(canvas);
+stage.warmUp();
 stage.setQuality((query.get("quality") ?? "high") as Quality);
 const flavourOf = (name: string | null) => FLAVOURS.find((f) => f.id === name) ?? FLAVOURS[0]!;
 const flavour = flavourOf(query.get("flavour"));

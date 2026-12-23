@@ -67,7 +67,7 @@ export type Warp = (surface: DeformedSurface) => boolean;
 export class Lab {
   readonly physics = createPhysics();
   /** Works ahead on another thread, where there is one. */
-  readonly partner = new Partner(this.physics, openLine());
+  readonly partner: Partner;
   readonly pieces = new Map<number, Piece>();
   /** No cut makes more pieces than this. */
   maxPieces = MAX_PIECES;
@@ -93,12 +93,13 @@ export class Lab {
   /** The state of the liquid when it was last recorded. */
   private recorded = 0;
 
-  constructor(private readonly stage: Stage, private readonly audio: Audio, private readonly view: View) {
-    this.warmUp();
+  constructor(private readonly stage: Stage, private readonly audio: Audio, private readonly view: View, line = openLine()) {
+    this.partner = new Partner(this.physics, line);
     stage.setLiquids(this.liquids);
     this.liquids.onGush = (at, strength) => audio.gush(strength, view.pan(at));
     this.partner.prepareMoulds(MOULDS);
     this.partner.supply(audio.larder);
+    if (!this.partner.makeLoops(audio.setLoops)) audio.setLoops();
     this.partner.onImpacts = (impacts, steps) => {
       for (const { bodyId, against, speed } of impacts) {
         const piece = this.pieces.get(bodyId);
@@ -107,9 +108,9 @@ export class Lab {
     };
   }
 
-  /** The first cut, contact and raycast are slow until the engine has compiled them. */
-  private warmUp(): void {
-    const state = this.physics.addBody(createMould("cube"), [0, 0.2, 0]);
+  /** The first cut, contact and raycast are slow until the engine has compiled them. The mould should be one that is needed anyway. */
+  warmUp(mould: MouldId): void {
+    const state = this.physics.addBody(createMould(mould), [0, 0.2, 0]);
     for (let i = 0; i < 20; i++) this.physics.step(1 / 60);
     this.physics.raycast([0, 3, 0], [0, -1, 0]);
     for (const roughness of [0, 0.05]) {
@@ -118,8 +119,17 @@ export class Lab {
       this.physics.splitBody(state.id, result, false);
       for (let i = 0; i < 20; i++) this.physics.step(1 / 60);
     }
-    this.physics.clear();
-    pourOnce(this.physics, this.stage);
+    this.settle();
+  }
+
+  /** So is the first liquid that runs out. */
+  warmUpPour(mould: MouldId): void {
+    pourOnce(this.physics, this.stage, mould);
+    this.stage.setLiquids(this.liquids);
+    this.settle();
+  }
+
+  private settle(): void {
     this.physics.clear();
     this.physics.drainImpacts();
     this.physics.drainTears();
