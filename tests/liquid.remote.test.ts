@@ -239,6 +239,49 @@ test("a worker that is never ready changes nothing", () => {
   expect(liquids.volume).toBeCloseTo(all, 6);
 });
 
+test("a new game never shows liquid of the last one, however late that comes", () => {
+  let speed = 9;
+  const scene = new Scene("cube", () => speed), { lab, liquids } = scene, all = liquids.volume;
+  scene.cut(ACROSS, 5);
+  scene.run(0.3);
+  expect(liquids.film!.mesh.indices).toBeGreaterThan(0);
+  speed = 0;
+  scene.run(0.1);
+  lab.reset("cube", flavour!);
+  scene.cut(ACROSS, 0);
+  expect(liquids.isAway).toBe(true);
+  scene.frame();
+  scene.line!.run(9);
+  expect(liquids.film!.mesh.indices).toBe(0);
+  speed = 9;
+  scene.run(0.2);
+  expect(liquids.volume).toBeCloseTo(all, 6);
+});
+
+test("the same snapshot can be loaded again after liquid has moved on", () => {
+  const scene = new Scene("cube", () => 9), { lab, liquids } = scene, all = liquids.volume;
+  scene.cut(ACROSS, 4);
+  scene.run(0.4);
+  const there = () => (scene.line!.keeper as unknown as { liquids: RemoteLiquids }).liquids;
+  const shot = liquids.save(), states = [...lab.pieces.values()].map(({ state }) => state);
+  scene.frame();
+  scene.frame();
+  const count = shot.loose.length;
+  expect(count).toBeGreaterThan(0);
+  for (let i = 0; i < 2; i++) {
+    liquids.load(shot, states);
+    scene.after();
+    expect(there().loose.save().length).toBe(count);
+    for (const { velocity } of states) velocity.fill(0);
+    for (let k = 0; k < 40; k++) {
+      liquids.step(FRAME, lab.pieces.values(), DEFAULT_GRAVITY);
+      scene.after();
+    }
+    expect(there().puddle.volume).toBeGreaterThan(0);
+  }
+  expect(liquids.volume).toBeCloseTo(all, 3);
+});
+
 test("liquid that is a frame old is moved to where the jelly is now", () => {
   const scene = new Scene("cube", () => 9), { lab, liquids } = scene;
   const [cup] = scene.cut(ACROSS, 5);

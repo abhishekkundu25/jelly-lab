@@ -89,7 +89,7 @@ export class RemoteLiquids extends Liquids {
   private queue: Waiting[] = [];
   private lastNumber = 0;
   private answered = 0;
-  /** The mail from which on answers count. */
+  /** The mail from which on answers count, those before are about something else. */
   private since = 0;
   /** The last one in which something was new. */
   private stirred = 0;
@@ -162,8 +162,8 @@ export class RemoteLiquids extends Liquids {
   }
 
   override clear(): void {
-    if (this.sentForms.size > 0 || this.away) this.queue = [{ kind: "clear" }];
     this.comeHome();
+    this.queue = this.sentForms.size > 0 ? [{ kind: "clear" }] : [];
     this.sentForms.clear();
     this.grids.clear();
     this.heirs.clear();
@@ -227,6 +227,7 @@ export class RemoteLiquids extends Liquids {
     }
     if (gravity !== this.lastGravity) this.stirred = this.lastNumber + 1;
     this.clock += dt;
+    this.loaded = null;
     this.lastGravity = gravity;
     this.film_ = null;
     if (!this.isSettled || isNear) this.version++;
@@ -266,8 +267,7 @@ export class RemoteLiquids extends Liquids {
     }
     this.poses = new Map(places.map(({ id, pose }) => [id, pose]));
     this.film_ = null;
-    // The worker forgets all others.
-    for (const id of this.known) if (!this.poses.has(id)) this.known.delete(id);
+    this.since = this.lastNumber + 1;
     this.seen.clear();
     this.moved.clear();
     this.lastGravity = NaN;
@@ -288,7 +288,7 @@ export class RemoteLiquids extends Liquids {
     const unanswered = this.lastNumber - this.answered;
     if (unanswered > 0 && ++this.silence > PATIENCE) return this.end();
     if (!this.isReady || queue.length === 0 || unanswered >= UNANSWERED) return;
-    const changed = this.away ? [...pieces].filter(({ state: { id } }) => all || this.moved.has(id) || !this.seen.has(id)) : [];
+    const changed = this.away || queue.some(({ kind }) => kind === "step") ? [...pieces].filter(({ state: { id } }) => all || this.moved.has(id) || !this.seen.has(id)) : [];
     const length = changed.reduce((sum, { surface }) => sum + 2 * surface.position.byteLength, 0);
     const at = this.spare.findIndex(({ byteLength }) => byteLength >= length), block = at < 0 ? new ArrayBuffer(length) : this.spare.splice(at, 1)[0]!;
     let from = 0;
@@ -300,7 +300,6 @@ export class RemoteLiquids extends Liquids {
     const number = ++this.lastNumber, { used } = this;
     if (this.moved.size > 0 || !queue.every(isStill)) this.stirred = number;
     const orders = queue.map((order): Order => (order.kind === "step" ? this.sentStep(order) : order.kind === "load" ? this.sentLoad(order) : order));
-    if (orders.some(({ kind }) => kind === "load")) this.since = number;
     this.queue = [];
     this.used = [];
     this.moments.set(number, { clock: this.clock, poses: new Map(this.poses) });
@@ -347,7 +346,7 @@ export class RemoteLiquids extends Liquids {
 
   private go(): void {
     this.away = true;
-    this.queue = this.queue.filter(({ kind }) => kind === "warm" || kind === "clear");
+    this.since = this.lastNumber + 1;
     this.known.clear();
     this.seen.clear();
     this.moved.clear();
@@ -364,7 +363,8 @@ export class RemoteLiquids extends Liquids {
     this.away = false;
     this.base = this.loaded = null;
     this.journal = [];
-    this.queue = this.queue.filter(({ kind }) => kind === "save" || kind === "clear");
+    // Snapshots that are still to come hold what was ordered before them.
+    if (!this.queue.some(({ kind }) => kind === "save")) this.queue = [];
     this.recycle(this.mesh);
     this.mesh = EMPTY;
     this.film_ = null;
@@ -389,6 +389,7 @@ export class RemoteLiquids extends Liquids {
   }
 
   private tell(order: Waiting, redo: () => void): void {
+    this.loaded = null;
     this.queue.push(order);
     this.journal.push({ redo });
   }
@@ -419,6 +420,9 @@ export class RemoteLiquids extends Liquids {
   }
 
   private sentLoad({ shot, places }: Load): Order {
+    // The worker forgets all others.
+    const there = new Set(places.map(({ id }) => id));
+    for (const id of this.known) if (!there.has(id)) this.known.delete(id);
     if (typeof shot === "number") return { kind: "load", shot, places: pack(places) };
     const { loose, level, puddle } = shot, pockets = Array.from(shot.pockets, ([id, { pocket, takes }]) => this.sent(id, pocket, takes));
     return { kind: "load", shot: { pockets, loose, level, puddle }, places: pack(places) };
