@@ -9,6 +9,7 @@ vec3 blobRadii[BLOBS];
 vec4 blobBall, airLevel;
 mat4 airOf;
 mat3 toRest;
+float fullness;
 
 void openCore(int core) {
   int form = FORM(core);
@@ -21,6 +22,7 @@ void openCore(int core) {
   airLevel = LEVEL(core);
   airOf = AIR(core);
   toRest = TO_REST(core);
+  fullness = FULLNESS(core);
 }
 
 float coreAt(vec3 rest) {
@@ -59,7 +61,8 @@ float airAt(vec3 rest) {
       return dot(airLevel.xyz, rest) - airLevel.w - dot(airOf[0].xyz, rest * rest) - 2.0 * dot(airOf[1].xyz, rest * rest.yzx);
   }
 #ifdef PLAIN
-  return -1.0;
+  // An open pocket is taken as full or as empty.
+  return fullness > 0.5 ? -1.0 : 1.0;
 #else
   ivec3 size = ivec3(airOf[2].w, airOf[3].xy);
   vec3 p = clamp(rest * airOf[1].w + airOf[2].xyz, vec3(0.0), vec3(size) - 1.001), f = fract(p);
