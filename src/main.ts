@@ -5,7 +5,7 @@ import { createHand } from "./app/hand";
 import { createMallet } from "./app/mallet";
 import { createPoke } from "./app/poke";
 import { createSpatula } from "./app/spatula";
-import { memory, Trouble, wantsSimple } from "./app/trouble";
+import { memory, Trouble, wantsSimple, wasTooMuch } from "./app/trouble";
 import { createStone } from "./app/stone";
 import { createSwipe } from "./app/swipe";
 import { createFloat } from "./app/float";
@@ -54,7 +54,7 @@ await next("stage");
 // The browser loads it only while the page is idle. That takes a few milliseconds, or more than it is worth.
 await Promise.race([line?.awake, new Promise((done) => setTimeout(done, 30))]);
 const canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
-const stage = createStage(canvas);
+const stage = createStage(canvas, wasTooMuch());
 /** It goes on after the first time, but not with as much to draw. */
 const trouble = new Trouble(stage, canvas, () => {
   if (governor.quality === "low" || quality !== "auto") stage.spare();

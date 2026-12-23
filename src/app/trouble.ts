@@ -8,6 +8,8 @@ const QUIET = 400;
 const AGAIN = 180_000;
 /** Remembers across a reload when the GPU was lost, and that the picture has to be simpler. */
 const LOST = "jelly-lab.lost", SIMPLE = "jelly-lab.simple";
+/** Remembers for good that this browser loses the GPU over the full jelly, until there is another version of it. */
+const PLAIN = "jelly-lab.plain";
 
 /** Storage can be forbidden or full. */
 export const memory = {
@@ -26,7 +28,10 @@ export const memory = {
     }
   },
 };
-const session = () => sessionStorage;
+const session = () => sessionStorage, local = () => localStorage;
+
+/** Whether the full jelly was too much for this browser before. */
+export const wasTooMuch = (): boolean => memory.get(local, PLAIN) === navigator.userAgent;
 
 /** Whether somebody has asked for a simpler picture after the GPU was lost twice. */
 export const wantsSimple = (): boolean => memory.get(session, SIMPLE) === "yes";
@@ -74,8 +79,12 @@ export class Trouble {
   }
 
   private lost(): void {
-    const before = Number(memory.get(session, LOST) ?? 0), isAgain = Date.now() - before < AGAIN;
-    memory.set(session, LOST, String(Date.now()));
+    let isAgain = Date.now() - Number(memory.get(session, LOST) ?? 0) < AGAIN;
+    // Now it is known why, and it does not happen again.
+    if (this.stage.isPlain && !wasTooMuch()) {
+      memory.set(local, PLAIN, navigator.userAgent);
+      isAgain = false;
+    } else memory.set(session, LOST, String(Date.now()));
     this.note(`GPU lost after ${Math.round(performance.now())} ms${isAgain ? ", again" : ""}`);
     if (isAgain) return this.giveUp();
     let waited = 0;

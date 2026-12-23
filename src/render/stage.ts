@@ -84,6 +84,8 @@ export interface Stage {
   readonly failures: readonly string[];
   /** The name of the GPU. */
   readonly gpu: string;
+  /** Whether the full jelly was too much for the driver, so that it stays with the simple one. Some lose the GPU when they first draw it. */
+  readonly isPlain: boolean;
   /** The quality to begin with. Known for good after `start`. */
   readonly begin: Quality;
   /** Draws no more than half as many pixels from now on, whatever the quality, because the GPU cannot do more. */
@@ -126,6 +128,8 @@ interface Detail extends LightDetail {
 
 /** So many milliseconds after `createStage` it no longer waits for programs that the first picture does not need. */
 const SOON = 1500;
+/** If the GPU is lost within so many milliseconds after the change to the full jelly, that was the reason. */
+const BLAME = 15_000;
 /** Between two looks at whether a program is there. */
 const LOOK = 15;
 
@@ -194,7 +198,8 @@ function tableGeometry(): THREE.BufferGeometry {
   return new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)).reverse(), 160);
 }
 
-export function createStage(canvas: HTMLCanvasElement): Stage {
+/** `isPlain` tells that the full jelly has been too much here before. */
+export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, powerPreference: "high-performance" });
   renderer.autoClear = false;
   /** The grinder rises out of the table. */
@@ -930,7 +935,7 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       tools.scene.environment = room.prefilter();
       send(drawRest);
       others = programs();
-      send(() => layers[0]!.shade.draw(renderer, layers[0]!.color));
+      if (!isPlain) send(() => layers[0]!.shade.draw(renderer, layers[0]!.color));
       all = programs();
       isAlive = true;
     }
@@ -938,13 +943,16 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
       drawRest();
       isComplete = true;
     }
-    if (!isFull && (await until(all, patience))) {
+    if (!isPlain && !isFull && (await until(all, patience))) {
       isFull = true;
+      fullSince = performance.now();
       drawPlain();
     }
   }
 
+  let fullSince = 0;
   const lose = (): void => {
+    if (isFull && performance.now() - fullSince < BLAME) isPlain = true;
     life++;
     isAlive = isComplete = isFull = false;
     all = [];
@@ -979,6 +987,9 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     },
     failures,
     gpu,
+    get isPlain() {
+      return isPlain;
+    },
     get begin() {
       return strength.begin;
     },
