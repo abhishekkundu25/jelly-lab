@@ -71,7 +71,7 @@ While the page loads, a bear of glass stands on the table and fills with the fir
 
 - **Motion.** The start of the app blocks the main thread for up to a tenth of a second at a time, and longer on a phone. So everything that moves is an animation of a transform or an opacity that is known in advance, and the browser goes on with it alone. The number is a list of all numbers that moves behind a window.
 - **Truth.** `vite.config.ts` writes the sizes of the files into the page, and from the files that are here the page knows how long the rest takes. After that `src/main.ts` calls `next` before each part of the start, and `src/app/loading.ts` weighs the parts by what they cost. The bear gets to the top only when the game takes input and has drawn its first picture. If you add work to the start, measure it and give it a weight.
-- **Order.** The browser compiles all shaders at once while the page does other things, so `createStage` sends them off and `stage.warmUp` comes late. The worker makes the first jelly and the endless sounds.
+- **Order.** The browser compiles all shaders at once while the page does other things, so `createStage` sends them off and `stage.start` comes late, see "The start" below. The worker makes the first jelly and the endless sounds.
 - **The change.** The jelly stands still until the pictures are gone, or until somebody presses something. `node scripts/press.mjs` tests that a press in that moment holds the jelly.
 
 ## Time
@@ -101,7 +101,7 @@ Physics does not import render. Render does not import physics. The app connects
 
 60 fps with one full-size body, and 60 fps with 12 pieces that came from it, on an Apple M-series laptop. Physics gets 6 ms, surface deformation 2 ms, a frame with a cut 16 ms.
 
-`src/app/governor.ts` watches the frame rate in the Auto setting. When frames stay slower than 48 fps for 1.5 seconds it lowers the quality one step (high, medium, low) and does not raise it again.
+`src/app/governor.ts` watches the frame rate in the Auto setting. When frames stay slower than 48 fps for 1.5 seconds it lowers the quality one step (high, medium, low), and at once after a single picture that took more than a quarter of a second. Now and then it tries a better one again.
 
 ## The start, and when the GPU goes away
 Chrome and Edge on Windows translate every shader for Direct3D 11, whose compiler copies each function to every place that calls it. The full jelly takes 5 to 28 seconds there. Whoever asks for a program before it is there holds up the GPU for the whole browser, which then ends that process.
