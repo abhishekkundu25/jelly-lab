@@ -108,8 +108,7 @@ export class Tools {
   private readonly spatula = new THREE.Group();
   private readonly textures: THREE.Texture[] = [];
 
-  constructor(environment: THREE.Texture) {
-    this.scene.environment = environment;
+  constructor() {
     const beech = woodTexture("#d3a772", "#7d4d22");
     const walnut = woodTexture("#4a2e1d", "#170b05");
     const brushed = brushedTexture();

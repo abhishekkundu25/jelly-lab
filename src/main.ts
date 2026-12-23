@@ -62,7 +62,7 @@ await next("jelly");
 await lab.partner.waitForFirst();
 lab.warmUp(FIRST.mould);
 await next("picture");
-stage.warmUp();
+await stage.start();
 await next("pour");
 lab.warmUpPour(FIRST.mould);
 await next("first");
@@ -293,6 +293,7 @@ function frame(now: number): void {
   opening = "now";
   openUp((pressed) => {
     opening = null;
+    void stage.complete();
     // The jelly hops and lands with a wobble, unless somebody has got hold of it.
     if (pressed || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     for (const id of lab.pieces.keys()) lab.push(id, new Vector3(0.5, 14, 0));

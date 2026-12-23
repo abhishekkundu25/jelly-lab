@@ -32,7 +32,8 @@ install();
 if (query.has("tweak")) tweak(query.get("tweak")!.split(","));
 const scene = SCENES[query.get("scene") ?? "pudding"]!();
 const stage = createStage(canvas);
-stage.warmUp();
+await stage.start();
+await stage.complete();
 stage.setQuality((query.get("quality") ?? "high") as Quality);
 stage.resize(innerWidth, innerHeight, devicePixelRatio);
 
