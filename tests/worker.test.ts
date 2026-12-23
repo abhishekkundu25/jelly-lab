@@ -185,3 +185,14 @@ test("the page waits for the first jelly only if the worker has been loaded, and
   await waiting;
   expect(moulds).toBe(1);
 });
+
+test("goes on when the jelly of a promised cut is gone before it is made", () => {
+  const world = createPhysics(), line = new SlowLine(), partner = new Partner(world, line);
+  const state = world.addBody(createMould("cube"), [0, 0.3, 0]);
+  world.addBody(createMould("cube"), [3, 0.3, 0]);
+  world.step(SUBSTEP);
+  partner.promise({ state, plane: { origin: [0, 0.6, 0], normal: [1, 0, 0], roughness: 0, seed: 1 } });
+  world.removeBody(state.id);
+  expect(() => partner.prepare(1)).not.toThrow();
+  expect(() => line.run(9)).not.toThrow();
+});

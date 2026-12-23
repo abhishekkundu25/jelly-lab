@@ -216,7 +216,9 @@ export class Partner {
 
   /** Runs after each step of `count` substeps, when all is said about the next one, and orders what comes next. */
   prepare(count: number): void {
-    const { world, sure, sureCut } = this;
+    const { world } = this;
+    // The jelly may be gone since: into the grinder or the hole, or under another cut. Then nobody is sure any more.
+    const kept = !this.sureCut || world.bodies.has(this.sureCut.id), sure = this.sure && kept, sureCut = kept ? this.sureCut : null;
     this.sure = false;
     this.sureCut = null;
     if (!this.line || count === 0) return;
