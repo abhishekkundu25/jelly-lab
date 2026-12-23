@@ -15,7 +15,7 @@ declare global {
 }
 
 /** Size of the drawing of the mould, as in index.html. */
-const WIDTH = 530, HEIGHT = 428;
+const WIDTH = 382, HEIGHT = 417;
 /** Seconds in which the drawing turns into the jelly. */
 const LENGTH = 0.45;
 

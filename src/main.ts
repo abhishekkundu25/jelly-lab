@@ -80,8 +80,8 @@ function applyQuality(): void {
 }
 
 let toolId: ToolId = "hand";
-let mould: MouldId = "pudding";
-let flavour: Flavour = FLAVOURS[0]!;
+let mould: MouldId = "bear";
+let flavour: Flavour = FLAVOURS.find(({ id }) => id === "sunset")!;
 let slowMotion = false;
 
 const dampingFor = (wobble: number) => 0.7 * (1 - wobble) ** 1.5;
