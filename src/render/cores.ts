@@ -55,6 +55,11 @@ export class Cores {
     return slot + 1;
   }
 
+  /** Whether no jelly on the table has a pocket. */
+  get isEmpty(): boolean {
+    return this.slots.size === 0;
+  }
+
   remove(id: number): void {
     this.slots.delete(id);
   }

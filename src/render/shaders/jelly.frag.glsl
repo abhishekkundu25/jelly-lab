@@ -3,6 +3,8 @@
 //
 // Direct3D takes many seconds to compile all of this. So the first pictures are drawn with PLAIN, which leaves out what is
 // not missed at once: seeds, bubbles, the shine and the waves of liquid, neighbours seen in each other, and the second bounce.
+// There the rest comes as several programs, each with no more in it than the jelly on the table needs: SOLID knows nothing
+// of pockets, and PEELED nothing of fruit. With HOLLOW the simple jelly has pockets that one can see and look into.
 in vec2 vUv;
 out vec4 outColor;
 
@@ -500,8 +502,12 @@ void main() {
     outColor = vec4(textureLod(uScene, onScreen(vUv), 0.0).rgb, 1.0);
     return;
   }
+#ifdef SOLID
+  const int core = -1;
+#else
   int core = CORE(code); // -1 where the jelly has no pocket
   if (core >= 0) openCore(core);
+#endif
   bool varied = uPattern[flavour] >= 0;
   Medium medium = Medium(uAbsorb[flavour], uScatter[flavour], uTexture[flavour].z);
   float strength = kind == DROP ? uTexture[flavour].w : frontRest.w < 0.0 ? CLEAR_STRENGTH : 1.0;
@@ -511,7 +517,7 @@ void main() {
   vec3 point = uEye + ray * (front.w + uFocusZ);
   float eyeDistance = length(ray) * (front.w + uFocusZ);
   vec3 view = normalize(ray);
-#ifndef PLAIN
+#ifndef SHUT
   if (core >= 0 && kind != 0) {
     Opening opening = lookInto(frontRest.xyz, toRest * view, (texelFetch(uBackNormal, texel, 0).w - front.w) * length(ray));
     if (opening.through) {
@@ -553,10 +559,16 @@ void main() {
   vec3 endRest = hit.rest;
   if ((varied || core >= 0) && (!hit.traceable || !belongs(frontRest.xyz, endRest, hit.distance)))
     endRest = frontRest.xyz + (core >= 0 ? toRest * inward : inward) * hit.distance;
+#ifndef SOLID
   if (core >= 0) pocket = meetCore(frontRest.xyz, endRest, hit.distance);
+#endif
   varied = varied || pocket.met;
   if (varied) {
+#ifdef SOLID
+    const int liquid = 0;
+#else
     int liquid = core >= 0 ? LIQUID(core) : 0;
+#endif
     Dye depth, outside = dyeAt(flavour, frontRest.xyz, 0.02);
     scattered = scatterThrough(point, inward, hit.distance, frontRest.xyz, endRest, flavour, liquid, pocket, strength, 7, jitter, depth);
     through = exp(-(depth.absorb + 0.6 * depth.scatter) - (outside.absorb * strength + 0.6 * outside.scatter) * skin);
@@ -574,7 +586,7 @@ void main() {
   vec3 exitNormal = hit.normal;
   float inner = fresnel(max(dot(inward, exitNormal), 0.0), 1.0 / IOR);
   vec3 leaving = refract(inward, -exitNormal, IOR);
-#ifndef PLAIN
+#ifndef SHUT
   if (leaves && pocket.met && pocket.leave > hit.distance - 0.01 && !wetAtLast(pocket) && coreAt(endRest) < -0.01) {
     // It comes out of the open side of a pocket, where there is no surface.
     inner = 0.0;
@@ -643,7 +655,7 @@ void main() {
   }
 
   vec3 body = beyond * through + scattered;
-#ifndef PLAIN
+#if !defined(PLAIN) && !defined(PEELED)
   if (uPattern[flavour] >= 0 && isFruit(uPattern[flavour]) && kind != DROP) {
     int pattern = uPattern[flavour];
     float cover, size = 2.0 * length(uRayY) * eyeDistance / height;
@@ -658,8 +670,12 @@ void main() {
       body = mix(body, SEED_COLOR(pattern) * lit * veil + 0.5 * glint * veil + scattered * (1.0 - veil), cover);
     }
   }
+#endif
+#ifndef SHUT
   if (pocket.met) body = withPocket(body, point, inward, frontRest.xyz, endRest, hit.distance, pocket, core, extinction, scattered);
+#endif
 
+#ifndef PLAIN
   float pixel = 2.0 * length(uRayY) * eyeDistance / height;
   vec4 bubble = bubbles(frontRest.xyz, hit.rest, kind == DROP || !hit.traceable ? 0.0 : uTexture[flavour].y, normalize(uToKey - view * 0.4), pixel);
   if (pocket.met && bubble.z > pocket.enter && bubble.z < pocket.leave) bubble.w = 0.0;

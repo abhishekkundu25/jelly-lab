@@ -86,13 +86,20 @@ export interface Stage {
   readonly failures: readonly string[];
   /** The name of the GPU. */
   readonly gpu: string;
-  /** Whether the full jelly was too much for the driver, so that it stays with the simple one. Some lose the GPU when they first draw it. */
+  /** Whether the full jelly was too much for the GPU, so that it stays with the simple one. Some are lost when they first draw it. */
   readonly isPlain: boolean;
+  /** Whether that was why the GPU was lost the last time. */
+  readonly isBlamed: boolean;
+  /** Whether pictures can be late because programs are still being compiled, which will be over soon. */
+  readonly isSettling: boolean;
   /** Without a GPU the processor draws everything, the page as well. */
   readonly hasGpu: boolean;
   /** The quality to begin with. Known for good after `start`. */
   readonly begin: Quality;
-  /** Draws no more than half as many pixels from now on, whatever the quality, because the GPU cannot do more. */
+  /**
+   * Draws no more than half as many pixels from now on, whatever the quality, because the GPU cannot do more. On Direct3D the
+   * simple jelly comes first, and a better quality takes both back.
+   */
   spare(): void;
   resize(width: number, height: number, pixelRatio: number): void;
   addBody(id: number, shape: BodyShape, surface: DeformedSurface, look: Look): void;
@@ -132,8 +139,8 @@ interface Detail extends LightDetail {
 
 /** So many milliseconds after `createStage` it no longer waits for programs that the first picture does not need. */
 const SOON = 1500;
-/** If the GPU is lost within so many milliseconds after the change to the full jelly, that was the reason. */
-const BLAME = 5000;
+/** If the GPU is lost within so many milliseconds after the change to the full jelly, or again within `AGAIN`, that was the reason. */
+const BLAME = 5000, AGAIN = 180_000;
 /** Between two looks at whether a program is there. */
 const LOOK = 15;
 
@@ -145,8 +152,17 @@ const DETAIL: Record<Quality, Detail> = {
 const NOTHING_IN_FRONT = 100;
 /** Higher than anything whose height is not known. */
 const HIGHEST = 50;
-/** No picture has fewer pixels, or nothing can be made out. */
-const FEWEST = 1.5e5;
+/** No picture has fewer pixels, or nothing can be made out. Windows shows large screens, where so few would be a mess. */
+const FEWEST = 1.5e5, FEWEST_ON_WINDOWS = 6e5;
+/** Windows takes the GPU away from whoever keeps it busy for two seconds. So there the full jelly comes in so many parts. */
+const BANDS = 4;
+/**
+ * Before it is shown for the first time, it is drawn in so many strips, and each has so many milliseconds. One that needs more
+ * is drawn again, so many times in all, because the page can have been busy with something else.
+ */
+const STRIPS = 24, LONGEST_STRIP = 80, DOUBTS = 3;
+/** Milliseconds until a kind that was too slow is tried again. Doubles each time. */
+const LATER = 30_000;
 /** Drops and crumbs are tiny, so at true strength they would look like water. Liquids are strong already. */
 const DROP = 6, LIQUID_DROP = 1.2;
 /** Jelly that stands beside other jelly shows it as it was in the last picture, so a few more settle it. */
@@ -175,6 +191,7 @@ interface Body {
   bounds: THREE.Box3;
   /** Its bounds when it was last seen moving. */
   still: THREE.Box3;
+  isFruit: boolean;
 }
 
 interface Layer {
@@ -186,10 +203,22 @@ interface Layer {
   color: THREE.WebGLRenderTarget;
   /** Where on screen the first three are. The colour of the first layer is there too, the others are whole. */
   pane: Pane;
-  shade: ScreenPass;
+  /** One for each of the `KINDS`. */
+  shades: readonly ScreenPass[];
   /** The same with less in it, for as long as the browser compiles that. */
   plain: ScreenPass;
+  /** The simple one with pockets in it. */
+  hollow: ScreenPass;
 }
+
+/**
+ * Which jelly a program can shade. Everywhere but in Direct3D there is only the last kind, which can do all. There the
+ * compiler needs a third of the time for the first one, which is all that a jelly without liquid needs.
+ */
+const KINDS: readonly { readonly pockets: boolean; readonly fruit: boolean }[] =
+  [{ pockets: false, fruit: false }, { pockets: true, fruit: false }, { pockets: false, fruit: true }, { pockets: true, fruit: true }];
+/** Those that are compiled in any case. Liquid in a fruit is rare, so that one waits until somebody makes one. */
+const USUAL = [0, 1, 2] as const;
 
 /** What two areas of the screen share. */
 function common(a: THREE.Vector4, b: THREE.Vector4): THREE.Vector4 {
@@ -210,10 +239,10 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   const aboveTable = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.001);
   renderer.clippingPlanes = [aboveTable];
   const camera = new THREE.PerspectiveCamera(VERTICAL_FOV, 1, 0.2, 60);
-  const gpu = nameOf(renderer.getContext()), isDirect3D = isOnDirect3D(gpu, navigator.userAgent);
+  const gpu = nameOf(renderer.getContext()), isDirect3D = isOnDirect3D(gpu, navigator.userAgent), fewest = isDirect3D ? FEWEST_ON_WINDOWS : FEWEST;
   let strength = strengthOf(gpu), mostPixels = strength.mostPixels;
   const room = new Room(renderer, strength === NONE ? 0.5 : 1);
-  // The processor would need seconds for each picture of the full one, and that of Windows ends the GPU process over it.
+  // The processor would need seconds for each picture of the full one.
   isPlain ||= strength === NONE;
   camera.position.set(0, 2.75, 6.5);
   camera.lookAt(0, 0.55, 0);
@@ -363,12 +392,15 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     faces: floatTarget(1, 1, { format: THREE.RGFormat }),
     color: floatTarget(1, 1, i === 0 ? {} : mipmapped),
     pane: i === 0 ? pane : innerPane,
-    shade: new ScreenPass(jellyShader, uniforms, system, [cores.block, cores.shares]),
+    shades: isDirect3D
+      ? KINDS.map(({ pockets, fruit }) => new ScreenPass(jellyShader, uniforms, { ...system, ...(!pockets && { SOLID: 1 }), ...(!fruit && { PEELED: 1 }) }, [cores.block, cores.shares]))
+      : [new ScreenPass(jellyShader, uniforms, {}, [cores.block, cores.shares])],
     plain: new ScreenPass(jellyShader, uniforms, { PLAIN: 1, ...system }, [cores.block, cores.shares]),
+    hollow: new ScreenPass(jellyShader, uniforms, { PLAIN: 1, HOLLOW: 1, ...system }, [cores.block, cores.shares]),
     };
   });
   layers.forEach((layer) => {
-    const u = layer.shade.uniforms;
+    const u = layer.plain.uniforms;
     u.uFrontNormal!.value = layer.front.textures[0];
     u.uFrontRest!.value = layer.front.textures[1];
     u.uBackNormal!.value = layer.back.textures[0];
@@ -407,16 +439,20 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   let wanted: Parameters<Stage["resize"]> | null = null;
 
   function setQuality(quality: Quality): void {
+    if (isDirect3D && DETAIL[quality].maxPixels > detail.maxPixels) {
+      isSpared = false;
+      mostPixels = strength.mostPixels;
+    }
     detail = DETAIL[quality];
     if (liquids) liquids.coarse = isCoarse();
     shownLiquid = -1;
     lights.setDetail(detail);
     layersInUse = layers.slice(0, detail.layers);
-    layersInUse.forEach(({ shade }, i) => {
+    layersInUse.forEach(({ plain: { uniforms } }, i) => {
       const next = layersInUse[i + 1];
-      shade.uniforms.uScene!.value = (next ? next.color : behind).texture;
-      shade.uniforms.uNextFront!.value = next ? next.front.textures[0] : nothing;
-      shade.uniforms.uNextBack!.value = next ? next.back.textures[0] : nothingBehind;
+      uniforms.uScene!.value = (next ? next.color : behind).texture;
+      uniforms.uNextFront!.value = next ? next.front.textures[0] : nothing;
+      uniforms.uNextBack!.value = next ? next.back.textures[0] : nothingBehind;
     });
     bloomInUse = bloom.slice(0, detail.bloomLevels);
     grade.uniforms.uBloomGain!.value = bloom.length / detail.bloomLevels;
@@ -655,9 +691,30 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     }
     [lastPicture, layers[0]!.color] = [layers[0]!.color, lastPicture];
     pane.open(layers[0]!.color);
+    const kind = kindNow(), isFull = !isPlain && !isSpared && ready.has(kind);
+    void bring(kind);
+    if ((isDirect3D || isPlain) && !isFull && !cores.isEmpty) void bringHollow();
     for (const layer of layersInUse.toReversed()) {
-      layer.shade.uniforms.uPicture!.value = lastPicture.texture;
-      (isFull ? layer.shade : layer.plain).draw(renderer, layer.color, layer === layers[0] && area ? pane.inside(area) : null);
+      layer.plain.uniforms.uPicture!.value = lastPicture.texture;
+      const pass = isFull ? layer.shades[kind]! : hollow === "ready" && !cores.isEmpty ? layer.hollow : layer.plain, part = layer === layers[0] && area ? pane.inside(area) : null;
+      if (isFull && isDirect3D) drawInParts(pass, layer.color, part, layer === layers[0] ? BANDS : 1);
+      else pass.draw(renderer, layer.color, part);
+    }
+  }
+
+  /** The simplest kind that has all that is on the table. */
+  function kindNow(): number {
+    if (!isDirect3D) return 0;
+    const pockets = !cores.isEmpty, fruit = [...bodies.values()].some((body) => body.isFruit);
+    return KINDS.findIndex((kind) => kind.pockets === pockets && kind.fruit === fruit);
+  }
+
+  /** Draws in bands from below, each on its way to the GPU before the next one. */
+  function drawInParts(pass: ScreenPass, target: THREE.WebGLRenderTarget, area: THREE.Vector4 | null, count: number): void {
+    const { x, y, z, w } = area ?? new THREE.Vector4(0, 0, target.width, target.height), rows = Math.max(1, Math.ceil(w / count));
+    for (let from = 0; from < w; from += rows) {
+      pass.draw(renderer, target, new THREE.Vector4(x, y + from, z, Math.min(rows, w - from)));
+      renderer.getContext().flush();
     }
   }
 
@@ -668,7 +725,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     const { x, y } = screenSize, wet = areaOf(boxes, shared.uViewProjection.value, x, y, 2);
     const part = wet && pane.inside(area ? common(wet, area) : wet);
     for (const pass of [liquidDims, liquidAdds]) {
-      pass.uniforms.uScene!.value = layers[0]!.shade.uniforms.uScene!.value;
+      pass.uniforms.uScene!.value = layers[0]!.plain.uniforms.uScene!.value;
       pass.draw(renderer, layers[0]!.color, part);
     }
   }
@@ -886,9 +943,20 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   /** The programs that were sent, those of the first picture first. */
   type Program = { isReady(): boolean };
   const programs = () => [...(renderer.info.programs as unknown as Program[])];
-  /** Those of the first picture, those and the rest, and all with that of the full jelly, which takes longest by far. */
-  let needed: Program[] = [], others: Program[] = [], all: Program[] = [], sent = 0;
-  let isAlive = false, isComplete = false, isFull = false, isTrying = false;
+  /** Those of the first picture, and those with the rest but the full jelly, which takes longest by far. */
+  let needed: Program[] = [], others: Program[] = [], sent = 0;
+  let isAlive = false, isComplete = false, isTrying = false;
+  /** Whether Direct3D has all that it needs for the usual jellies. */
+  let isSettled = false;
+  /** Whether somebody can play. Before that nobody asks for more than the first picture needs. */
+  let isOpen = false;
+  /** Whether pictures with the full jelly came too late at this quality. */
+  let isSpared = false;
+  /** The program of the simple jelly with pockets. */
+  let hollow: "unknown" | "asked" | "ready" = "unknown";
+  /** Kinds of the full jelly that can be shown, those that somebody has asked for, and how many of these are on their way. */
+  const ready = new Set<number>(), asked = new Set<number>();
+  let coming = 0, later = LATER;
   /** Grows when the GPU is lost, so that whoever waited for the one before stops. */
   let life = 0;
 
@@ -911,21 +979,33 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     return now === life && !gl.isContextLost();
   }
 
-  /** How long the GPU takes for the room, which is the first thing that it draws. */
-  async function bake(): Promise<boolean> {
+  /** Waits until the GPU has done all that it was asked for. Returns how many milliseconds that took, or null when it is lost. */
+  async function settled(): Promise<number | null> {
     const gl = renderer.getContext() as WebGL2RenderingContext, began = performance.now(), now = life;
-    room.bake();
     const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
-    if (!done) return false;
+    if (!done) return null;
     while (gl.getSyncParameter(done, gl.SYNC_STATUS) === gl.UNSIGNALED) {
-      if (now !== life || gl.isContextLost()) return false;
+      if (now !== life || gl.isContextLost()) return null;
       await new Promise((then) => setTimeout(then));
     }
     gl.deleteSync(done);
-    strength = strengthAfter(strength, performance.now() - began);
+    return now === life && !gl.isContextLost() ? performance.now() - began : null;
+  }
+
+  /** How long the GPU takes for the room, which is the first thing that it draws. */
+  async function bake(): Promise<boolean> {
+    if (isDirect3D && strength !== NONE) {
+      // The driver translates the programs once more when they are first used, which says nothing about the GPU.
+      room.bake();
+      if ((await settled()) === null) return false;
+    }
+    const began = performance.now();
+    room.bake();
+    if ((await settled()) === null) return false;
+    strength = strengthAfter(strength, performance.now() - began, isDirect3D);
     if (strength.mostPixels < mostPixels) mostPixels = strength.mostPixels;
-    return now === life && !gl.isContextLost();
+    return true;
   }
 
   async function start(): Promise<void> {
@@ -937,32 +1017,113 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
 
   /** The programs of the tools need the room as the tools mirror it, so they come last. */
   async function finish(patience = Infinity): Promise<void> {
+    if (patience === Infinity) isOpen = true;
     if (!isAlive) return;
-    if (all.length === 0) {
+    if (others.length === 0) {
       tools.scene.environment = room.prefilter();
       send(drawRest);
       others = programs();
-      if (!isPlain) send(() => layers[0]!.shade.draw(renderer, layers[0]!.color));
-      all = programs();
+      if (!isPlain && !isDirect3D) send(() => layers[0]!.shades[0]!.draw(renderer, layers[0]!.color));
       isAlive = true;
     }
     if (!isComplete && (await until(others, patience))) {
       drawRest();
       isComplete = true;
     }
-    if (!isPlain && !isFull && (await until(all, patience))) {
-      isFull = true;
-      fullSince = performance.now();
+    if (isDirect3D || isPlain) return void (patience === Infinity && (await bringUsual()));
+    if (ready.size === 0 && (await until(programs(), patience))) {
+      show(0);
       drawPlain();
     }
   }
 
-  let fullSince = 0;
+  /** Sends off a program for the jelly and waits for it. */
+  function compiled(pass: ScreenPass): Promise<boolean> {
+    const before = programs();
+    send(() => pass.draw(renderer, layers[0]!.color));
+    isAlive = true;
+    return until(programs().filter((one) => !before.includes(one)));
+  }
+
+  /** Where the full jelly comes soon and stays, nobody would see this one, so nobody asks for it. */
+  async function bringHollow(): Promise<void> {
+    if (!isOpen || !isComplete || hollow !== "unknown") return;
+    hollow = "asked";
+    if (!(await compiled(layers[0]!.hollow))) return;
+    hollow = "ready";
+    pending = SETTLING;
+  }
+
+  function show(kind: number): void {
+    ready.add(kind);
+    fullSince = performance.now();
+    pending = SETTLING;
+  }
+
+  /** One after the other, because the page needs the processor too. The first jelly is solid. */
+  async function bringUsual(): Promise<void> {
+    const now = life, [first, ...rest] = USUAL;
+    await bring(first);
+    await bringHollow();
+    for (const kind of rest) await bring(kind);
+    if (now === life) isSettled = true;
+  }
+
+  /** Compiles a kind of the full jelly for Direct3D and tries it out. Until then the simple one is shown. */
+  async function bring(kind: number): Promise<void> {
+    if (!isDirect3D || !isOpen || !isComplete || isPlain || isSpared || asked.has(kind)) return;
+    const now = life, pass = layers[0]!.shades[kind]!, failed = failures.length;
+    asked.add(kind);
+    coming++;
+    const isFast = (await compiled(pass)) && (await tryOut(pass));
+    if (now !== life) return;
+    coming--;
+    // It turns out when a program is first used that the driver cannot make it.
+    if (failures.length > failed) return void (isPlain = true);
+    if (isFast) return show(kind);
+    // Something else may have kept the GPU busy.
+    setTimeout(() => now === life && asked.delete(kind), later);
+    later *= 2;
+  }
+
+  /**
+   * Draws the jelly that is on the table where nobody sees it, in strips. So a GPU that is too slow shows that without being
+   * lost. The first strip does not count, since a driver translates the program once more when it is first used.
+   */
+  async function tryOut(pass: ScreenPass): Promise<boolean> {
+    const target = floatTarget(1, 1);
+    pane.open(target);
+    const { width, height } = target, rows = Math.ceil(height / STRIPS);
+    let slow = 0;
+    trying++;
+    for (let i = -1; i < STRIPS && slow < DOUBTS; ) {
+      pass.draw(renderer, target, new THREE.Vector4(0, i < 0 ? height >> 1 : i * rows, width, i < 0 ? 1 : rows));
+      const time = await settled();
+      if (time === null) break;
+      // A hidden page is not told in time.
+      if (i < 0 || time < LONGEST_STRIP || document.hidden) i++, (slow = 0);
+      else slow++;
+    }
+    trying = Math.max(0, trying - 1);
+    target.dispose();
+    return slow < DOUBTS;
+  }
+
+  let fullSince = -Infinity, lostAt = -Infinity, isBlamed = false;
+  /** How many kinds are being tried out. */
+  let trying = 0;
   const lose = (): void => {
-    if (isFull && performance.now() - fullSince < BLAME) isPlain = true;
+    const now = performance.now();
+    isBlamed = trying > 0 || (!isPlain && ready.size > 0 && (now - fullSince < BLAME || now - lostAt < AGAIN));
+    isPlain ||= isBlamed;
+    lostAt = now;
     life++;
-    isAlive = isComplete = isFull = false;
-    all = [];
+    isAlive = isComplete = isSettled = false;
+    hollow = "unknown";
+    ready.clear();
+    asked.clear();
+    coming = trying = 0;
+    others = [];
   };
   // three.js sends everything again but what was drawn only once.
   const restore = (): void => {
@@ -1001,11 +1162,19 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     get isPlain() {
       return isPlain;
     },
+    get isBlamed() {
+      return isBlamed;
+    },
+    get isSettling() {
+      return isDirect3D && (!isSettled || coming > 0);
+    },
     get begin() {
       return strength.begin;
     },
     spare() {
-      mostPixels = Math.max(FEWEST, Math.min(mostPixels, screenSize.x * screenSize.y) / 2);
+      pending = SETTLING;
+      if (isDirect3D && !isPlain && !isSpared) return void (isSpared = true);
+      mostPixels = Math.min(mostPixels, Math.max(fewest, Math.min(mostPixels, screenSize.x * screenSize.y) / 2));
       if (wanted) resize(...wanted);
     },
     resize,
@@ -1021,7 +1190,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
       shownLiquid = -1;
       const gap = seams.add(id, shape, deformed);
       herd.add(id, { position: deformed.position, normal: deformed.normal, rest, code, gap, indices });
-      const body = { position: deformed.position, normal: deformed.normal, bounds: new THREE.Box3(), still: new THREE.Box3() };
+      const body = { position: deformed.position, normal: deformed.normal, bounds: new THREE.Box3(), still: new THREE.Box3(), isFruit: !!flavour.pattern?.fruit };
       measure(body);
       bodies.set(id, body);
       bodiesMoved = true;
@@ -1080,7 +1249,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
       }
       tableMesh.geometry.dispose();
       for (const material of [dryTable, wetTable, mirrorMaterial, firstFront, nextFront, nextBack]) material.dispose();
-      for (const pass of [liquidDims, liquidAdds, faces, enlarge, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.flatMap((l) => [l.shade, l.plain])]) pass.dispose();
+      for (const pass of [liquidDims, liquidAdds, faces, enlarge, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.flatMap((l) => [...l.shades, l.plain, l.hollow])]) pass.dispose();
       for (const target of [behind, solids, gradedBehind, lastPicture, mirror, mirrorSoft, focused, soft, graded, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.faces, l.color])]) target.dispose();
       nothing.dispose();
       nothingBehind.dispose();

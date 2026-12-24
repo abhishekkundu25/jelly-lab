@@ -35,12 +35,18 @@ struct Dye {
   vec3 scatter;
 };
 
+#ifdef PEELED
+bool isFruit(int pattern) { return false; }
+#else
 bool isFruit(int pattern) { return TWIST(pattern).z > 0.0; }
+#endif
 
 float roundsAt(int pattern, vec3 rest) {
   vec4 rounds = ROUNDS(pattern), twist = TWIST(pattern);
+#ifndef PEELED
   // The outer rings are the thinnest.
   if (twist.z > 0.0) return min(dot(rest.xz, rest.xz), 1.0);
+#endif
   float at = dot(rest, rounds.xyz);
   if (twist.x > 0.0) at += twist.x * atan(rest.z, rest.x + 1e-5) / 6.2831853;
   if (twist.y > 0.0) {

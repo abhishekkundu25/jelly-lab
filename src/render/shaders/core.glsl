@@ -1,6 +1,10 @@
 // The pocket of liquid in a jelly that nothing has cut, see geometry/core.ts. It is a formula in the space of the jelly
 // at rest, so it costs no triangles and moves with whatever the jelly does.
 const float MELT = 0.1, NOWHERE = 1e3;
+// Without HOLLOW, the simple jelly neither looks into an open pocket nor knows how the liquid lies in it.
+#if defined(SOLID) || defined(PLAIN) && !defined(HOLLOW)
+#define SHUT
+#endif
 
 // What the blocks say about the pocket of this pixel. Read once, because a place in a block that is only known when the
 // shader runs makes everything that uses it slow to compile.
@@ -73,7 +77,7 @@ float airAt(vec3 rest) {
   if (airOf[0].w < 0.0) {
       return dot(airLevel.xyz, rest) - airLevel.w - dot(airOf[0].xyz, rest * rest) - 2.0 * dot(airOf[1].xyz, rest * rest.yzx);
   }
-#ifdef PLAIN
+#ifdef SHUT
   // An open pocket is taken as full or as empty.
   return fullness > 0.5 ? -1.0 : 1.0;
 #else
@@ -116,7 +120,7 @@ vec2 crossings(vec3 a, vec3 dir, float room, float over) {
     return vec2(steep > 1e-5 ? 2.0 * abs(over) / steep : NEVER, again > 0.0 ? again : NEVER);
   }
   vec2 found = vec2(NEVER);
-#ifndef PLAIN
+#ifndef SHUT
   float low = 0.0, before = over, high = 0.0, here = 0.0, middle = 0.0;
   // Twelve steps, and after one that has crossed the surface another look where a straight line between its ends would.
   bool closer = false;

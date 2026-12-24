@@ -28,6 +28,12 @@ test("a slow start counts more than a good name, and a quick one does not make a
   expect(strengthAfter(weak, 4000).mostPixels).toBeLessThan(weak.mostPixels);
 });
 
+test("a real GPU never counts as none on Direct3D", () => {
+  const strong = strengthOf(angle("NVIDIA", "NVIDIA GeForce RTX 3060")), weak = strengthOf(angle("Intel", "Intel(R) UHD Graphics 620"));
+  expect(strengthAfter(strong, 4000, true)).toBe(weak);
+  expect(strengthAfter(weak, 4000, true)).toBe(weak);
+});
+
 test("Direct3D is known by the name of the GPU, or by Windows where the browser keeps that to itself", () => {
   const windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", phone = "Mozilla/5.0 (Linux; Android 16; Pixel 10)";
   expect(isOnDirect3D(angle("Intel", "Intel(R) UHD Graphics 620"), windows)).toBe(true);

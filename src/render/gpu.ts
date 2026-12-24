@@ -30,8 +30,12 @@ const least = (...all: Strength[]) => all.reduce((a, b) => (b.mostPixels < a.mos
 /** What one can expect of a GPU by its name. */
 export const strengthOf = (name: string): Strength => KINDS.find(([pattern]) => pattern.test(name))?.[1] ?? UNKNOWN;
 
-/** The same, once it has shown how fast it is. A name can promise too much, for one in a laptop that saves power. */
-export const strengthAfter = (known: Strength, time: number): Strength => (time > HOPELESS ? least(known, NONE) : time > SLOW ? least(known, WEAK) : known);
+/**
+ * The same, once it has shown how fast it is. A name can promise too much, for one in a laptop that saves power. On
+ * Direct3D no real GPU counts as none for that, because so few pixels would be a mess on a large screen.
+ */
+export const strengthAfter = (known: Strength, time: number, isDirect3D = false): Strength =>
+  time > HOPELESS && !isDirect3D ? least(known, NONE) : time > SLOW ? least(known, WEAK) : known;
 
 /** Whether shaders go through the compiler of Direct3D. Some browsers keep the name to themselves, and on Windows it is almost always so. */
 export const isOnDirect3D = (name: string, browser: string): boolean => /Direct3D/.test(name) || (/Windows/.test(browser) && !/OpenGL|Vulkan/.test(name));
