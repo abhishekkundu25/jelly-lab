@@ -33,6 +33,9 @@ export const strengthOf = (name: string): Strength => KINDS.find(([pattern]) => 
 /** The same, once it has shown how fast it is. A name can promise too much, for one in a laptop that saves power. */
 export const strengthAfter = (known: Strength, time: number): Strength => (time > HOPELESS ? least(known, NONE) : time > SLOW ? least(known, WEAK) : known);
 
+/** Whether shaders go through the compiler of Direct3D. Some browsers keep the name to themselves, and on Windows it is almost always so. */
+export const isOnDirect3D = (name: string, browser: string): boolean => /Direct3D/.test(name) || (/Windows/.test(browser) && !/OpenGL|Vulkan/.test(name));
+
 /** The name of the GPU, or nothing where the browser keeps it to itself. */
 export function nameOf(gl: WebGLRenderingContext | WebGL2RenderingContext): string {
   const info = gl.getExtension("WEBGL_debug_renderer_info");

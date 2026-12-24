@@ -43,14 +43,27 @@ float coreAt(vec3 rest) {
 }
 
 // How much of each corner of a grid in an open pocket is liquid, four corners in a word. See liquid/inside.ts.
+// In Direct3D the last of them is apart for the same reason as in medium.glsl.
 layout(std140) uniform Shares {
+#ifdef DIRECT3D
+  uvec4 uShares[1023];
+  uvec4 uLastShares;
+#else
   uvec4 uShares[1024];
+#endif
 };
 #define NEVER 1e3
 // From the share of liquid to the distance from its surface, for the kernel in liquid/inside.ts.
 const float KERNEL_DEPTH = 0.138;
 
-float cornerAt(int i) { return float((uShares[i >> 4][(i >> 2) & 3] >> uint((i & 3) << 3)) & 255u); }
+float cornerAt(int i) {
+#ifdef DIRECT3D
+  uvec4 words = i < 16368 ? uShares[i >> 4] : uLastShares;
+  return float((words[(i >> 2) & 3] >> uint((i & 3) << 3)) & 255u);
+#else
+  return float((uShares[i >> 4][(i >> 2) & 3] >> uint((i & 3) << 3)) & 255u);
+#endif
+}
 
 // Direct3D copies a function to each place that calls it, and compiling every copy takes long. Whatever is needed for several
 // points is therefore called in a loop, from one place.

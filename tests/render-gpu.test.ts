@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { strengthAfter, strengthOf } from "../src/render/gpu";
+import { isOnDirect3D, strengthAfter, strengthOf } from "../src/render/gpu";
 
 const angle = (maker: string, name: string) => `ANGLE (${maker}, ${name} Direct3D11 vs_5_0 ps_5_0, D3D11)`;
 
@@ -26,4 +26,13 @@ test("a slow start counts more than a good name, and a quick one does not make a
   expect(strengthAfter(weak, 25)).toBe(weak);
   expect(strengthAfter(strong, 500)).toBe(weak);
   expect(strengthAfter(weak, 4000).mostPixels).toBeLessThan(weak.mostPixels);
+});
+
+test("Direct3D is known by the name of the GPU, or by Windows where the browser keeps that to itself", () => {
+  const windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", phone = "Mozilla/5.0 (Linux; Android 16; Pixel 10)";
+  expect(isOnDirect3D(angle("Intel", "Intel(R) UHD Graphics 620"), windows)).toBe(true);
+  expect(isOnDirect3D("Mozilla", windows)).toBe(true);
+  expect(isOnDirect3D("ANGLE (NVIDIA, Vulkan 1.3.0 (NVIDIA GeForce RTX 3060), NVIDIA)", windows)).toBe(false);
+  for (const [name, browser] of [["ANGLE (Apple, ANGLE Metal Renderer: Apple M6, Unspecified Version)", mac], ["Apple GPU", mac], ["", mac], ["Adreno (TM) 740", phone], ["", phone]] as const)
+    expect(isOnDirect3D(name, browser), `${name}, ${browser}`).toBe(false);
 });

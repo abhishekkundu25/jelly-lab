@@ -10,7 +10,14 @@
 uniform vec3 uAbsorb[MEDIA];
 uniform vec3 uScatter[MEDIA];
 uniform int uPattern[MEDIA]; // which pattern, or -1
-layout(std140) uniform Patterns { vec4 uWords[PATTERNS * WORDS]; }; // see media.ts
+// See media.ts. A block with nothing but one long array becomes a buffer in Direct3D, which takes a place like a texture does.
+// The jelly has 16 textures, and with a buffer beyond them the driver that comes with Windows ends the GPU process. So there
+// the last word, which is empty, has a name of its own.
+#ifdef DIRECT3D
+layout(std140) uniform Patterns { vec4 uWords[PATTERNS * WORDS - 1]; vec4 uLastWord; };
+#else
+layout(std140) uniform Patterns { vec4 uWords[PATTERNS * WORDS]; };
+#endif
 #define WORD(pattern, i) uWords[(pattern) * WORDS + (i)]
 #define ROUNDS(pattern) WORD(pattern, 16) // along each axis, and how wide the bands blend
 #define TWIST(pattern) WORD(pattern, 17) // rounds on the way around the middle, swirl, 1 for a fruit, stripes on the rind

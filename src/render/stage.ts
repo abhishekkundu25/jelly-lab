@@ -8,7 +8,7 @@ import { thicknessOf } from "../liquid/kinds";
 import { Puddle } from "../liquid/puddle";
 import { Skin } from "./skin";
 import { LIQUIDS, MEDIA, juiceIndex, mediumIndex, type Flavour } from "./flavours";
-import { NONE, nameOf, strengthAfter, strengthOf } from "./gpu";
+import { NONE, isOnDirect3D, nameOf, strengthAfter, strengthOf } from "./gpu";
 import { Hole, type HoleVisual } from "./hole";
 import type { GrinderVisual } from "./grinder";
 import { Herd } from "./herd";
@@ -210,7 +210,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   const aboveTable = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.001);
   renderer.clippingPlanes = [aboveTable];
   const camera = new THREE.PerspectiveCamera(VERTICAL_FOV, 1, 0.2, 60);
-  const gpu = nameOf(renderer.getContext());
+  const gpu = nameOf(renderer.getContext()), isDirect3D = isOnDirect3D(gpu, navigator.userAgent);
   let strength = strengthOf(gpu), mostPixels = strength.mostPixels;
   const room = new Room(renderer, strength === NONE ? 0.5 : 1);
   // The processor would need seconds for each picture of the full one, and that of Windows ends the GPU process over it.
@@ -346,6 +346,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
 
   const jellyShader = [tableChunk, mediumChunk, pocketsChunk, coreChunk, jellyFragment].join("\n");
   let lastPicture = floatTarget(1, 1);
+  const system: Record<string, number> = isDirect3D ? { DIRECT3D: 1 } : {};
   const layers: Layer[] = Array.from({ length: DETAIL.high.layers }, (_, i) => {
     const uniforms = {
       ...shared,
@@ -362,8 +363,8 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     faces: floatTarget(1, 1, { format: THREE.RGFormat }),
     color: floatTarget(1, 1, i === 0 ? {} : mipmapped),
     pane: i === 0 ? pane : innerPane,
-    shade: new ScreenPass(jellyShader, uniforms, {}, [cores.block, cores.shares]),
-    plain: new ScreenPass(jellyShader, uniforms, { PLAIN: 1 }, [cores.block, cores.shares]),
+    shade: new ScreenPass(jellyShader, uniforms, system, [cores.block, cores.shares]),
+    plain: new ScreenPass(jellyShader, uniforms, { PLAIN: 1, ...system }, [cores.block, cores.shares]),
     };
   });
   layers.forEach((layer) => {
