@@ -1,17 +1,20 @@
 import type { Stage } from "../render";
+import { cover, uncover } from "./loading";
 
 /** Milliseconds that a browser has to give the GPU back to a page that can be seen. */
 const PATIENCE = 4000;
 /** The same for drawing everything again, once there is one. */
 const LONG = 60_000;
-/** After so many milliseconds it says what is going on. */
-const QUIET = 400;
-/** Losing the GPU again within so many milliseconds is no accident. */
-const AGAIN = 180_000;
-/** Remembers across a reload when the GPU was lost, and that the picture has to be simpler. */
-const LOST = "jelly-lab.lost", SIMPLE = "jelly-lab.simple";
-/** Remembers for good that this browser loses the GPU over the full jelly, until there is another version of it. */
-const PLAIN = "jelly-lab.plain";
+/** Between two looks at whether it is back. */
+const LOOK = 100;
+/** Losing the GPU so many times, each within so many milliseconds of the one before, is no accident. */
+const TOO_OFTEN = 3, AGAIN = 180_000;
+/** Remembers across a reload when the GPU was lost. */
+const LOST = "jelly-lab.lost";
+/** Remembers for good how often it was lost over the full jelly. */
+const LOSSES = "jelly-lab.losses";
+/** A page of before remembered here to show the simple jelly for ever. */
+const OUTDATED = "jelly-lab.plain";
 
 /** Storage can be forbidden or full. */
 export const memory = {
@@ -29,14 +32,57 @@ export const memory = {
       // Then it is forgotten when the page is closed.
     }
   },
+  remove(store: () => Storage, key: string): void {
+    try {
+      store().removeItem(key);
+    } catch {
+      // Then there is nothing.
+    }
+  },
 };
 const session = () => sessionStorage, local = () => localStorage;
 
-/** Whether the full jelly was too much for this browser before. */
-export const wasTooMuch = (): boolean => memory.get(local, PLAIN) === navigator.userAgent;
+/** Raise it when the full jelly has become lighter, and everybody tries it again. */
+const JELLY = 1;
+/** After so many losses the full jelly is only tried again in another version of the browser, and then once. */
+const MOST_LOSSES = 3;
+/** Milliseconds until it is tried again after the first loss. Each time it takes `LONGER` times as long. */
+const WAIT = 86_400_000, LONGER = 4;
 
-/** Whether somebody has asked for a simpler picture after the GPU was lost twice. */
-export const wantsSimple = (): boolean => memory.get(session, SIMPLE) === "yes";
+/** How often a browser has lost the GPU over the full jelly, and when last. */
+export interface Losses {
+  readonly browser: string;
+  readonly jelly: number;
+  readonly count: number;
+  readonly last: number;
+}
+
+/** Whether to try the full jelly. A PC that never copes with it loses its GPU a few times, days apart, and not on every visit. */
+export function mayTry(losses: Losses | null, now: number, browser: string): boolean {
+  if (!losses || losses.jelly !== JELLY || losses.browser !== browser) return true;
+  return losses.count < MOST_LOSSES && now - losses.last > WAIT * LONGER ** (losses.count - 1);
+}
+
+export function afterLoss(losses: Losses | null, now: number, browser: string): Losses {
+  const before = losses?.jelly !== JELLY ? 0 : losses.browser === browser ? losses.count : Math.min(losses.count, MOST_LOSSES - 1);
+  return { browser, jelly: JELLY, count: before + 1, last: now };
+}
+
+function lossesOf(text: string | null): Losses | null {
+  try {
+    const found = JSON.parse(text ?? "null") as Losses | null;
+    return typeof found?.count === "number" && typeof found.last === "number" ? found : null;
+  } catch {
+    return null;
+  }
+}
+const known = (): Losses | null => lossesOf(memory.get(local, LOSSES));
+
+/** Whether the full jelly was too much for this browser not long ago. */
+export function wasTooMuch(): boolean {
+  memory.remove(local, OUTDATED);
+  return !mayTry(known(), Date.now(), navigator.userAgent);
+}
 
 interface Notice {
   readonly title: string;
@@ -52,7 +98,10 @@ export class Trouble {
   private box: HTMLElement | null = null;
   private readonly told: string[] = [];
 
-  constructor(private readonly stage: Stage, canvas: HTMLCanvasElement, private readonly onSecond: () => void) {
+  /** Called when there is a picture again, if something else than the full jelly has to become simpler. */
+  onBack = (): void => {};
+
+  constructor(private readonly stage: Stage, canvas: HTMLCanvasElement) {
     canvas.addEventListener("webglcontextlost", () => this.lost());
     addEventListener("error", ({ message, error }) => this.note(String((error as Error | undefined)?.stack ?? message)));
     addEventListener("unhandledrejection", ({ reason }) => this.note(String((reason as Error | undefined)?.stack ?? reason)));
@@ -80,36 +129,37 @@ export class Trouble {
     if (this.told.length < 5) this.told.push(text);
   }
 
+  /** The loading screen stands in for the picture until there is one again. Nobody has to know more than that. */
   private lost(): void {
-    let isAgain = Date.now() - Number(memory.get(session, LOST) ?? 0) < AGAIN;
-    // Now it is known why, and it does not happen again.
-    if (this.stage.isPlain && !wasTooMuch()) {
-      memory.set(local, PLAIN, navigator.userAgent);
-      isAgain = false;
-    } else memory.set(session, LOST, String(Date.now()));
-    this.note(`GPU lost after ${Math.round(performance.now())} ms${isAgain ? ", again" : ""}`);
-    if (isAgain) return this.giveUp();
+    const now = Date.now(), [last = 0, count = 0] = (memory.get(session, LOST) ?? "").split(" ").map(Number);
+    const times = now - last < AGAIN ? count + 1 : 1;
+    memory.set(session, LOST, `${now} ${times}`);
+    this.note(`GPU lost after ${Math.round(performance.now())} ms, ${times} in a row`);
+    // Now it is known why, and that will not be drawn again so soon.
+    const { isBlamed } = this.stage;
+    if (isBlamed) memory.set(local, LOSSES, JSON.stringify(afterLoss(known(), now, navigator.userAgent)));
+    cover();
+    if (times >= TOO_OFTEN) return this.giveUp();
     let waited = 0;
     const look = setInterval(() => {
       if (this.stage.isAlive) {
         clearInterval(look);
-        this.hide();
-        this.onSecond();
-      } else if (!document.hidden && (waited += QUIET) >= (this.stage.isComing ? LONG : PATIENCE)) {
+        uncover();
+        if (!isBlamed) this.onBack();
+      } else if (!document.hidden && (waited += LOOK) >= (this.stage.isComing ? LONG : PATIENCE)) {
         clearInterval(look);
         location.reload();
-      } else if (!this.box) this.show({ title: "The graphics card was reset", text: "One moment, the jelly comes back." });
-    }, QUIET);
+      }
+    }, LOOK);
   }
 
   /** Once more would only be the same again. */
   private giveUp(): void {
     this.show({
-      title: "The jelly is too much for this graphics card", button: "Try a simpler picture", details: this.report(),
-      text: "It was reset twice. With fewer pixels it should hold.",
+      title: "The graphics card keeps failing", button: "Try again", details: this.report(),
+      text: "It was reset several times. A newer graphics driver or another browser may help.",
       onPress: () => {
-        memory.set(session, SIMPLE, "yes");
-        memory.set(session, LOST, "0");
+        memory.remove(session, LOST);
         location.reload();
       },
     });

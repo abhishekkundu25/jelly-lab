@@ -255,6 +255,13 @@
             isCalm = true;
             root.classList.add("calm");
           },
+          /** Call it when all of this was taken away and is back. */
+          again() {
+            for (const one of root.getAnimations()) one.cancel();
+            addEventListener("resize", stand);
+            stand();
+            follow([[0, 0], [1, 0]]);
+          },
           /** Call it when the app runs, which then says itself how far it is. */
           arrive: () => files.disconnect(),
           /** Call it when the app has started. From then on an error is no reason to take the bear away. */

@@ -7,6 +7,8 @@ interface Loading {
   rise(goal: number, time: number): void;
   /** Lets it rise in steps, and nothing else moves, so that the processor has time for other things. */
   calm(): void;
+  /** Is empty again, and moves. Call it when it is back in the page. */
+  again(): void;
   /** Stops waiting for files. */
   arrive(): void;
   /** Stops waiting for errors. */
@@ -29,6 +31,13 @@ const REST = 130, FADE = 120;
 const names = Object.keys(PARTS) as Part[];
 let current = -1;
 let began = 0;
+
+/** The bear, once the game could be played. */
+let kept: Loading | null = null;
+/** Whether it has to be there, although it may just be going. */
+let isCovered = false;
+/** How far it rises, in how many milliseconds, while nobody knows how long the GPU needs to come back. */
+const HOPE = 0.8, SOME = 1500;
 
 /** Lets the browser show what has changed. Without that, nothing moves while the page is busy. */
 const breathe = (): Promise<void> =>
@@ -66,6 +75,7 @@ export function openUp(done: (pressed: boolean) => void): void {
   const { loading } = window;
   if (!loading) return done(false);
   const { root } = loading;
+  kept = loading;
   loading.stop();
   loading.rise(1, REST);
   const presses = ["pointerdown", "keydown"] as const;
@@ -78,9 +88,9 @@ export function openUp(done: (pressed: boolean) => void): void {
   };
   const fade = () => {
     clearTimeout(filling);
-    root.animate({ opacity: [1, 0] }, { duration: FADE, fill: "forwards" });
+    if (!isCovered) root.animate({ opacity: [1, 0] }, { duration: FADE, fill: "forwards" });
     setTimeout(() => {
-      root.remove();
+      if (!isCovered) root.remove();
       delete window.loading;
       play(false);
     }, FADE);
@@ -91,4 +101,26 @@ export function openUp(done: (pressed: boolean) => void): void {
     play(true);
   };
   for (const type of presses) addEventListener(type, press, true);
+}
+
+/** Puts the bear over the page again, because there is no picture. Before the first one it is there anyway. */
+export function cover(): void {
+  if (!kept) return;
+  isCovered = true;
+  if (!kept.root.isConnected) document.body.prepend(kept.root);
+  kept.again();
+  kept.rise(HOPE, SOME);
+}
+
+/** Takes it away. Call it when there is a picture. */
+export function uncover(): void {
+  if (!kept?.root.isConnected) return;
+  const { root } = kept;
+  isCovered = false;
+  kept.rise(1, REST);
+  setTimeout(() => {
+    if (isCovered) return;
+    root.animate({ opacity: [1, 0] }, { duration: FADE, fill: "forwards" });
+    setTimeout(() => isCovered || root.remove(), FADE);
+  }, REST);
 }

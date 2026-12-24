@@ -5,7 +5,7 @@ import { createHand } from "./app/hand";
 import { createMallet } from "./app/mallet";
 import { createPoke } from "./app/poke";
 import { createSpatula } from "./app/spatula";
-import { memory, Trouble, wantsSimple, wasTooMuch } from "./app/trouble";
+import { memory, Trouble, wasTooMuch } from "./app/trouble";
 import { createStone } from "./app/stone";
 import { createSwipe } from "./app/swipe";
 import { createFloat } from "./app/float";
@@ -56,13 +56,7 @@ await Promise.race([line?.awake, new Promise((done) => setTimeout(done, 30))]);
 const canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
 const stage = createStage(canvas, wasTooMuch());
 if (!stage.hasGpu) window.loading?.calm();
-/** It goes on after the first time, but not with as much to draw. */
-const trouble = new Trouble(stage, canvas, () => {
-  if (governor.quality === "low" || quality !== "auto") stage.spare();
-  governor.watch(Infinity, false, true);
-  applyQuality();
-});
-if (wantsSimple()) stage.spare();
+const trouble = new Trouble(stage, canvas);
 await next("sound");
 const view = new View(stage.camera, canvas);
 const audio = createAudio();
@@ -102,6 +96,17 @@ function applyQuality(): void {
   stage.setQuality(chosen);
   lab.maxPieces = MOST_PIECES[chosen];
 }
+
+function spare(): void {
+  governor.isLost = false;
+  stage.spare();
+}
+// It goes on after a GPU was lost, but not with as much to draw.
+trouble.onBack = () => {
+  if (quality === "auto") governor.watch(Infinity, false, true);
+  if (quality !== "auto" || governor.isLost) spare();
+  applyQuality();
+};
 
 let toolId: ToolId = "hand";
 let mould: MouldId = FIRST.mould;
@@ -280,11 +285,8 @@ function frame(now: number): void {
   // Everything stands still until there is a GPU again, also the loading screen.
   if (!stage.isAlive) return void (last = now);
   const gap = (now - last) / 1000;
-  if (quality === "auto" && governor.watch(gap, thermostat.isOver, !wasHidden && worked < gap / 2)) applyQuality();
-  if (governor.isLost) {
-    governor.isLost = false;
-    stage.spare();
-  }
+  if (quality === "auto" && governor.watch(gap, thermostat.isOver, !wasHidden && worked < gap / 2, stage.isSettling)) applyQuality();
+  if (governor.isLost) spare();
   wasHidden = false;
   wrong++;
   const start = performance.now();

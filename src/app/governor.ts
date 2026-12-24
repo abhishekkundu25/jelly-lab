@@ -8,6 +8,8 @@ const PATIENCE = 1.5;
 const LESS_PATIENCE = 0.75;
 /** One picture that takes this long is reason enough. Windows takes the GPU away from a page that keeps it busy for two seconds. */
 const GAP = 0.25;
+/** So many of them in a row are needed while programs are still being compiled, which can hold up one or two. */
+const GAPS = 4;
 /** Seconds of smooth frames before a better picture gets another chance. Doubles whenever that was a mistake. */
 const WAIT = 30;
 /** The same for the first time, if it did not begin with the best. */
@@ -33,6 +35,7 @@ export class Governor {
   private atBest = Infinity;
   /** Whether the quality in use has been given up before. */
   private retry = false;
+  private gaps = 0;
   /** Whether a picture was very late although it was the simplest. Set it back once something was done about that. */
   isLost = false;
 
@@ -44,8 +47,9 @@ export class Governor {
    * Returns true when `quality` has changed. `excused` is a frame that was late for a reason that will be gone soon. A very
    * long one can also be a hidden tab or a page that is busy, and only the caller knows, who says so with `isIdle`.
    */
-  watch(frame: number, excused = false, isIdle = false): boolean {
-    if (frame > GAP && isIdle && !excused) return this.fall();
+  watch(frame: number, excused = false, isIdle = false, isSettling = false): boolean {
+    this.gaps = frame > GAP ? this.gaps + 1 : 0;
+    if (frame > GAP && isIdle && !excused && (!isSettling || this.gaps >= GAPS)) return this.fall();
     if (frame > GAP || excused) return false;
     if (this.settle > 0) {
       this.settle -= frame;
@@ -82,6 +86,7 @@ export class Governor {
   private fall(): boolean {
     const at = ORDER.indexOf(this.quality);
     this.wait = Math.max(WAIT, 2 * this.wait);
+    this.gaps = 0;
     if (at < ORDER.length - 1) return this.change(at + 1, false);
     this.isLost = true;
     return false;

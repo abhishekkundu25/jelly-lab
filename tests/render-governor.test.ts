@@ -74,6 +74,17 @@ test("a single picture that takes very long is reason enough, unless the page wa
   expect(governor.isLost).toBe(true);
 });
 
+test("while programs are still being compiled, one late picture says nothing, but four in a row do", () => {
+  const governor = new Governor();
+  for (let i = 0; i < 9; i++) {
+    for (let late = 0; late < 3; late++) expect(governor.watch(0.6, false, true, true)).toBe(false);
+    governor.watch(1 / 60, false, true, true);
+  }
+  expect(governor.quality).toBe("high");
+  for (let late = 0; late < 4; late++) governor.watch(0.6, false, true, true);
+  expect(governor.quality).toBe("medium");
+});
+
 test("one that begins with less tries the better picture soon", () => {
   const governor = new Governor("low");
   let time = 0;
