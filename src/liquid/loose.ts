@@ -146,7 +146,7 @@ export class Loose {
   near: readonly number[] = [];
 
   constructor(private readonly kinds: readonly Thickness[]) {
-    compiled ??= new WebAssembly.Module(Uint8Array.from(atob(MODULE), (c) => c.charCodeAt(0)));
+    compiled ??= new WebAssembly.Module(Uint8Array.from(MODULE, (letter) => letter.charCodeAt(0)));
     const kernel = (this.kernel = new WebAssembly.Instance(compiled).exports as unknown as Kernel);
     const { buffer } = kernel.memory;
     kernel.prepare();

@@ -42,7 +42,7 @@ let compiled: WebAssembly.Module | undefined;
 
 /** A new instance of the compiled code, with a memory of its own. */
 export function instantiate(callbacks: Callbacks = { impact() {} }): WebAssembly.Exports {
-  compiled ??= new WebAssembly.Module(Uint8Array.from(atob(MODULE), (c) => c.charCodeAt(0)));
+  compiled ??= new WebAssembly.Module(Uint8Array.from(MODULE, (letter) => letter.charCodeAt(0)));
   const env = { hypot2: Math.hypot, hypot3: Math.hypot, sin: Math.sin, acos: Math.acos, room_for_joints() {}, ...callbacks };
   return new WebAssembly.Instance(compiled, { env }).exports;
 }

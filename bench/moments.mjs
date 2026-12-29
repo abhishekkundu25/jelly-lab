@@ -31,9 +31,9 @@ async function make(name, commit) {
   const from = join(folder, "source", name), out = join(folder, name);
   for (const one of [from, out]) rmSync(one, { recursive: true, force: true });
   mkdirSync(from, { recursive: true });
-  if (commit) execFileSync("tar", ["-x", "-C", from], { input: execFileSync("git", ["-C", root, "archive", commit, "src", "dev", "bench/reference", "bench/research", "vite.config.ts", "index.html", "field.html", "package.json", "package-lock.json", "tsconfig.json"], { maxBuffer: 1e9 }) });
+  if (commit) execFileSync("tar", ["-x", "-C", from], { input: execFileSync("git", ["-C", root, "archive", commit, "src", "dev", "scripts", "bench/reference", "bench/research", "vite.config.ts", "index.html", "field.html", "package.json", "package-lock.json", "tsconfig.json"], { maxBuffer: 1e9 }) });
   else for (const one of execFileSync("git", ["-C", root, "ls-files", "-co", "--exclude-standard"], { encoding: "utf8" }).trim().split("\n"))
-    if (/^(src|bench\/(moments|reference|research)|dev|vite\.config|index|field|package|tsconfig)/.test(one) && existsSync(join(root, one))) cpSync(join(root, one), join(from, one));
+    if (/^(src|scripts|bench\/(moments|reference|research)|dev|vite\.config|index|field|package|tsconfig)/.test(one) && existsSync(join(root, one))) cpSync(join(root, one), join(from, one));
   // The moments are always those of today.
   cpSync(join(root, "bench/moments"), join(from, "bench/moments"), { recursive: true });
   const lock = (at) => readFileSync(join(at, "package-lock.json"), "utf8");
@@ -41,9 +41,9 @@ async function make(name, commit) {
   else execFileSync("npm", ["ci", "--no-audit", "--no-fund", "--ignore-scripts"], { cwd: from, stdio: "ignore" });
   const vite = (...rest) => execFileSync("node_modules/.bin/vite", ["build", "--logLevel", "warn", "--emptyOutDir", ...rest], { cwd: from, stdio: "inherit" });
   vite("--outDir", `${out}/game`);
-  const { shaders } = await import(join(from, "vite.config.ts"));
+  const squeeze = join(from, "scripts/squeeze.ts"), plugins = existsSync(squeeze) ? [(await import(squeeze)).shaders] : [];
   await build({
-    root: from, base: "./", configFile: false, logLevel: "warn", plugins: [shaders],
+    root: from, base: "./", configFile: false, logLevel: "warn", plugins,
     build: { target: "es2023", outDir: `${out}/moments`, emptyOutDir: true, chunkSizeWarningLimit: 5000, rolldownOptions: { input: join(from, "bench/moments/page.html") } },
   });
   console.log("Built", name, commit ?? "from the working tree");
