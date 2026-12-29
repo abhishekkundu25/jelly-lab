@@ -47,7 +47,7 @@ export class Vector3 {
     this.z = list[at + 2]!;
     return this;
   }
-  /** Apart from `toArray`, so that all lists are alike here, which is much faster. */
+  /** Apart from `toArray`, since crumbs write thousands of these in a picture, and that is only fast where all lists are alike. */
   writeTo(list: Float32Array | Float64Array, at: number): void {
     list[at] = this.x;
     list[at + 1] = this.y;
@@ -180,6 +180,55 @@ export class Vector3 {
   }
 }
 
+export class Vector2 {
+  x = 0;
+  y = 0;
+  constructor(x = 0, y = 0) {
+    this.set(x, y);
+  }
+
+  set(x: number, y: number): this {
+    this.x = x;
+    this.y = y;
+    return this;
+  }
+  copy({ x, y }: Vector2): this {
+    return this.set(x, y);
+  }
+  multiplyScalar(by: number): this {
+    return this.set(this.x * by, this.y * by);
+  }
+  ceil(): this {
+    return this.set(Math.ceil(this.x), Math.ceil(this.y));
+  }
+  equals({ x, y }: Vector2): boolean {
+    return this.x === x && this.y === y;
+  }
+}
+
+/** Four numbers. As an area they are its left lower corner, its width and its height. */
+export class Vector4 {
+  x = 0;
+  y = 0;
+  z = 0;
+  w = 0;
+  constructor(x = 0, y = 0, z = 0, w = 0) {
+    this.set(x, y, z, w);
+  }
+
+  set(x: number, y: number, z: number, w: number): this {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    this.w = w;
+    return this;
+  }
+  applyMatrix4({ elements: m }: Matrix4): this {
+    const { x, y, z, w } = this;
+    return this.set(m[0]! * x + m[4]! * y + m[8]! * z + m[12]! * w, m[1]! * x + m[5]! * y + m[9]! * z + m[13]! * w, m[2]! * x + m[6]! * y + m[10]! * z + m[14]! * w, m[3]! * x + m[7]! * y + m[11]! * z + m[15]! * w);
+  }
+}
+
 /** Column by column, as on the graphics chip. */
 export class Matrix3 {
   readonly elements = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -251,6 +300,27 @@ export class Matrix4 {
     for (let i = 0; i < 16; i++) this.elements[i] = elements[i]!;
     return this;
   }
+  fromArray(list: ArrayLike<number>, at = 0): this {
+    for (let i = 0; i < 16; i++) this.elements[i] = list[at + i]!;
+    return this;
+  }
+  multiplyMatrices({ elements: a }: Matrix4, { elements: b }: Matrix4): this {
+    const out: number[] = [];
+    for (let i = 0; i < 16; i++) {
+      const row = i & 3, column = i - row;
+      out.push(a[row]! * b[column]! + a[row + 4]! * b[column + 1]! + a[row + 8]! * b[column + 2]! + a[row + 12]! * b[column + 3]!);
+    }
+    return this.fromArray(out);
+  }
+  /** Turns, and then moves to a place. */
+  compose({ x: px, y: py, z: pz }: Vector3, { x, y, z, w }: Quaternion): this {
+    return this.set(
+      1 - (y * (y + y) + z * (z + z)), x * (y + y) + w * (z + z), x * (z + z) - w * (y + y), 0,
+      x * (y + y) - w * (z + z), 1 - (x * (x + x) + z * (z + z)), y * (z + z) + w * (x + x), 0,
+      x * (z + z) + w * (y + y), y * (z + z) - w * (x + x), 1 - (x * (x + x) + y * (y + y)), 0,
+      px, py, pz, 1,
+    );
+  }
 }
 
 /** A turn. */
@@ -270,10 +340,18 @@ export class Quaternion {
     this.w = w;
     return this;
   }
+  copy({ x, y, z, w }: Quaternion): this {
+    return this.set(x, y, z, w);
+  }
   /** Around an axis that is 1 long, in radians. */
   setFromAxisAngle({ x, y, z }: Vector3, angle: number): this {
     const s = Math.sin(angle / 2);
     return this.set(x * s, y * s, z * s, Math.cos(angle / 2));
+  }
+  /** Turns first like the other one, and then as it did before. */
+  multiply({ x: bx, y: by, z: bz, w: bw }: Quaternion): this {
+    const { x, y, z, w } = this;
+    return this.set(x * bw + w * bx + y * bz - z * by, y * bw + w * by + z * bx - x * bz, z * bw + w * bz + x * by - y * bx, w * bw - x * bx - y * by - z * bz);
   }
 }
 
@@ -305,6 +383,16 @@ export class Box3 {
   isEmpty(): boolean {
     const { min, max } = this;
     return max.x < min.x || max.y < min.y || max.z < min.z;
+  }
+  copy({ min, max }: Box3): this {
+    this.min.copy(min);
+    this.max.copy(max);
+    return this;
+  }
+  union({ min, max }: Box3): this {
+    this.min.min(min);
+    this.max.max(max);
+    return this;
   }
   expandByPoint(point: Vector3): this {
     this.min.min(point);

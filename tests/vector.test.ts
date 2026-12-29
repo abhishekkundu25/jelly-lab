@@ -1,10 +1,18 @@
 import { describe, expect, test } from "vitest";
 import { Camera } from "../src/core/camera.ts";
-import { Box3, clamp, Matrix3, Ray, smoothstep, Vector3 } from "../src/core/vector.ts";
+import { Box3, clamp, Matrix3, Matrix4, Quaternion, Ray, smoothstep, Vector3 } from "../src/core/vector.ts";
 
 const close = (a: Iterable<number>, b: Iterable<number>) => [...a].forEach((v, i) => expect(v).toBeCloseTo([...b][i]!, 10));
 
 describe("vectors", () => {
+  test("a turn is the same as a quaternion and as a matrix, also two of them in a row", () => {
+    const a = new Quaternion().setFromAxisAngle(new Vector3(1, 2, 3).normalize(), 0.7), b = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), -1.3), at = new Vector3(4, 5, 6);
+    const both = new Quaternion().copy(a).multiply(b), whole = new Matrix4().multiplyMatrices(new Matrix4().compose(new Vector3(), a), new Matrix4().compose(new Vector3(), b));
+    close(at.clone().applyQuaternion(both), at.clone().applyQuaternion(b).applyQuaternion(a));
+    close(at.clone().applyMatrix4(whole), at.clone().applyQuaternion(both));
+    close(at.clone().applyMatrix4(new Matrix4().compose(new Vector3(1, 1, 1), a)), at.clone().applyQuaternion(a).add(new Vector3(1, 1, 1)));
+  });
+
   test("a matrix undoes what its inverse does", () => {
     const m = new Matrix3().set(1, 2, 3, 0, 1, 4, 5, 6, 0), at = new Vector3(1, -2, 3);
     close(at.clone().applyMatrix3(m).applyMatrix3(m.clone().invert()), at);

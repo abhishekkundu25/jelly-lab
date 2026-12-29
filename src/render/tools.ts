@@ -1,15 +1,19 @@
-import * as THREE from "three";
+import { Quaternion, Vector3 } from "../core/vector";
+import type { Box3, Matrix4 } from "../core/vector";
 import type { Vec3 } from "../core/types";
-import { Grinder } from "./grinder";
+import { arc, bow, capsule, lathe, sheet, tube, type Form, type Spot } from "./forms";
+import { BYTES, COLOURS, Texture } from "./gl";
+import { Grinder, type GrinderVisual } from "./grinder";
+import { Things } from "./things";
 
 export type ToolVisual =
   | { type: "none" }
   | { type: "hammer"; position: Vec3; swing: number }
   | { type: "spatula"; position: Vec3; yaw: number };
 
-const UP = new THREE.Vector3(0, 1, 0);
+const X = new Vector3(1, 0, 0), UP = new Vector3(0, 1, 0);
 
-function woodTexture(light: string, dark: string): THREE.CanvasTexture {
+function woodTexture(light: string, dark: string): Texture {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 1024;
@@ -27,14 +31,10 @@ function woodTexture(light: string, dark: string): THREE.CanvasTexture {
     context.bezierCurveTo(x + bend, 340, x - bend, 680, x + bend * 0.5, 1034);
     context.stroke();
   }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.anisotropy = 8;
-  return texture;
+  return new Texture(256, 1024, { format: COLOURS, filter: "copies", repeats: true, reads: 8 }).fill(canvas);
 }
 
-function brushedTexture(): THREE.CanvasTexture {
+function brushedTexture(): Texture {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 512;
   const context = canvas.getContext("2d")!;
@@ -45,138 +45,99 @@ function brushedTexture(): THREE.CanvasTexture {
     context.fillStyle = `rgba(${shade},${shade},${shade},0.22)`;
     context.fillRect(Math.random() * 512, 0, 0.6 + Math.random(), 512);
   }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.anisotropy = 8;
-  return texture;
+  return new Texture(512, 512, { format: BYTES, filter: "copies", repeats: true, reads: 8 }).fill(canvas);
 }
 
 /** Tapered bar with rounded cross-section, along +y from 0 to `length`. */
-function grip(length: number, width: number, depth: number, swell: number): THREE.BufferGeometry {
-  const geometry = new THREE.CapsuleGeometry(0.5, 1, 14, 32, 24);
-  const p = geometry.attributes.position!;
-  for (let i = 0; i < p.count; i++) {
-    const t = (p.getY(i) + 1) / 2;
+function grip(length: number, width: number, depth: number, swell: number): Form {
+  return capsule(0.5, 1, 14, 32, 24).bend(([x, y, z]) => {
+    const t = (y + 1) / 2;
     const cap = Math.min(1, Math.min(t, 1 - t) * 11);
-    const x = p.getX(i), z = p.getZ(i);
     const r = Math.hypot(x, z) || 1;
     const round = Math.sqrt(1 - (1 - cap) ** 2);
     const shape = round * (1 + swell * Math.sin(Math.PI * t) - 0.12 * t);
-    p.setXYZ(i, (x / r) * 0.5 * width * shape * (r > 1e-3 ? 1 : 0), t * length, (z / r) * 0.5 * depth * shape * (r > 1e-3 ? 1 : 0));
-  }
-  geometry.computeVertexNormals();
-  return geometry;
+    return [(x / r) * 0.5 * width * shape * (r > 1e-3 ? 1 : 0), t * length, (z / r) * 0.5 * depth * shape * (r > 1e-3 ? 1 : 0)];
+  }).smooth();
 }
 
-function plateGeometry(): THREE.BufferGeometry {
-  const w = 0.42, l = 0.62, r = 0.12;
-  const shape = new THREE.Shape();
-  shape.moveTo(-w + r, l);
-  shape.lineTo(w - r, l);
-  shape.quadraticCurveTo(w, l, w, l - r);
-  shape.lineTo(w * 0.86, -l + 0.2);
-  shape.quadraticCurveTo(w * 0.8, -l, 0.14, -l - 0.05);
-  shape.lineTo(-0.14, -l - 0.05);
-  shape.quadraticCurveTo(-w * 0.8, -l, -w * 0.86, -l + 0.2);
-  shape.lineTo(-w, l - r);
-  shape.quadraticCurveTo(-w, l, -w + r, l);
-  for (const x of [-0.17, 0, 0.17]) {
-    const slot = new THREE.Path();
-    slot.absarc(x, 0.3, 0.032, 0, Math.PI, false);
-    slot.absarc(x, -0.25, 0.032, Math.PI, 2 * Math.PI, false);
-    shape.holes.push(slot);
-  }
-  const geometry = new THREE.ExtrudeGeometry(shape, { depth: 0.012, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 16 });
-  geometry.rotateX(-Math.PI / 2);
-  const position = geometry.attributes.position!;
-  const normal = geometry.attributes.normal!;
+function plate(): Form {
+  const w = 0.42, l = 0.62, r = 0.12, STEPS = 16;
+  const outline: Spot[] = [
+    [-w + r, l], ...bow([w - r, l], [w, l], [w, l - r], STEPS), ...bow([w * 0.86, -l + 0.2], [w * 0.8, -l], [0.14, -l - 0.05], STEPS),
+    ...bow([-0.14, -l - 0.05], [-w * 0.8, -l], [-w * 0.86, -l + 0.2], STEPS), ...bow([-w, l - r], [-w, l], [-w + r, l], STEPS),
+  ];
+  const slots = [-0.17, 0, 0.17].map((x) => [...arc(x, 0.3, 0.032, 0, Math.PI, 2 * STEPS), ...arc(x, -0.25, 0.032, Math.PI, 2 * Math.PI, 2 * STEPS)]);
+  const form = sheet(outline, slots, { depth: 0.012, bevel: { size: 0.006, depth: 0.004, steps: 2, inset: 0 } }).turn(0, -Math.PI / 2), { position, normal } = form;
   // Slightly dished, so that it mirrors a gradient and not one flat tone.
-  for (let i = 0; i < normal.count; i++) {
-    if (normal.getY(i) < 0.9) continue;
-    const dished = new THREE.Vector3(position.getX(i) * -0.5, 1, position.getZ(i) * -0.45).normalize();
-    normal.setXYZ(i, dished.x, dished.y, dished.z);
-  }
-  return geometry;
+  for (let i = 0; i < normal.length; i += 3)
+    if (normal[i + 1]! >= 0.9) new Vector3(position[i]! * -0.5, 1, position[i + 2]! * -0.45).normalize().writeTo(normal, i);
+  return form;
 }
 
 export class Tools {
-  readonly scene = new THREE.Scene();
-  readonly grinder = new Grinder();
-  /** The small lights of table.glsl, for the things in this scene. */
-  readonly lights = [new THREE.PointLight(0, 0), new THREE.PointLight(0, 0)] as const;
-  private readonly hammer = new THREE.Group();
-  private readonly spatula = new THREE.Group();
-  private readonly textures: THREE.Texture[] = [];
+  readonly things: Things;
+  readonly grinder: Grinder;
+  private readonly hammer;
+  private readonly spatula;
 
-  constructor() {
+  /** `modelMatrix` is where the thing is that is being drawn, for all shaders that ask. */
+  constructor(modelMatrix: { value: Matrix4 }) {
+    const things = (this.things = new Things(modelMatrix));
+    this.grinder = new Grinder(things);
+    const hammer = (this.hammer = things.group()), spatula = (this.spatula = things.group());
     const beech = woodTexture("#d3a772", "#7d4d22");
     const walnut = woodTexture("#4a2e1d", "#170b05");
     const brushed = brushedTexture();
-    this.textures.push(beech, walnut, brushed);
-    const polished = new THREE.MeshPhysicalMaterial({ color: 0xf0f3f5, map: brushed, metalness: 1, roughness: 0.24 });
-    const steel = new THREE.MeshPhysicalMaterial({ color: 0xcfd1d3, metalness: 1, roughness: 0.24 });
-    const dark = new THREE.MeshPhysicalMaterial({ map: walnut, roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.3 });
-    const pale = new THREE.MeshPhysicalMaterial({ map: beech, roughness: 0.55, clearcoat: 0.12, clearcoatRoughness: 0.4 });
-    const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material, parent: THREE.Object3D) => {
-      const object = new THREE.Mesh(geometry, material);
-      parent.add(object);
-      return object;
-    };
+    const polished = things.stuff({ colour: 0xf0f3f5, picture: brushed, metal: 1, rough: 0.24 });
+    const steel = things.stuff({ colour: 0xcfd1d3, metal: 1, rough: 0.24 });
+    const dark = things.stuff({ colour: 0xffffff, picture: walnut, rough: 0.42, coat: 0.35, coatRough: 0.3 });
+    const pale = things.stuff({ colour: 0xffffff, picture: beech, rough: 0.55, coat: 0.12, coatRough: 0.4 });
 
-    const head = new THREE.LatheGeometry([[0, 0], [0.33, 0], [0.365, 0.015], [0.38, 0.05], [0.395, 0.45], [0.38, 0.85], [0.365, 0.885], [0.33, 0.9], [0, 0.9]].map(([x, y]) => new THREE.Vector2(x, y)), 56);
-    mesh(head, pale, this.hammer);
-    mesh(grip(3.4, 0.2, 0.16, 0.15).rotateX(Math.PI / 2).translate(0, 0.45, -0.46), pale, this.hammer);
+    things.add(lathe([[0, 0], [0.33, 0], [0.365, 0.015], [0.38, 0.05], [0.395, 0.45], [0.38, 0.85], [0.365, 0.885], [0.33, 0.9], [0, 0.9]], 56), pale, hammer);
+    things.add(grip(3.4, 0.2, 0.16, 0.15).turn(0, Math.PI / 2).move(0, 0.45, -0.46), pale, hammer);
 
-    mesh(plateGeometry(), polished, this.spatula);
-    const neck = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.012, 0.55), new THREE.Vector3(0, 0.03, 0.8), new THREE.Vector3(0, 0.3, 1.08), new THREE.Vector3(0, 0.75, 1.5)]);
-    mesh(new THREE.TubeGeometry(neck, 32, 0.035, 12), steel, this.spatula);
-    mesh(grip(1.9, 0.2, 0.15, 0.12).rotateX(0.82).translate(0, 0.7, 1.45), dark, this.spatula);
-    this.scene.add(this.hammer, this.spatula, this.grinder.group, ...this.lights);
+    things.add(plate(), polished, spatula);
+    const neck = [new Vector3(0, 0.012, 0.55), new Vector3(0, 0.03, 0.8), new Vector3(0, 0.3, 1.08), new Vector3(0, 0.75, 1.5)];
+    things.add(tube(neck, false, 32, 0.035, 12), steel, spatula);
+    things.add(grip(1.9, 0.2, 0.15, 0.12).turn(0, 0.82).move(0, 0.7, 1.45), dark, spatula);
     this.set({ type: "none" });
   }
 
-  /** Whether anything of the scene shows. */
+  /** Whether anything of all this shows. */
   get present(): boolean {
-    return this.scene.children.some((object) => object.visible && object instanceof THREE.Group);
+    return this.inHand || this.grinder.group.isShown;
   }
 
   /** Where the things that show are. */
-  *boxes(): Iterable<THREE.Box3> {
-    for (const group of [this.hammer, this.spatula, this.grinder.group])
-      if (group.visible) yield new THREE.Box3().setFromObject(group);
+  boxes(): Box3[] {
+    return [this.hammer, this.spatula, this.grinder.group].filter(({ isShown }) => isShown).map((group) => this.things.boxOf(group));
   }
 
   get inHand(): boolean {
-    return [this.hammer, this.spatula].some((group) => group.visible);
+    return this.hammer.isShown || this.spatula.isShown;
   }
 
   set(tool: ToolVisual): void {
-    this.hammer.visible = tool.type === "hammer";
-    this.spatula.visible = tool.type === "spatula";
+    this.hammer.isShown = tool.type === "hammer";
+    this.spatula.isShown = tool.type === "spatula";
     if (tool.type === "hammer") {
       const lift = 1 - tool.swing;
-      this.hammer.rotation.order = "YXZ";
-      this.hammer.rotation.set(-0.95 * lift, 0.65, 0);
-      this.hammer.position.set(...tool.position).addScaledVector(UP, 0.75 * lift);
+      this.hammer.turn.setFromAxisAngle(UP, 0.65).multiply(new Quaternion().setFromAxisAngle(X, -0.95 * lift));
+      this.hammer.place.set(...tool.position).addScaledVector(UP, 0.75 * lift);
     } else if (tool.type === "spatula") {
-      this.spatula.position.set(...tool.position);
-      this.spatula.rotation.y = tool.yaw;
+      this.spatula.place.set(...tool.position);
+      this.spatula.turn.setFromAxisAngle(UP, tool.yaw);
     }
+    this.things.settle();
+  }
+
+  setGrinder(visual: GrinderVisual | null, dt: number): void {
+    this.grinder.set(visual, dt);
+    this.things.settle();
   }
 
   /** Only to have every material drawn once. */
   showAll(): void {
-    for (const group of [this.hammer, this.spatula]) group.visible = true;
-  }
-
-  dispose(): void {
-    this.grinder.dispose();
-    this.scene.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      object.geometry.dispose();
-      (object.material as THREE.Material).dispose();
-    });
-    for (const texture of this.textures) texture.dispose();
+    this.hammer.isShown = this.spatula.isShown = true;
   }
 }

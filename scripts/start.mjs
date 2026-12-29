@@ -116,12 +116,12 @@ function watch(isSync) {
 }
 
 const shaders = join(root, "src/render/shaders"), files = readdirSync(shaders).filter((name) => /\.(frag|vert)\.glsl$/.test(name)).map((name) => [name.replace(".glsl", ""), readFileSync(join(shaders, name), "utf8").replace(/\r/g, "").trim()]);
-/** Which of our files a program is made of. Those of three.js have names of their own. */
+/** Which of our files a program is made of. */
 const nameOf = (sources) => {
   const [vertex, fragment] = sources.map((text) => text.replace(/\r/g, ""));
   const ours = files.filter(([name, text]) => (name.endsWith("vert") ? vertex : fragment).includes(text)).map(([name]) => name).filter((name) => name !== "fullscreen.vert");
-  const extra = ["PANE", "PUDDLE", "BEHIND", "FRONT", "BEYOND", "JELLY", "PLAIN", "HOLLOW", "SOLID", "PEELED"].filter((name) => new RegExp(`#define ${name} `).test(fragment));
-  return [...(ours.length ? ours : [/#define SHADER_NAME (\S+)/.exec(fragment)?.[1] ?? /#define SHADER_TYPE (\S+)/.exec(fragment)?.[1] ?? "?"]), ...extra].join(" ");
+  const extra = ["PANE", "PUDDLE", "BEHIND", "FRONT", "BEYOND", "JELLY", "PLAIN", "HOLLOW", "SOLID", "PEELED", "EVEN", "PICTURE", "SCRATCHED", "TINTED", "COATED", "BLACK"].filter((name) => new RegExp(`#define ${name} `).test(fragment));
+  return [...(ours.length ? ours : ["?"]), ...extra].join(" ");
 };
 
 const flags = [`--use-angle=${angle}`, "--enable-gpu", "--ignore-gpu-blocklist", "--mute-audio", ...(angle === "swiftshader" ? ["--enable-unsafe-swiftshader"] : [])];

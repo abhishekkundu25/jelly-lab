@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Matrix4, Vector2, Vector3 } from "../core/vector";
 import { TO_KEY } from "./environment";
 import type { Cores } from "./cores";
 import { mediumUniforms } from "./media";
@@ -6,7 +6,9 @@ import type { Pool } from "./pool";
 import opticsChunk from "./shaders/optics.glsl?raw";
 import mediumChunk from "./shaders/medium.glsl?raw";
 import pocketsChunk from "./shaders/pockets.glsl?raw";
-import { clear, floatTarget, PointPass, ScreenPass, shader, type Uniforms } from "./passes";
+import { Shape, Target, type Gpu, type Shader, type Uniforms } from "./gl";
+import { ScreenPass, shader } from "./passes";
+import type { Things } from "./things";
 import lightVertex from "./shaders/lightspace.vert.glsl?raw";
 import depthFragment from "./shaders/lightdepth.frag.glsl?raw";
 import blockFragment from "./shaders/lightblock.frag.glsl?raw";
@@ -50,8 +52,8 @@ export interface LightDetail {
 }
 
 export interface Bounds {
-  min: THREE.Vector3;
-  max: THREE.Vector3;
+  min: Vector3;
+  max: Vector3;
 }
 
 /**
@@ -59,92 +61,88 @@ export interface Bounds {
  * along the light onto y = 0 and looked up by its x and z there.
  */
 export class LightMaps {
-  readonly region = new THREE.Vector3(0, 0, 3);
-  readonly depth = floatTarget(1, 1);
-  readonly near = floatTarget(1, 1, { depthBuffer: true });
-  readonly key = floatTarget(1, 1, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
-  readonly ambient = floatTarget(AMBIENT_SIZE, AMBIENT_SIZE);
+  readonly region = new Vector3(0, 0, 3);
+  readonly depth = new Target(1, 1);
+  readonly near = new Target(1, 1, { depth: "hides" });
+  readonly key = new Target(1, 1, { filter: "copies" });
+  readonly ambient = new Target(AMBIENT_SIZE, AMBIENT_SIZE);
   /** Moist film left on the table. */
-  wet = floatTarget(WET_SIZE, WET_SIZE);
-  private wetBefore = floatTarget(WET_SIZE, WET_SIZE);
-  private readonly far = floatTarget(1, 1, { depthBuffer: true });
-  private readonly photons = floatTarget(1, 1);
-  private readonly softPhotons = floatTarget(1, 1);
-  private readonly finerCover = floatTarget(1, 1);
-  private readonly cover = floatTarget(COVER_SIZE, COVER_SIZE);
-  private readonly penumbra = floatTarget(COVER_SIZE, COVER_SIZE);
-  private readonly overhead = floatTarget(AMBIENT_SIZE, AMBIENT_SIZE);
-  private readonly blurA = floatTarget(AMBIENT_SIZE, AMBIENT_SIZE);
-  private readonly tight = floatTarget(AMBIENT_SIZE, AMBIENT_SIZE);
-  private readonly wide = floatTarget(AMBIENT_SIZE, AMBIENT_SIZE);
+  wet = new Target(WET_SIZE, WET_SIZE);
+  private wetBefore = new Target(WET_SIZE, WET_SIZE);
+  private readonly far = new Target(1, 1, { depth: "hides" });
+  private readonly photons = new Target(1, 1);
+  private readonly softPhotons = new Target(1, 1);
+  private readonly finerCover = new Target(1, 1);
+  private readonly cover = new Target(COVER_SIZE, COVER_SIZE);
+  private readonly penumbra = new Target(COVER_SIZE, COVER_SIZE);
+  private readonly overhead = new Target(AMBIENT_SIZE, AMBIENT_SIZE);
+  private readonly blurA = new Target(AMBIENT_SIZE, AMBIENT_SIZE);
+  private readonly tight = new Target(AMBIENT_SIZE, AMBIENT_SIZE);
+  private readonly wide = new Target(AMBIENT_SIZE, AMBIENT_SIZE);
 
-  private readonly light = { value: new THREE.Vector3() };
+  private readonly light = { value: new Vector3() };
   private readonly keyLight = TO_KEY.clone().negate();
-  private readonly overheadLight = new THREE.Vector3(0, -1, 0);
-  private readonly depthMaterial: THREE.RawShaderMaterial;
-  private readonly blockMaterial: THREE.RawShaderMaterial;
-  private readonly blockHeightMaterial: THREE.RawShaderMaterial;
-  private readonly nearMaterial: THREE.RawShaderMaterial;
-  private readonly farMaterial: THREE.RawShaderMaterial;
-  private readonly contactMaterial: THREE.RawShaderMaterial;
-  private readonly photonPass: PointPass;
+  private readonly overheadLight = new Vector3(0, -1, 0);
+  private readonly depthShader: Shader;
+  private readonly blockShader: Shader;
+  private readonly blockHeightShader: Shader;
+  private readonly nearShader: Shader;
+  private readonly farShader: Shader;
+  private readonly contactShader: Shader;
+  private readonly photonShader: Shader;
+  /** Their places are worked out by their numbers. */
+  private readonly photonPoints = new Shape(0, {}, null, "points");
   private readonly coverPass: ScreenPass;
   private readonly penumbraPass: ScreenPass;
   private readonly keyPass: ScreenPass;
   private readonly blurPass: ScreenPass;
   private readonly mixPass: ScreenPass;
   private readonly dryPass: ScreenPass;
-  private readonly camera = new THREE.Camera();
   private grids = { sharp: 1, soft: 1 };
   /** Seconds since anything moved. */
   private quiet = 0;
   /** Seconds that the film is behind, and how much of them it dries. */
   private due = { time: 0, drying: 0 };
 
-  constructor(private readonly renderer: THREE.WebGLRenderer, cores: Cores, pool: Pool) {
+  /** `modelMatrix` is where the thing is that is being drawn. */
+  constructor(private readonly gpu: Gpu, cores: Cores, pool: Pool, modelMatrix: { value: Matrix4 }) {
     const uRegion = { value: this.region };
-    const base: Uniforms = { uLight: this.light, uRegion };
-    const additive = {
-      blending: THREE.CustomBlending,
-      blendEquation: THREE.AddEquation,
-      blendSrc: THREE.OneFactor,
-      blendDst: THREE.OneFactor,
-      depthTest: false,
-      depthWrite: false,
-    } as const;
-    this.depthMaterial = shader({
-      vertex: lightVertex, fragment: `${mediumChunk}\n${pocketsChunk}\n${depthFragment}`, defines: { JELLY: 1 }, side: THREE.DoubleSide,
-      uniforms: { ...base, ...mediumUniforms }, blocks: [cores.block], ...additive,
+    const jelly: Uniforms = { uLight: this.light, uRegion, modelMatrix: { value: new Matrix4() } }, things: Uniforms = { ...jelly, modelMatrix };
+    const additive = { blend: "adds", depth: "none" } as const;
+    this.depthShader = shader({
+      vertex: lightVertex, fragment: `${mediumChunk}\n${pocketsChunk}\n${depthFragment}`, defines: { JELLY: 1 }, side: "both",
+      uniforms: { ...jelly, ...mediumUniforms }, blocks: [cores.block], ...additive,
     });
-    this.blockMaterial = shader({ vertex: lightVertex, fragment: blockFragment, side: THREE.DoubleSide, uniforms: base, ...additive });
+    this.blockShader = shader({ vertex: lightVertex, fragment: blockFragment, side: "both", uniforms: things, ...additive });
     // The projection onto the ground mirrors winding: BackSide keeps the faces turned to the light.
-    this.nearMaterial = shader({
-      vertex: lightVertex, fragment: surfaceFragment, defines: { JELLY: 1 }, uniforms: base, side: THREE.BackSide,
+    this.nearShader = shader({
+      vertex: lightVertex, fragment: surfaceFragment, defines: { JELLY: 1 }, uniforms: jelly, side: "back",
     });
-    this.farMaterial = shader({
-      vertex: lightVertex, fragment: surfaceFragment, defines: { JELLY: 1 }, uniforms: base, side: THREE.FrontSide,
-      depthFunc: THREE.GreaterDepth,
+    this.farShader = shader({
+      vertex: lightVertex, fragment: surfaceFragment, defines: { JELLY: 1 }, uniforms: jelly, side: "front",
+      depth: "farthest",
     });
-    this.blockHeightMaterial = shader({
-      vertex: lightVertex, fragment: blockHeightFragment, uniforms: base, side: THREE.DoubleSide, depthFunc: THREE.GreaterDepth,
+    this.blockHeightShader = shader({
+      vertex: lightVertex, fragment: blockHeightFragment, uniforms: things, side: "both", depth: "farthest",
     });
-    this.contactMaterial = shader({
-      vertex: lightVertex, fragment: `${mediumChunk}\n${contactFragment}`, defines: { JELLY: 1 }, side: THREE.DoubleSide,
+    this.contactShader = shader({
+      vertex: lightVertex, fragment: `${mediumChunk}\n${contactFragment}`, defines: { JELLY: 1 }, side: "both",
       uniforms: {
+        ...jelly,
         uLight: { value: this.overheadLight },
-        uRegion: { value: new THREE.Vector3(0, 0, WET_HALF) },
+        uRegion: { value: new Vector3(0, 0, WET_HALF) },
         ...mediumUniforms,
       },
-      ...additive, blendEquation: THREE.MaxEquation,
+      blend: "most", depth: "none",
     });
-    this.photonPass = new PointPass(shader({
+    this.photonShader = shader({
       vertex: photonVertex, fragment: photonFragment, ...additive,
       uniforms: {
-        ...base,
+        uLight: this.light, uRegion,
         uDepth: { value: this.depth.texture }, uNear: { value: this.near.texture }, uFar: { value: this.far.texture },
         uGrid: { value: 1 }, uScattered: { value: false }, uShrink: { value: 1 }, uMapSize: { value: 1 },
       },
-    }));
+    });
     const uDepth = { value: this.depth.texture }, uFar = { value: this.far.texture };
     this.coverPass = new ScreenPass(coverFragment, {
       uDepth, uFiner: { value: null }, uFirst: { value: true }, uBlock: { value: 1 },
@@ -157,7 +155,7 @@ export class LightMaps {
       uPenumbra: { value: this.penumbra.texture },
     }, { COVER_SIZE });
     this.blurPass = new ScreenPass(ambientFragment, {
-      uSource: { value: null }, uStep: { value: new THREE.Vector2() }, uFirst: { value: false },
+      uSource: { value: null }, uStep: { value: new Vector2() }, uFirst: { value: false },
     });
     this.mixPass = new ScreenPass(ambientMixFragment, {
       uTight: { value: this.tight.texture }, uWide: { value: this.wide.texture },
@@ -170,20 +168,20 @@ export class LightMaps {
     for (const target of [this.depth, this.near, this.far, this.key, this.photons]) target.setSize(map, map);
     this.softPhotons.setSize(SOFT_SIZE, SOFT_SIZE);
     this.finerCover.setSize(map / FIRST_BLOCK, map / FIRST_BLOCK);
-    this.photonPass.uniforms.uMapSize!.value = map;
+    this.photonShader.options.uniforms.uMapSize!.value = map;
     this.grids = { sharp: photons, soft: softPhotons };
   }
 
   clearWet(): void {
-    clear(this.renderer, this.wet, 0);
-    clear(this.renderer, this.wetBefore, 0);
+    this.gpu.clear(this.wet, 0);
+    this.gpu.clear(this.wetBefore, 0);
   }
 
   /**
    * Lets the film dry for as long as it takes when nothing moves, now and then. Returns whether it has changed.
    * Call `cast` first when something has moved.
    */
-  dry(jelly: THREE.Scene, moved: boolean, dt: number, drying: number): boolean {
+  dry(jelly: readonly Shape[], moved: boolean, dt: number, drying: number): boolean {
     this.quiet = moved ? 0 : this.quiet + dt;
     if (this.quiet > DRYING_SECONDS) return false;
     this.due.time += dt;
@@ -196,51 +194,60 @@ export class LightMaps {
     for (let i = 0; i < steps; i++) {
       [this.wet, this.wetBefore] = [this.wetBefore, this.wet];
       uFilm!.value = this.wetBefore.texture;
-      this.dryPass.draw(this.renderer, this.wet);
+      this.dryPass.draw(this.gpu, this.wet);
     }
-    this.drawScene(jelly, this.contactMaterial);
+    this.drawJelly(jelly, this.contactShader);
     this.due = { time: 0, drying: 0 };
     return true;
   }
 
   /** Nothing that casts a shadow is higher than `top`. */
-  cast(jelly: THREE.Scene, tools: THREE.Scene, bounds: Bounds, top: number): void {
+  cast(jelly: readonly Shape[], things: Things, bounds: Bounds, top: number): void {
     this.fit(bounds);
     this.light.value.copy(this.keyLight);
-    this.drawInto(this.depth, 0, 1, [[jelly, this.depthMaterial], [tools, this.blockMaterial]]);
-    this.drawInto(this.near, 0, 1, [[jelly, this.nearMaterial]]);
-    this.drawInto(this.far, -1, 0, [[jelly, this.farMaterial], [tools, this.blockHeightMaterial]]);
+    const { gpu } = this;
+    gpu.clear(this.depth, 0);
+    this.drawJelly(jelly, this.depthShader);
+    things.cast(gpu, this.blockShader);
+    gpu.clear(this.near, 0);
+    this.drawJelly(jelly, this.nearShader);
+    gpu.clear(this.far, -1, 0);
+    this.drawJelly(jelly, this.farShader);
+    things.cast(gpu, this.blockHeightShader);
     this.throwPhotons(this.photons, this.grids.sharp, false);
     this.throwPhotons(this.softPhotons, this.grids.soft, true);
     this.findCover(this.finerCover, true, FIRST_BLOCK);
     this.findCover(this.cover, false, this.finerCover.width / COVER_SIZE);
     this.penumbraPass.uniforms.uTop!.value = top;
-    this.penumbraPass.draw(this.renderer, this.penumbra);
-    this.keyPass.draw(this.renderer, this.key);
+    this.penumbraPass.draw(this.gpu, this.penumbra);
+    this.keyPass.draw(gpu, this.key);
+    gpu.shrink(this.key);
 
     this.light.value.copy(this.overheadLight);
-    this.drawInto(this.overhead, 0, 1, [[jelly, this.depthMaterial], [tools, this.blockMaterial]]);
+    gpu.clear(this.overhead, 0);
+    this.drawJelly(jelly, this.depthShader);
+    things.cast(gpu, this.blockShader);
     this.blur(this.overhead, this.tight, TIGHT_BLUR, true);
     this.blur(this.tight, this.wide, WIDE_BLUR, false);
-    this.mixPass.draw(this.renderer, this.ambient);
+    this.mixPass.draw(this.gpu, this.ambient);
   }
 
-  private findCover(target: THREE.WebGLRenderTarget, first: boolean, block: number): void {
+  private findCover(target: Target, first: boolean, block: number): void {
     const { uFiner, uFirst, uBlock } = this.coverPass.uniforms;
     uFiner!.value = first ? null : this.finerCover.texture;
     uFirst!.value = first;
     uBlock!.value = block;
-    this.coverPass.draw(this.renderer, target);
+    this.coverPass.draw(this.gpu, target);
   }
 
-  private throwPhotons(target: THREE.WebGLRenderTarget, grid: number, scattered: boolean): void {
-    const { uGrid, uScattered, uShrink } = this.photonPass.uniforms;
+  private throwPhotons(target: Target, grid: number, scattered: boolean): void {
+    const { uGrid, uScattered, uShrink } = this.photonShader.options.uniforms;
     uGrid!.value = grid;
     uScattered!.value = scattered;
     uShrink!.value = this.photons.width / target.width;
-    this.photonPass.setCount(grid ** 2);
-    clear(this.renderer, target, 0);
-    this.photonPass.draw(this.renderer);
+    this.photonPoints.count = grid ** 2;
+    this.gpu.clear(target, 0);
+    this.gpu.draw(this.photonShader, this.photonPoints);
   }
 
   private fit({ min, max }: Bounds): void {
@@ -254,33 +261,20 @@ export class LightMaps {
     this.region.set(Math.round((x0 + x1) * 2) / 4, Math.round((z0 + z1) * 2) / 4, Math.min(half, 9));
   }
 
-  private drawInto(target: THREE.WebGLRenderTarget, alpha: number, depth: number, draws: [THREE.Scene, THREE.Material][]): void {
-    clear(this.renderer, target, alpha, depth);
-    for (const [scene, material] of draws) this.drawScene(scene, material);
+  private drawJelly(jelly: readonly Shape[], shader: Shader): void {
+    for (const shape of jelly) this.gpu.draw(shader, shape);
   }
 
-  private drawScene(scene: THREE.Scene, material: THREE.Material): void {
-    scene.overrideMaterial = material;
-    this.renderer.render(scene, this.camera);
-    scene.overrideMaterial = null;
-  }
-
-  private blur(from: THREE.WebGLRenderTarget, to: THREE.WebGLRenderTarget, sigma: number, first: boolean): void {
+  private blur(from: Target, to: Target, sigma: number, first: boolean): void {
     const { uSource, uStep, uFirst } = this.blurPass.uniforms;
     const step = sigma / 3.46 / (2 * this.region.z);
     uSource!.value = from.texture;
     uStep!.value.set(step, 0);
     uFirst!.value = first;
-    this.blurPass.draw(this.renderer, this.blurA);
+    this.blurPass.draw(this.gpu, this.blurA);
     uSource!.value = this.blurA.texture;
     uStep!.value.set(0, step);
     uFirst!.value = false;
-    this.blurPass.draw(this.renderer, to);
-  }
-
-  dispose(): void {
-    for (const target of [this.depth, this.near, this.far, this.key, this.ambient, this.wet, this.wetBefore, this.photons, this.softPhotons, this.finerCover, this.cover, this.penumbra, this.overhead, this.blurA, this.tight, this.wide]) target.dispose();
-    for (const material of [this.depthMaterial, this.blockMaterial, this.nearMaterial, this.farMaterial, this.blockHeightMaterial, this.contactMaterial]) material.dispose();
-    for (const pass of [this.photonPass, this.coverPass, this.penumbraPass, this.keyPass, this.blurPass, this.mixPass, this.dryPass]) pass.dispose();
+    this.blurPass.draw(this.gpu, to);
   }
 }

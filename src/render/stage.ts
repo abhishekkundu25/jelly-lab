@@ -1,6 +1,6 @@
-import * as THREE from "three";
 import { Camera } from "../core/camera";
 import type { BodyShape, DeformedSurface, MouldId, Vec3 } from "../core/types";
+import { Box3, Matrix4, Vector2, Vector3, Vector4 } from "../core/vector";
 import { Cores } from "./cores";
 import { Debris } from "./debris";
 import { Room, TO_KEY } from "./environment";
@@ -18,7 +18,9 @@ import { areaOf } from "./area";
 import { grainOf, intoGrain, mediumUniforms } from "./media";
 import { LightMaps, type Bounds, type LightDetail } from "./lightmaps";
 import { Pool } from "./pool";
-import { clear, floatTarget, screenMesh, ScreenPass, screenShader, shader, type Uniforms } from "./passes";
+import { lathe } from "./forms";
+import { FLOATS, Gpu, HALF_PAIRS, List, Shape, Target, Texture, type Program, type Shader, type Uniforms } from "./gl";
+import { SCREEN, ScreenPass, screenShader, shader } from "./passes";
 import { Guide, Pane, PaneSize } from "./window";
 import { Seams } from "../geometry/seams";
 import { TimeStone, type StoneVisual } from "./timestone";
@@ -122,7 +124,6 @@ export interface Stage {
   /** Crumbs and drops fly back the way they came, and wet marks dry. Negative seconds run forwards again. */
   rewindDebris(seconds: number): void;
   render(dt: number): void;
-  dispose(): void;
 }
 
 /** What a quality spends. Nothing here may be baked into a shader, or switching would stall while it compiles. */
@@ -189,19 +190,19 @@ const MIN_HORIZONTAL_TANGENT = 0.225;
 interface Body {
   position: Float32Array;
   normal: Float32Array;
-  bounds: THREE.Box3;
+  bounds: Box3;
   /** Its bounds when it was last seen moving. */
-  still: THREE.Box3;
+  still: Box3;
   isFruit: boolean;
 }
 
 interface Layer {
-  front: THREE.WebGLRenderTarget;
-  back: THREE.WebGLRenderTarget;
+  front: Target;
+  back: Target;
   /** Depths of both, see faces.frag.glsl. */
-  faces: THREE.WebGLRenderTarget;
+  faces: Target;
   /** This layer shaded over everything behind it. */
-  color: THREE.WebGLRenderTarget;
+  color: Target;
   /** Where on screen the first three are. The colour of the first layer is there too, the others are whole. */
   pane: Pane;
   /** One for each of the `KINDS`. */
@@ -222,28 +223,23 @@ const KINDS: readonly { readonly pockets: boolean; readonly fruit: boolean }[] =
 const USUAL = [0, 1, 2] as const;
 
 /** What two areas of the screen share. */
-function common(a: THREE.Vector4, b: THREE.Vector4): THREE.Vector4 {
+function common(a: Vector4, b: Vector4): Vector4 {
   const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
-  return new THREE.Vector4(x, y, Math.max(0, Math.min(a.x + a.z, b.x + b.z) - x), Math.max(0, Math.min(a.y + a.w, b.y + b.w) - y));
+  return new Vector4(x, y, Math.max(0, Math.min(a.x + a.z, b.x + b.z) - x), Math.max(0, Math.min(a.y + a.w, b.y + b.w) - y));
 }
 
-function tableGeometry(): THREE.BufferGeometry {
-  const profile = [[0, 0], [8.94, 0], [8.98, -0.015], [9, -0.05], [9, -0.35], [8.96, -0.39], [0, -0.39]];
-  return new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)).reverse(), 160);
+function tableShape(): Shape {
+  const { position, normal, index } = lathe([[0, -0.39], [8.96, -0.39], [9, -0.35], [9, -0.05], [8.98, -0.015], [8.94, 0], [0, 0]], 160);
+  return new Shape(index!.length, { position: new List(position, 3, true), normal: new List(normal, 3, true) }, new List(Uint16Array.from(index!), 1, true));
 }
 
 /** `isPlain` tells that the full jelly has been too much here before. */
 export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, powerPreference: "high-performance" });
-  renderer.autoClear = false;
-  /** The grinder rises out of the table. */
-  const aboveTable = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.001);
-  renderer.clippingPlanes = [aboveTable];
-  const camera = new Camera(VERTICAL_FOV, 1, 0.2, 60), seen = new THREE.PerspectiveCamera();
-  seen.matrixAutoUpdate = seen.matrixWorldAutoUpdate = false;
-  const gpu = nameOf(renderer.getContext()), isDirect3D = isOnDirect3D(gpu, navigator.userAgent), fewest = isDirect3D ? FEWEST_ON_WINDOWS : FEWEST;
-  let strength = strengthOf(gpu), mostPixels = strength.mostPixels;
-  const room = new Room(renderer, strength === NONE ? 0.5 : 1);
+  const gpu = new Gpu(canvas), { gl } = gpu;
+  const camera = new Camera(VERTICAL_FOV, 1, 0.2, 60);
+  const name = nameOf(gl), isDirect3D = isOnDirect3D(name, navigator.userAgent), fewest = isDirect3D ? FEWEST_ON_WINDOWS : FEWEST;
+  let strength = strengthOf(name), mostPixels = strength.mostPixels;
+  const room = new Room(gpu, strength === NONE ? 0.5 : 1);
   // The processor would need seconds for each picture of the full one.
   isPlain ||= strength === NONE;
   camera.position.set(0, 2.75, 6.5);
@@ -251,9 +247,11 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
 
   const cores = new Cores();
   const liquidMedia = LIQUIDS.map(mediumIndex);
-  const pool = new Pool(renderer, liquidMedia);
-  const lights = new LightMaps(renderer, cores, pool);
-  const tools = new Tools();
+  const pool = new Pool(gpu, liquidMedia);
+  /** Where the thing is that is being drawn. */
+  const modelMatrix = { value: new Matrix4() };
+  const lights = new LightMaps(gpu, cores, pool, modelMatrix);
+  const tools = new Tools(modelMatrix);
   const debris = new Debris();
   const flow = new Skin(liquidMedia);
   let liquids: Liquids | null = null;
@@ -261,15 +259,11 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   let shownLiquid = -1, shownPuddle = -1;
   const seams = new Seams();
   const bodies = new Map<number, Body>();
-  const jelly = new THREE.Scene();
-  jelly.matrixWorldAutoUpdate = false;
   const herd = new Herd();
-  jelly.add(debris.mesh, flow.mesh, herd.mesh);
+  const jelly: readonly Shape[] = [debris.shape, flow.shape, herd.jelly.shape];
 
-  const nothing = new THREE.DataTexture(new Float32Array([0, 0, 0, NOTHING_IN_FRONT]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
-  nothing.needsUpdate = true;
-  const nothingBehind = new THREE.DataTexture(new Float32Array([0, 0, 0, -NOTHING_IN_FRONT]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
-  nothingBehind.needsUpdate = true;
+  const nothing = new Texture(1, 1, { format: FLOATS }).fill(new Float32Array([0, 0, 0, NOTHING_IN_FRONT]));
+  const nothingBehind = new Texture(1, 1, { format: FLOATS }).fill(new Float32Array([0, 0, 0, -NOTHING_IN_FRONT]));
 
   const shared = {
     uStone: { value: room.stone.texture },
@@ -283,27 +277,29 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     uLightDepth: { value: lights.depth.texture },
     uToKey: { value: TO_KEY },
     ...mediumUniforms,
-    uTexture: { value: MEDIA.map((f) => new THREE.Vector4(f.haze, f.bubbles, f.anisotropy, LIQUIDS.includes(f) ? LIQUID_DROP : DROP)) },
-    uEye: { value: new THREE.Vector3() },
-    uForward: { value: new THREE.Vector3() },
-    uRayX: { value: new THREE.Vector3() },
-    uRayY: { value: new THREE.Vector3() },
-    uClip: { value: new THREE.Vector2(camera.near, camera.far) },
+    uTexture: { value: MEDIA.map((f) => new Vector4(f.haze, f.bubbles, f.anisotropy, LIQUIDS.includes(f) ? LIQUID_DROP : DROP)) },
+    uEye: { value: new Vector3() },
+    uForward: { value: new Vector3() },
+    uRayX: { value: new Vector3() },
+    uRayY: { value: new Vector3() },
+    uClip: { value: new Vector2(camera.near, camera.far) },
+    viewMatrix: { value: camera.view },
+    projectionMatrix: { value: camera.projection },
     uFocusZ: { value: 7 },
     uFocusShift: { value: 0 },
     uAperture: { value: 0.022 },
-    uViewProjection: { value: new THREE.Matrix4() },
-    uOpaqueDepth: { value: null as THREE.Texture | null },
-    uFrontNormal: { value: null as THREE.Texture | null },
-    uMirror: { value: null as THREE.Texture | null },
-    uMirrorSoft: { value: null as THREE.Texture | null },
-    uTargetSize: { value: new THREE.Vector2() },
+    uViewProjection: { value: new Matrix4() },
+    uOpaqueDepth: { value: null as Texture | null },
+    uFrontNormal: { value: null as Texture | null },
+    uMirror: { value: null as Texture | null },
+    uMirrorSoft: { value: null as Texture | null },
+    uTargetSize: { value: new Vector2() },
     uAspect: { value: 1 },
     uToolPresent: { value: false },
-    uGlowAt: { value: [new THREE.Vector3(), new THREE.Vector3()] },
-    uGlow: { value: [new THREE.Color(0), new THREE.Color(0)] },
+    uGlowAt: { value: [new Vector3(), new Vector3()] },
+    uGlow: { value: [new Vector3(), new Vector3()] },
     uGlowing: { value: false },
-    uPull: { value: new THREE.Vector4() },
+    uPull: { value: new Vector4() },
     uPower: { value: 0 },
   } satisfies Uniforms;
 
@@ -311,52 +307,41 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   const wetTable = shader({
     vertex: tableVertex, fragment: `${tableChunk}\n${puddleChunk}\n${tableFragment}`, uniforms: { ...shared, ...pool.uniforms }, defines: { PUDDLE: 1 },
   });
-  const tableMesh = new THREE.Mesh(tableGeometry(), dryTable);
-  const backdrop = screenMesh(screenShader(backdropFragment, shared));
-  backdrop.renderOrder = -1;
-  const mipmapped = { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter } as const;
-  const depthTexture = () => new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
+  const table = tableShape();
+  const backdrop = screenShader(backdropFragment, shared);
   /** Tools at full size on an empty ground, with the depth of tools and table. */
-  const solids = floatTarget(1, 1, { depthBuffer: true, depthTexture: depthTexture() });
-  const hiding = new THREE.Scene();
-  hiding.add(new THREE.Mesh(tableMesh.geometry, shader({ vertex: solidVertex, fragment: solidFragment, uniforms: {} })));
-  const overlay = screenMesh(screenShader(toolsFragment, { uSource: { value: solids.texture } }));
-  Object.assign(overlay.material, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
-  overlay.renderOrder = 1;
+  const solids = new Target(1, 1, { depth: "read" });
+  const hiding = shader({ vertex: solidVertex, fragment: solidFragment, uniforms: shared });
+  const overlay = screenShader(toolsFragment, { uSource: { value: solids.texture } }, {}, [], "covers");
   /** Everything but the jelly. Whatever covers it and stands in focus is drawn into `solids` first. */
-  const surroundings = new THREE.Scene();
-  surroundings.add(backdrop, tableMesh, overlay);
-  const behind = floatTarget(1, 1, { ...mipmapped, depthBuffer: true, depthTexture: depthTexture() });
-  const mirrorMaterial = shader({
-    vertex: mirrorVertex, fragment: `${tableChunk}\n${mediumChunk}\n${pocketsChunk}\n${mirrorFragment}`, uniforms: shared, blocks: [cores.block], side: THREE.BackSide,
+  const behind = new Target(1, 1, { filter: "copies", depth: "read" });
+  const mirrorShader = shader({
+    vertex: mirrorVertex, fragment: `${tableChunk}\n${mediumChunk}\n${pocketsChunk}\n${mirrorFragment}`, uniforms: shared, blocks: [cores.block], side: "back",
   });
-  const peelUniforms = { ...shared, uTargetSize: { value: new THREE.Vector2() }, uCorner: { value: new THREE.Vector2() }, uPreviousSize: { value: new THREE.Vector2() }, uPreviousCorner: { value: new THREE.Vector2() }, uPrevious: { value: null as THREE.Texture | null }, uPreviousRest: { value: null as THREE.Texture | null } };
-  const surface = (defines: Record<string, number>, side: THREE.Side) =>
+  const peelUniforms = { ...shared, uTargetSize: { value: new Vector2() }, uCorner: { value: new Vector2() }, uPreviousSize: { value: new Vector2() }, uPreviousCorner: { value: new Vector2() }, uPrevious: { value: null as Texture | null }, uPreviousRest: { value: null as Texture | null } };
+  const surface = (defines: Record<string, number>, side: "front" | "back") =>
     shader({ vertex: surfaceVertex, fragment: surfaceFragment, uniforms: peelUniforms, defines, side });
-  const firstFront = surface({ FRONT: 1 }, THREE.FrontSide);
-  const nextFront = surface({ FRONT: 1, BEHIND: 1 }, THREE.FrontSide);
-  const nextBack = surface({ BEHIND: 1 }, THREE.BackSide);
+  const firstFront = surface({ FRONT: 1 }, "front");
+  const nextFront = surface({ FRONT: 1, BEHIND: 1 }, "front");
+  const nextBack = surface({ BEHIND: 1 }, "back");
 
-  const uReach = { value: new THREE.Vector2(1, 1) };
+  const uReach = { value: new Vector2(1, 1) };
   /** Where the picture of the first layer lies on screen, and the one before it. */
   const pane = new Pane(), lastPane = new Pane();
   /** The same area at half size, for the layers behind. */
   const innerPane = new Pane();
   const paneSize = new PaneSize();
-  const screenSize = new THREE.Vector2(1, 1), innerSize = new THREE.Vector2(1, 1);
+  const screenSize = new Vector2(1, 1), innerSize = new Vector2(1, 1);
   /** For the rays of the first layer, and for those of the layers behind it. */
   const guides = [new Guide(pane), new Guide(innerPane)] as const;
-  const everywhere = new THREE.Vector4(1, 1, 0, 0);
+  const everywhere = new Vector4(1, 1, 0, 0);
   const uSourceFrame = { value: everywhere };
-  const uWindow = { value: new THREE.Vector4(0, 0, 1, 1) };
+  const uWindow = { value: new Vector4(0, 0, 1, 1) };
   const uBehind = { value: behind.texture };
   const faces = new ScreenPass(facesFragment, { uFront: { value: null }, uBack: { value: null } });
-  const bloom = Array.from({ length: DETAIL.high.bloomLevels }, () => floatTarget(1, 1));
+  const bloom = Array.from({ length: DETAIL.high.bloomLevels }, () => new Target(1, 1));
   const bloomDown = new ScreenPass(bloomDownFragment, { uSource: { value: null }, uFirst: { value: false } });
-  const bloomUp = new ScreenPass(bloomUpFragment, { uSource: { value: null } });
-  bloomUp.material.blending = THREE.CustomBlending;
-  bloomUp.material.blendSrc = THREE.OneFactor;
-  bloomUp.material.blendDst = THREE.OneFactor;
+  const bloomUp = new ScreenPass(bloomUpFragment, { uSource: { value: null } }, {}, [], "adds");
   const mirrorBlur = new ScreenPass(mirrorBlurFragment, { uSource: { value: null } });
   const focusPass = new ScreenPass(`${pictureChunk}\n${focusFragment}`, { ...shared, uSource: { value: null }, uBehind, uWindow, uFrame: { value: pane.toPane } });
   const lens = new ScreenPass(lensFragment, { uSource: { value: null } });
@@ -364,19 +349,19 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   const enlarge = new ScreenPass(enlargeFragment, { uReach, uSource: { value: null } }, { BEYOND: 1 });
   const antialias = new ScreenPass(antialiasFragment, { ...shared, uReach, uSource: { value: null }, uSourceFrame: { value: pane.toPane } }, { BEYOND: 1 });
 
-  const mirror = floatTarget(1, 1, { depthBuffer: true });
-  const mirrorSoft = floatTarget(1, 1);
-  const focused = floatTarget(1, 1);
-  const soft = floatTarget(1, 1);
-  const graded = floatTarget(1, 1);
-  const gradedBehind = floatTarget(1, 1);
+  const mirror = new Target(1, 1, { depth: "hides" });
+  const mirrorSoft = new Target(1, 1);
+  const focused = new Target(1, 1);
+  const soft = new Target(1, 1);
+  const graded = new Target(1, 1);
+  const gradedBehind = new Target(1, 1);
   shared.uMirror.value = mirror.texture;
   shared.uMirrorSoft.value = mirrorSoft.texture;
   mirrorBlur.uniforms.uSource!.value = mirror.texture;
   lens.uniforms.uSource!.value = focused.texture;
 
   const jellyShader = [tableChunk, mediumChunk, pocketsChunk, coreChunk, jellyFragment].join("\n");
-  let lastPicture = floatTarget(1, 1);
+  let lastPicture = new Target(1, 1);
   const system: Record<string, number> = isDirect3D ? { DIRECT3D: 1 } : {};
   const layers: Layer[] = Array.from({ length: DETAIL.high.layers }, (_, i) => {
     const uniforms = {
@@ -385,14 +370,14 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
       uFaces: { value: null }, uNextFront: { value: nothing }, uNextBack: { value: nothingBehind }, uPicture: { value: null }, uScene: { value: null },
       ...guides[Math.min(i, 1)]!.uniforms,
       uScreen: { value: i === 0 ? screenSize : innerSize }, uCorner: { value: (i === 0 ? pane : innerPane).corner },
-      uTargetCorner: { value: i === 0 ? pane.corner : new THREE.Vector2() },
+      uTargetCorner: { value: i === 0 ? pane.corner : new Vector2() },
       uLiquidLater: { value: i === 0 },
     };
     return {
-    front: floatTarget(1, 1, { depthBuffer: true, count: 2 }),
-    back: floatTarget(1, 1, { depthBuffer: true, count: 2 }),
-    faces: floatTarget(1, 1, { format: THREE.RGFormat }),
-    color: floatTarget(1, 1, i === 0 ? {} : mipmapped),
+    front: new Target(1, 1, { depth: "hides", count: 2 }),
+    back: new Target(1, 1, { depth: "hides", count: 2 }),
+    faces: new Target(1, 1, { format: HALF_PAIRS }),
+    color: new Target(1, 1, i === 0 ? {} : { filter: "copies" }),
     pane: i === 0 ? pane : innerPane,
     shades: isDirect3D
       ? KINDS.map(({ pockets, fruit }) => new ScreenPass(jellyShader, uniforms, { ...system, ...(!pockets && { SOLID: 1 }), ...(!fruit && { PEELED: 1 }) }, [cores.block, cores.shares]))
@@ -410,13 +395,11 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     u.uFaces!.value = layer.faces.texture;
   });
   shared.uFrontNormal.value = layers[0]!.front.textures[0]!;
-  const [liquidDims, liquidAdds] = [true, false].map((dims) => {
-    const pass = new ScreenPass([tableChunk, puddleChunk, liquidFragment].join("\n"), {
+  const [liquidDims, liquidAdds] = [true, false].map((dims) =>
+    new ScreenPass([tableChunk, puddleChunk, liquidFragment].join("\n"), {
       ...shared, ...pool.uniforms, uDims: { value: dims }, uToPane: { value: pane.toPane }, uScene: { value: null },
       uFrontRest: { value: layers[0]!.front.textures[1] }, uBackNormal: { value: layers[0]!.back.textures[0] },
-    });
-    return Object.assign(pass.material, { blending: THREE.CustomBlending, blendSrc: dims ? THREE.ZeroFactor : THREE.OneFactor, blendDst: dims ? THREE.SrcColorFactor : THREE.OneFactor }), pass;
-  }) as [ScreenPass, ScreenPass];
+    }, {}, [], dims ? "dims" : "adds")) as [ScreenPass, ScreenPass];
 
   const hole = new Hole(shared);
   const stone = new TimeStone(shared);
@@ -437,7 +420,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
 
   let detail = DETAIL.high;
   let layersInUse: readonly Layer[] = layers;
-  let bloomInUse: readonly THREE.WebGLRenderTarget[] = bloom;
+  let bloomInUse: readonly Target[] = bloom;
   let wanted: Parameters<Stage["resize"]> | null = null;
 
   function setQuality(quality: Quality): void {
@@ -476,10 +459,10 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   function showOn(width: number, height: number, w: number, h: number): void {
     const best = pixelRatioOf(DETAIL.high, width, height, wanted![2]);
     const wide = Math.max(w, Math.round(width * best)), high = Math.max(h, Math.round(height * best));
-    if (canvas.width !== wide || canvas.height !== high) renderer.setSize(wide, high, false);
+    if (canvas.width !== wide || canvas.height !== high) Object.assign(canvas, { width: wide, height: high });
     // One more pixel to the right and above, since the browser blends neighbours when it enlarges.
     const right = Math.min(w + 1, wide), top = Math.min(h + 1, high);
-    renderer.setViewport(0, 0, right, top);
+    gpu.screen = { x: 0, y: 0, width: right, height: top };
     uReach.value.set(right / w, top / h);
     Object.assign(canvas.style, {
       width: `${width}px`,
@@ -514,11 +497,13 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     bloom.forEach((target, i) => target.setSize(Math.max(1, w >> (i + 1)), Math.max(1, h >> (i + 1))));
   }
 
-  function draw(scene: THREE.Scene, target: THREE.WebGLRenderTarget, override: THREE.Material | null = null): void {
-    renderer.setRenderTarget(target);
-    scene.overrideMaterial = override;
-    renderer.render(scene, seen);
-    scene.overrideMaterial = null;
+  function drawJelly(shader: Shader): void {
+    for (const shape of jelly) gpu.draw(shader, shape);
+  }
+
+  /** As they are, or as the table mirrors them. */
+  function drawTools(isMirrored = false): void {
+    tools.things.draw(gpu, camera, shared.uGlowAt.value, shared.uGlow.value, isMirrored);
   }
 
   function measure(body: Body): void {
@@ -538,7 +523,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     bounds.max.set(x1, y1, z1);
   }
 
-  const near = (a: THREE.Vector3, b: THREE.Vector3) => Math.abs(a.x - b.x) < STILL && Math.abs(a.y - b.y) < STILL && Math.abs(a.z - b.z) < STILL;
+  const near = (a: Vector3, b: Vector3) => Math.abs(a.x - b.x) < STILL && Math.abs(a.y - b.y) < STILL && Math.abs(a.z - b.z) < STILL;
 
   function jellyMoves(): boolean {
     let moves = false;
@@ -551,10 +536,9 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   }
 
   function sceneBounds(): Bounds {
-    const all = new THREE.Box3();
+    const all = new Box3();
     for (const body of bodies.values()) all.union(body.bounds);
-    if (all.isEmpty()) all.set(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(1, 1, 1));
-    return all;
+    return all.isEmpty() ? new Box3(new Vector3(-1, 0, -1), new Vector3(1, 1, 1)) : all;
   }
 
   function updateCamera(bounds: Bounds): void {
@@ -563,10 +547,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     uForward.value.copy(camera.forward);
     uRayX.value.copy(camera.right).multiplyScalar(camera.tangent * camera.aspect);
     uRayY.value.copy(camera.up).multiplyScalar(camera.tangent);
-    seen.projectionMatrix.fromArray(camera.projection.elements);
-    seen.matrixWorldInverse.fromArray(camera.view.elements);
-    seen.matrixWorld.copy(seen.matrixWorldInverse).invert();
-    uViewProjection.value.multiplyMatrices(seen.projectionMatrix, seen.matrixWorldInverse);
+    uViewProjection.value.multiplyMatrices(camera.projection, camera.view);
 
     const centre = bounds.min.clone().add(bounds.max).multiplyScalar(0.5);
     const size = Math.min(bounds.max.clone().sub(bounds.min).length(), 3);
@@ -576,28 +557,23 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     uFocusShift.value = focus - uFocusZ.value;
   }
 
-  function updateGlow(jellyCentre: THREE.Vector3): void {
+  function updateGlow(jellyCentre: Vector3): void {
     if (hole.visual) shared.uGlowAt.value[0]!.set(...hole.visual.center);
     if (stone.visual) shared.uGlowAt.value[1]!.set(...stone.visual.position);
     hole.glow(shared.uGlow.value[0]!);
     stone.glow(shared.uGlow.value[1]!);
-    tools.lights.forEach((light, i) => {
-      light.position.copy(shared.uGlowAt.value[i]!);
-      light.color.copy(shared.uGlow.value[i]!);
-      light.intensity = Math.PI;
-    });
     shared.uGlowing.value = hole.visual !== null || stone.visual !== null;
     shared.uPower.value = stone.power;
     shared.uPull.value.set(jellyCentre.x, jellyCentre.z, (-(stone.visual?.turn ?? 0) * 0.075) % 1, stone.power);
   }
 
   /** Where everything is that stands on the table or above it. */
-  function* things(): Iterable<THREE.Box3> {
+  function* things(): Iterable<Box3> {
     yield* jellies();
     yield* tools.boxes();
   }
 
-  function* jellies(): Iterable<THREE.Box3> {
+  function* jellies(): Iterable<Box3> {
     for (const { bounds } of bodies.values()) yield bounds;
     if (!debris.bounds.isEmpty()) yield debris.bounds;
     if (!flow.bounds.isEmpty()) yield flow.bounds;
@@ -609,42 +585,38 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   }
 
   function drawMirror(): void {
-    clear(renderer, mirror, 0);
-    draw(jelly, mirror, mirrorMaterial);
-    if (tools.present) {
-      tools.scene.scale.y = -1;
-      aboveTable.normal.y = -1;
-      draw(tools.scene, mirror);
-      aboveTable.normal.y = 1;
-      tools.scene.scale.y = 1;
-    }
+    gpu.clear(mirror, 0);
+    drawJelly(mirrorShader);
+    if (tools.present) drawTools(true);
     const { width, height } = mirrorSoft;
-    const boxes = [...things()].map(({ min, max }) => new THREE.Box3(new THREE.Vector3(min.x, -max.y, min.z), new THREE.Vector3(max.x, -min.y, max.z)));
-    clear(renderer, mirrorSoft, 0);
-    mirrorBlur.draw(renderer, mirrorSoft, areaOf(boxes, shared.uViewProjection.value, width, height, Math.ceil(MIRROR_BLUR * height) + 4));
+    // The tools count where they stand and not where they are mirrored, and always did. So less of their reflection is soft.
+    const boxes = [...jellies()].map(({ min, max }) => new Box3(new Vector3(min.x, -max.y, min.z), new Vector3(max.x, -min.y, max.z))).concat(tools.boxes());
+    gpu.clear(mirrorSoft, 0);
+    mirrorBlur.draw(gpu, mirrorSoft, areaOf(boxes, shared.uViewProjection.value, width, height, Math.ceil(MIRROR_BLUR * height) + 4));
   }
 
   function drawBehind(): void {
     // The hole and the stone look up depths too.
     const exact = tools.present || hole.visual !== null || stone.visual !== null;
     if (exact) {
-      clear(renderer, solids, 0);
-      draw(hiding, solids);
-      if (tools.present) draw(tools.scene, solids);
+      gpu.clear(solids, 0);
+      gpu.draw(hiding, table);
+      if (tools.present) drawTools();
     }
     shared.uOpaqueDepth.value = null;
-    overlay.visible = tools.present;
-    tableMesh.material = pool.present ? wetTable : dryTable;
-    clear(renderer, behind, 1);
-    draw(surroundings, behind);
-    shared.uOpaqueDepth.value = (exact ? solids : behind).depthTexture;
+    gpu.clear(behind, 1);
+    gpu.draw(backdrop, SCREEN);
+    gpu.draw(pool.present ? wetTable : dryTable, table);
+    if (tools.present) gpu.draw(overlay, SCREEN);
+    gpu.shrink(behind);
+    shared.uOpaqueDepth.value = (exact ? solids : behind).depth;
   }
 
   /** The part of the screen that needs its full size, or null for all of it. */
-  function findWindow(): THREE.Vector4 | null {
+  function findWindow(): Vector4 | null {
     // Bent light and sparks can be anywhere.
     if (hole.visual || stone.visual) return null;
-    const areaWith = (boxes: Iterable<THREE.Box3>) => areaOf(boxes, shared.uViewProjection.value, screenSize.x, screenSize.y, WINDOW_MARGIN);
+    const areaWith = (boxes: Iterable<Box3>) => areaOf(boxes, shared.uViewProjection.value, screenSize.x, screenSize.y, WINDOW_MARGIN);
     const area = areaWith(things());
     if (!area || !pool.present) return area;
     const wide = areaWith([...things(), pool.bounds]);
@@ -652,7 +624,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   }
 
   /** `previous` lies in the pane `before`. */
-  function peel(layer: Layer, target: THREE.WebGLRenderTarget, previous: THREE.WebGLRenderTarget | null, before: Pane, material: THREE.Material, empty: number): void {
+  function peel(layer: Layer, target: Target, previous: Target | null, before: Pane, shader: Shader, empty: number): void {
     const { uPrevious, uPreviousRest, uTargetSize, uCorner, uPreviousSize, uPreviousCorner } = peelUniforms;
     uPrevious.value = previous ? previous.textures[0]! : null;
     uPreviousRest.value = previous ? previous.textures[1]! : null;
@@ -661,11 +633,11 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     uPreviousSize.value.copy(before.screen);
     uPreviousCorner.value.copy(before.corner);
     layer.pane.open(target);
-    clear(renderer, target, empty);
-    draw(jelly, target, material);
+    gpu.clear(target, empty);
+    drawJelly(shader);
   }
 
-  function placePanes(area: THREE.Vector4 | null): void {
+  function placePanes(area: Vector4 | null): void {
     lastPane.copy(pane);
     // Beside a tool the jelly takes so long to shade that a pane saves nothing that can be measured.
     const corner = paneSize.fit(tools.present ? null : area, screenSize);
@@ -677,11 +649,11 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     faces.uniforms.uFront!.value = front.textures[0];
     faces.uniforms.uBack!.value = back.textures[0];
     layerPane.open(target);
-    faces.draw(renderer, target);
+    faces.draw(gpu, target);
   }
 
-  function drawJelly(area: THREE.Vector4 | null): void {
-    let previous: THREE.WebGLRenderTarget | null = null, before = pane;
+  function drawLayers(area: Vector4 | null): void {
+    let previous: Target | null = null, before = pane;
     for (const layer of layersInUse) {
       peel(layer, layer.front, previous, before, previous ? nextFront : firstFront, NOTHING_IN_FRONT);
       peel(layer, layer.back, layer.front, layer.pane, nextBack, -NOTHING_IN_FRONT);
@@ -698,7 +670,8 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
       layer.plain.uniforms.uPicture!.value = lastPicture.texture;
       const pass = isFull ? layer.shades[kind]! : hollow === "ready" && !cores.isEmpty ? layer.hollow : layer.plain, part = layer === layers[0] && area ? pane.inside(area) : null;
       if (isFull && isDirect3D) drawInParts(pass, layer.color, part, layer === layers[0] ? BANDS : 1);
-      else pass.draw(renderer, layer.color, part);
+      else pass.draw(gpu, layer.color, part);
+      if (layer !== layers[0]) gpu.shrink(layer.color);
     }
   }
 
@@ -710,75 +683,75 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   }
 
   /** Draws in bands from below, each on its way to the GPU before the next one. */
-  function drawInParts(pass: ScreenPass, target: THREE.WebGLRenderTarget, area: THREE.Vector4 | null, count: number): void {
-    const { x, y, z, w } = area ?? new THREE.Vector4(0, 0, target.width, target.height), rows = Math.max(1, Math.ceil(w / count));
+  function drawInParts(pass: ScreenPass, target: Target, area: Vector4 | null, count: number): void {
+    const { x, y, z, w } = area ?? new Vector4(0, 0, target.width, target.height), rows = Math.max(1, Math.ceil(w / count));
     for (let from = 0; from < w; from += rows) {
-      pass.draw(renderer, target, new THREE.Vector4(x, y + from, z, Math.min(rows, w - from)));
-      renderer.getContext().flush();
+      pass.draw(gpu, target, new Vector4(x, y + from, z, Math.min(rows, w - from)));
+      gl.flush();
     }
   }
 
   /** Draws puddles and loose liquid over the jelly, `area` being the part of the screen that is drawn at all. */
-  function drawLiquid(area: THREE.Vector4 | null): void {
+  function drawLiquid(area: Vector4 | null): void {
     const boxes = [pool.bounds, flow.bounds].filter((box) => !box.isEmpty());
     if (boxes.length === 0) return;
     const { x, y } = screenSize, wet = areaOf(boxes, shared.uViewProjection.value, x, y, 2);
     const part = wet && pane.inside(area ? common(wet, area) : wet);
     for (const pass of [liquidDims, liquidAdds]) {
       pass.uniforms.uScene!.value = layers[0]!.plain.uniforms.uScene!.value;
-      pass.draw(renderer, layers[0]!.color, part);
+      pass.draw(gpu, layers[0]!.color, part);
     }
   }
 
-  function develop(area: THREE.Vector4 | null): void {
+  function develop(area: Vector4 | null): void {
     const picture = layers[0]!.color.texture;
     const { x: width, y: height } = screenSize;
-    const { x, y, z, w } = area ?? new THREE.Vector4(0, 0, width, height);
+    const { x, y, z, w } = area ?? new Vector4(0, 0, width, height);
     // The reads at the border blend with what is beyond it, but beyond the screen there is nothing.
     uWindow.value.set(
       x === 0 ? -1 : (x + 4) / width, y === 0 ? -1 : (y + 4) / height,
       x + z === width ? 2 : (x + z - 4) / width, y + w === height ? 2 : (y + w - 4) / height,
     );
     focusPass.uniforms.uSource!.value = picture;
-    focusPass.draw(renderer, focused);
-    lens.draw(renderer, soft);
+    focusPass.draw(gpu, focused);
+    lens.draw(gpu, soft);
     bloomInUse.forEach((target, i) => {
       bloomDown.uniforms.uSource!.value = (i === 0 ? focused : bloom[i - 1]!).texture;
       bloomDown.uniforms.uFirst!.value = i === 0;
-      bloomDown.draw(renderer, target);
+      bloomDown.draw(gpu, target);
     });
     for (let i = bloomInUse.length - 1; i > 1; i--) {
       bloomUp.uniforms.uSource!.value = bloom[i]!.texture;
-      bloomUp.draw(renderer, bloom[i - 1]!);
+      bloomUp.draw(gpu, bloom[i - 1]!);
     }
     grade.uniforms.uSoft!.value = soft.texture;
     if (area) {
       grade.uniforms.uSource!.value = behind.texture;
       uSourceFrame.value = everywhere;
-      grade.draw(renderer, gradedBehind);
+      grade.draw(gpu, gradedBehind);
       enlarge.uniforms.uSource!.value = gradedBehind.texture;
       const { x, y, z, w } = inset(area), { width: wide, height: high } = canvas;
       // The antialiased window goes over the middle.
       for (const [left, low, right, top] of [[0, 0, wide, y], [0, y + w, wide, high], [0, y, x, y + w], [x + z, y, wide, y + w]] as const)
-        if (right > left && top > low) enlarge.draw(renderer, null, new THREE.Vector4(left, low, right - left, top - low));
+        if (right > left && top > low) enlarge.draw(gpu, null, new Vector4(left, low, right - left, top - low));
     }
     grade.uniforms.uSource!.value = picture;
     uSourceFrame.value = pane.toPane;
     pane.open(graded);
-    grade.draw(renderer, graded, area && pane.inside(area));
+    grade.draw(gpu, graded, area && pane.inside(area));
     antialias.uniforms.uSource!.value = graded.texture;
-    antialias.draw(renderer, null, area && beyond(inset(area)));
+    antialias.draw(gpu, null, area && beyond(inset(area)));
   }
 
   /** The window without its border, except where that is the border of the screen. */
-  function inset({ x, y, z, w }: THREE.Vector4): THREE.Vector4 {
+  function inset({ x, y, z, w }: Vector4): Vector4 {
     const left = x === 0 ? 0 : x + WINDOW_BORDER, low = y === 0 ? 0 : y + WINDOW_BORDER;
     const right = x + z === screenSize.x ? x + z : x + z - WINDOW_BORDER, high = y + w === screenSize.y ? y + w : y + w - WINDOW_BORDER;
-    return new THREE.Vector4(left, low, Math.max(right - left, 0), Math.max(high - low, 0));
+    return new Vector4(left, low, Math.max(right - left, 0), Math.max(high - low, 0));
   }
 
   /** Where the area ends with the picture, the pixels beyond it belong to it as well. */
-  function beyond(area: THREE.Vector4): THREE.Vector4 {
+  function beyond(area: Vector4): Vector4 {
     if (area.x + area.z === screenSize.x) area.z++;
     if (area.y + area.w === screenSize.y) area.w++;
     return area;
@@ -840,7 +813,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     const [falls, pours] = flows ? showLiquid() : [false, false];
     const moved = [falls, bodiesMoved, toolsMoved, debris.changed].includes(true);
     toolsMoved = debris.changed = false;
-    tools.grinder.set(grinder, dt);
+    tools.setGrinder(grinder, dt);
     if (bodiesMoved) {
       for (const id of seams.update()) herd.changeGap(id);
       herd.update();
@@ -852,11 +825,11 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     const jellyCentre = bounds.min.clone().add(bounds.max).multiplyScalar(0.5);
     updateGlow(jellyCentre);
     if (moved) {
-      const lit = new THREE.Box3(bounds.min, bounds.max);
+      const lit = new Box3(bounds.min, bounds.max);
       tools.grinder.extend(lit);
       // The bounds are taken from a part of the vertices. Of a tool in the hand the height is not known.
       const top = tools.inHand ? HIGHEST : Math.max(lit.max.y + 0.05, debris.top, flow.bounds.max.y);
-      lights.cast(jelly, tools.scene, lit, top);
+      lights.cast(jelly, tools.things, lit, top);
     }
     const dried = lights.dry(jelly, moved || pours, dt, dt + drying);
     drying = 0;
@@ -871,10 +844,10 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     const area = findWindow();
     placePanes(area);
     guideRays();
-    drawJelly(area);
+    drawLayers(area);
     drawLiquid(area);
-    hole.draw(renderer, layers[0]!.color, dt);
-    stone.draw(renderer, layers[0]!.color, jellyCentre);
+    hole.draw(gpu, layers[0]!.color, dt);
+    stone.draw(gpu, layers[0]!.color, jellyCentre);
     develop(area);
   }
 
@@ -903,9 +876,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   /** Draws something without what the game has on the table, and puts that back. */
   function without(drawing: () => void): void {
     const before = { liquids, hole: hole.visual, stone: stone.visual, grinder, tool: shownTool };
-    // Without the liquid of the game. Its first picture leaves out numbers of the blocks that three.js must have seen once.
     liquids = null;
-    cores.sendAll();
     pending = SETTLING;
     drawing();
     hole.visual = before.hole;
@@ -923,26 +894,14 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
 
   /** The first use of a shader waits until it is compiled. So all are sent off before anything is drawn. */
   function send(drawing: () => void): void {
-    const { render } = renderer;
-    renderer.render = (scene, camera) => {
-      const { overrideMaterial } = scene as THREE.Scene, own = new Map<THREE.Mesh, THREE.Mesh["material"]>();
-      if (overrideMaterial) (scene as THREE.Scene).traverse((object) => {
-        const mesh = object as THREE.Mesh;
-        if (mesh.material) own.set(mesh, mesh.material), (mesh.material = overrideMaterial);
-      });
-      renderer.compile(scene, camera);
-      for (const [mesh, material] of own) mesh.material = material;
-    };
-    isAlive = true;
+    gpu.isSending = isAlive = true;
     drawing();
-    isAlive = false;
-    renderer.render = render;
-    renderer.getContext().flush();
+    gpu.isSending = isAlive = false;
+    gl.flush();
   }
 
   /** The programs that were sent, those of the first picture first. */
-  type Program = { isReady(): boolean };
-  const programs = () => [...(renderer.info.programs as unknown as Program[])];
+  const programs = () => [...gpu.programs];
   /** Those of the first picture, and those with the rest but the full jelly, which takes longest by far. */
   let needed: Program[] = [], others: Program[] = [], sent = 0;
   let isAlive = false, isComplete = false, isTrying = false;
@@ -971,7 +930,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
 
   /** Whoever asks for a program that is not there yet holds up the GPU for all pages, and Chrome ends it after some seconds of that. */
   async function until(list: readonly Program[], patience = Infinity): Promise<boolean> {
-    const now = life, gl = renderer.getContext();
+    const now = life;
     while (!list.every((one) => one.isReady())) {
       if (now !== life || gl.isContextLost() || performance.now() - sent > patience) return false;
       await new Promise((done) => setTimeout(done, LOOK));
@@ -981,7 +940,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
 
   /** Waits until the GPU has done all that it was asked for. Returns how many milliseconds that took, or null when it is lost. */
   async function settled(): Promise<number | null> {
-    const gl = renderer.getContext() as WebGL2RenderingContext, began = performance.now(), now = life;
+    const began = performance.now(), now = life;
     const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     if (!done) return null;
@@ -1020,10 +979,10 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     if (patience === Infinity) isOpen = true;
     if (!isAlive) return;
     if (others.length === 0) {
-      tools.scene.environment = room.prefilter();
+      tools.things.light = room.prefilter();
       send(drawRest);
       others = programs();
-      if (!isPlain && !isDirect3D) send(() => layers[0]!.shades[0]!.draw(renderer, layers[0]!.color));
+      if (!isPlain && !isDirect3D) send(() => layers[0]!.shades[0]!.draw(gpu, layers[0]!.color));
       isAlive = true;
     }
     if (!isComplete && (await until(others, patience))) {
@@ -1040,7 +999,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   /** Sends off a program for the jelly and waits for it. */
   function compiled(pass: ScreenPass): Promise<boolean> {
     const before = programs();
-    send(() => pass.draw(renderer, layers[0]!.color));
+    send(() => pass.draw(gpu, layers[0]!.color));
     isAlive = true;
     return until(programs().filter((one) => !before.includes(one)));
   }
@@ -1091,13 +1050,13 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
    * lost. The first strip does not count, since a driver translates the program once more when it is first used.
    */
   async function tryOut(pass: ScreenPass): Promise<boolean> {
-    const target = floatTarget(1, 1);
+    const target = new Target(1, 1);
     pane.open(target);
     const { width, height } = target, rows = Math.ceil(height / STRIPS);
     let slow = 0;
     trying++;
     for (let i = -1; i < STRIPS && slow < DOUBTS; ) {
-      pass.draw(renderer, target, new THREE.Vector4(0, i < 0 ? height >> 1 : i * rows, width, i < 0 ? 1 : rows));
+      pass.draw(gpu, target, new Vector4(0, i < 0 ? height >> 1 : i * rows, width, i < 0 ? 1 : rows));
       const time = await settled();
       if (time === null) break;
       // A hidden page is not told in time.
@@ -1125,7 +1084,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     coming = trying = 0;
     others = [];
   };
-  // three.js sends everything again but what was drawn only once.
+  // Whatever is used is made again. Only what was drawn once has to be drawn again.
   const restore = (): void => {
     sendAll();
     void start().then(() => finish());
@@ -1134,9 +1093,8 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   canvas.addEventListener("webglcontextrestored", restore);
 
   const failures: string[] = [];
-  renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
-    const says = [gl.getProgramInfoLog(program), gl.getShaderInfoLog(vertex), gl.getShaderInfoLog(fragment)].map((text) => text?.trim()).filter(Boolean).join("\n");
-    failures.push(says || "A program did not link.");
+  gpu.onFailure = (says) => {
+    failures.push(says);
     console.error("A program did not link:", says);
   };
 
@@ -1154,10 +1112,10 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
       return isAlive;
     },
     get isComing() {
-      return !isAlive && !renderer.getContext().isContextLost();
+      return !isAlive && !gl.isContextLost();
     },
     failures,
-    gpu,
+    gpu: name,
     hasGpu: strength !== NONE,
     get isPlain() {
       return isPlain;
@@ -1190,7 +1148,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
       shownLiquid = -1;
       const gap = seams.add(id, shape, deformed);
       herd.add(id, { position: deformed.position, normal: deformed.normal, rest, code, gap, indices });
-      const body = { position: deformed.position, normal: deformed.normal, bounds: new THREE.Box3(), still: new THREE.Box3(), isFruit: !!flavour.pattern?.fruit };
+      const body = { position: deformed.position, normal: deformed.normal, bounds: new Box3(), still: new Box3(), isFruit: !!flavour.pattern?.fruit };
       measure(body);
       bodies.set(id, body);
       bodiesMoved = true;
@@ -1235,30 +1193,5 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
       drying += DRYING_BACK * Math.max(seconds, 0);
     },
     render,
-    dispose() {
-      lose();
-      canvas.removeEventListener("webglcontextlost", lose);
-      canvas.removeEventListener("webglcontextrestored", restore);
-      room.dispose();
-      herd.dispose();
-      debris.mesh.geometry.dispose();
-      flow.mesh.geometry.dispose();
-      for (const mesh of [backdrop, overlay, ...hiding.children as THREE.Mesh[]]) {
-        mesh.geometry.dispose();
-        (mesh.material as THREE.Material).dispose();
-      }
-      tableMesh.geometry.dispose();
-      for (const material of [dryTable, wetTable, mirrorMaterial, firstFront, nextFront, nextBack]) material.dispose();
-      for (const pass of [liquidDims, liquidAdds, faces, enlarge, bloomDown, bloomUp, mirrorBlur, focusPass, lens, grade, antialias, ...layers.flatMap((l) => [...l.shades, l.plain, l.hollow])]) pass.dispose();
-      for (const target of [behind, solids, gradedBehind, lastPicture, mirror, mirrorSoft, focused, soft, graded, ...bloom, ...layers.flatMap((l) => [l.front, l.back, l.faces, l.color])]) target.dispose();
-      nothing.dispose();
-      nothingBehind.dispose();
-      hole.dispose();
-      stone.dispose();
-      tools.dispose();
-      lights.dispose();
-      pool.dispose();
-      renderer.dispose();
-    },
   };
 }

@@ -1,4 +1,3 @@
-import type * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { Herd } from "../src/render/herd";
 
@@ -14,9 +13,8 @@ function jelly(vertices: number) {
 type Jelly = ReturnType<typeof jelly>;
 
 /** What the triangles of the herd show, corner by corner. */
-function drawn({ mesh: { geometry } }: Herd): number[][] {
-  const { start, count } = geometry.drawRange;
-  return Array.from(geometry.index!.array.slice(start, start + count), (v) => corner(geometry.attributes as Record<string, THREE.BufferAttribute>, v));
+function drawn({ jelly: { shape, index, ...lists } }: Herd): number[][] {
+  return Array.from(index.array.slice(0, shape.count), (v) => corner(lists, v));
 }
 const corner = (buffers: Record<string, { array: ArrayLike<number> }>, v: number) =>
   ["position", "normal", "rest"].flatMap((name) => [0, 1, 2].map((c) => buffers[name]!.array[3 * v + c]!)).concat(["code", "gap"].map((name) => buffers[name]!.array[v]!));
@@ -28,7 +26,7 @@ describe("all jellies in one mesh", () => {
     const herd = new Herd();
     const [a, b, c, d] = [jelly(5), jelly(9), jelly(4), jelly(40)] as const;
     herd.update();
-    expect(herd.mesh.visible).toBe(false);
+    expect(herd.jelly.shape.count).toBe(0);
     herd.add(1, a);
     herd.add(2, b);
     herd.add(3, c);
@@ -47,7 +45,7 @@ describe("all jellies in one mesh", () => {
     expect(drawn(herd)).toEqual(expected([c, d, a]));
     for (const id of [2, 3, 4]) herd.remove(id);
     herd.update();
-    expect(herd.mesh.visible).toBe(false);
+    expect(herd.jelly.shape.count).toBe(0);
   });
 
   it("sends only what has changed", () => {
@@ -56,12 +54,12 @@ describe("all jellies in one mesh", () => {
     herd.add(1, a);
     herd.add(2, b);
     herd.update();
-    const { position, gap, rest } = herd.mesh.geometry.attributes as Record<string, THREE.BufferAttribute>;
-    for (const buffer of [position!, gap!, rest!]) buffer.clearUpdateRanges();
+    const { position, gap, rest } = herd.jelly;
+    for (const list of [position, gap, rest]) list.changes = [];
     herd.move(2);
     herd.update();
-    expect(position!.updateRanges).toEqual([{ start: 18, count: 21 }]);
-    expect(gap!.updateRanges).toEqual([]);
-    expect(rest!.updateRanges).toEqual([]);
+    expect(position.changes).toEqual([{ from: 18, count: 21 }]);
+    expect(gap.changes).toEqual([]);
+    expect(rest.changes).toEqual([]);
   });
 });

@@ -14,8 +14,8 @@ const canvas = document.querySelector("canvas")!;
 
 let state = 1;
 /**
- * Crumbs and painted textures take their numbers from Math.random, but so does three.js for its ids. The seed
- * is set again before every use, or one more material would change the grain of the steel.
+ * Crumbs and painted textures take their numbers from Math.random, but so did three.js for its ids in older versions.
+ * The seed is set again before every use, or one more material would change the grain of the steel.
  */
 Math.random = () => {
   state = (Math.imul(state, 48271) >>> 0) % 0x7fffffff;
