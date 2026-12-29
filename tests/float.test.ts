@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Camera } from "../src/core/camera.ts";
 import { expect, test } from "vitest";
 import { createFloat } from "../src/app/float.ts";
 import { Lab } from "../src/app/lab.ts";
@@ -11,7 +11,7 @@ const FRAME = 1 / 60;
 test.each(["pudding", "cube", "ring", "bear", "octopus"] as const)("a %s leaves the table without gravity, stays near, and falls back", (mould) => {
   const silent = new Proxy({}, { get: () => () => {} }) as never;
   const canvas = { clientWidth: 1440, clientHeight: 900, getBoundingClientRect: () => ({ left: 0, bottom: 900 }) } as HTMLCanvasElement;
-  const view = new View(new THREE.PerspectiveCamera(28, 1.6, 0.1, 100), canvas);
+  const view = new View(new Camera(28, 1.6, 0.1, 100), canvas);
   const lab = new Lab(silent, silent, view);
   const float = createFloat({ lab, view, stage: silent, audio: silent } as Bench);
   lab.reset(mould, FLAVOURS[0]!);

@@ -1,4 +1,5 @@
-import * as THREE from "three";
+import { Vector3 } from "../src/core/vector.ts";
+import { Camera } from "../src/core/camera.ts";
 import { describe, expect, test } from "vitest";
 import { Governor } from "../src/app/governor.ts";
 import { Lab } from "../src/app/lab.ts";
@@ -117,7 +118,7 @@ describe("the thermostat", () => {
 function filled(level: Level, liquid = 0): Lab {
   const silent = new Proxy({}, { get: () => () => {} }) as never;
   const canvas = { clientWidth: 1440, clientHeight: 900, getBoundingClientRect: () => ({ left: 0, bottom: 900 }) } as HTMLCanvasElement;
-  const lab = new Lab(silent, silent, new View(new THREE.PerspectiveCamera(28, 1.6, 0.1, 100), canvas));
+  const lab = new Lab(silent, silent, new View(new Camera(28, 1.6, 0.1, 100), canvas));
   Object.assign(lab.physics.material, { firmness: 0.415, damping: 0.247 });
   lab.liquids.thermostat = Object.assign(new Thermostat(), { fixed: level });
   lab.fill(LIQUIDS[liquid]!);
@@ -134,7 +135,7 @@ function run(lab: Lab, seconds: number): void {
 function halve(lab: Lab): void {
   lab.cut([...lab.pieces.keys()][0]!, { origin: [0, 0.6, 0], normal: [1, 0, 0], roughness: 0, seed: 1 }, false);
   for (let i = 0; i < 12; i++) {
-    for (const id of lab.pieces.keys()) lab.push(id, new THREE.Vector3(0.45 * Math.sign(lab.centre(id).x), 0, 0));
+    for (const id of lab.pieces.keys()) lab.push(id, new Vector3(0.45 * Math.sign(lab.centre(id).x), 0, 0));
     lab.step(FRAME, false);
   }
 }

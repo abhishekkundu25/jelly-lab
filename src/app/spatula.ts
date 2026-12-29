@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Vector3 } from "../core/vector";
 import type { ToolVisual } from "../render";
 import { vec3 } from "./lab";
 import type { Bench, Tool } from "./tool";
@@ -10,11 +10,11 @@ const HOLD_RADIUS = 0.95;
 const STANDOFF = 0.75;
 
 export function createSpatula({ lab, view, audio }: Bench): Tool {
-  const position = new THREE.Vector3(0, FLOOR, 3);
+  const position = new Vector3(0, FLOOR, 3);
   const goal = position.clone();
-  const velocity = new THREE.Vector3();
+  const velocity = new Vector3();
   /** The pointer's last place in the world, and the grab that keeps the piece on the plate. */
-  let held: { at: THREE.Vector3; grab: number } | null = null;
+  let held: { at: Vector3; grab: number } | null = null;
   let learned = false;
   let visual: ToolVisual = { type: "none" };
 
@@ -63,7 +63,7 @@ export function createSpatula({ lab, view, audio }: Bench): Tool {
     update(dt, at) {
       if (!held && at) {
         const hit = lab.hit(view.ray(at.x, at.y));
-        const level = hit ? new THREE.Vector3(...hit.point) : view.onLevel(at.x, at.y, 0);
+        const level = hit ? new Vector3(...hit.point) : view.onLevel(at.x, at.y, 0);
         const yaw = view.yaw + HANDLE_TURN;
         if (level) goal.set(level.x + STANDOFF * Math.sin(yaw), 0.12, level.z + STANDOFF * Math.cos(yaw));
       }

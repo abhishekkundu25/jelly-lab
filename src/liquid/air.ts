@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Vector3, clamp, smoothstep } from "../core/vector";
 import { CORES, coreField } from "../geometry/core";
 import { GRAIN, SPECK, toRest, toWorld, type Pocket, type Pose } from "./pocket";
 
@@ -25,8 +25,8 @@ export type Six = [number, number, number, number, number, number];
 
 /** A bubble. The places are in the world, seen from the middle of the piece. */
 interface Ball {
-  readonly at: THREE.Vector3;
-  readonly speed: THREE.Vector3;
+  readonly at: Vector3;
+  readonly speed: Vector3;
   /** How much it differs from a sphere, and the change of that per second. */
   readonly shape: Six;
   readonly swing: Six;
@@ -56,22 +56,22 @@ export function copyAir({ ball, ...level }: Air): Air {
 
 /** Where dot(slope, x) - height - x·curve·x is above 0 there is air. `x` is in the world, seen from the middle of the piece. */
 export interface Surface {
-  readonly slope: THREE.Vector3;
+  readonly slope: Vector3;
   readonly height: number;
   readonly curve: Six;
 }
 
-export const aboveSurface = ({ slope, height, curve }: Surface, { x, y, z }: THREE.Vector3): number =>
+export const aboveSurface = ({ slope, height, curve }: Surface, { x, y, z }: Vector3): number =>
   slope.x * x + slope.y * y + slope.z * z - height - times(curve, x, y, z);
 
 const times = ([xx, yy, zz, xy, yz, zx]: Six, x: number, y: number, z: number): number =>
   xx * x * x + yy * y * y + zz * z * z + 2 * (xy * x * y + yz * y * z + zx * z * x);
 
-const upOf = ({ leanX, leanZ }: Air): THREE.Vector3 => new THREE.Vector3(-leanX, 1, -leanZ).normalize();
+const upOf = ({ leanX, leanZ }: Air): Vector3 => new Vector3(-leanX, 1, -leanZ).normalize();
 
 /** What the piece did in a step: the change of its speed, and where it was before. */
 interface Jolt {
-  readonly change: THREE.Vector3;
+  readonly change: Vector3;
   readonly pose: Pose;
   readonly last: Pose;
 }
@@ -92,12 +92,12 @@ export function moveAir(pocket: Pocket, jolt: Jolt, damping: number, dt: number,
   return true;
 }
 
-function slosh(air: Air, { x, y, z }: THREE.Vector3, damping: number, h: number, dt: number, gravity: number): void {
+function slosh(air: Air, { x, y, z }: Vector3, damping: number, h: number, dt: number, gravity: number): void {
   // How heavy the liquid feels: 1 at rest, 0 in free fall.
-  const weight = gravity === 0 ? 0 : THREE.MathUtils.clamp(1 + y / dt / gravity, 0, 3), held = Math.min(1, weight);
+  const weight = gravity === 0 ? 0 : clamp(1 + y / dt / gravity, 0, 3), held = Math.min(1, weight);
   if (gravity > 0) {
     // A jelly that starts, stops or lands leaves its liquid behind for a moment.
-    const push = (change: number) => -THREE.MathUtils.clamp(change / gravity / dt, -2, 2) * SWAY ** 2 * h;
+    const push = (change: number) => -clamp(change / gravity / dt, -2, 2) * SWAY ** 2 * h;
     const fade = Math.exp(-2 * damping * SWAY * h);
     air.swingX = (air.swingX + push(x) - SWAY ** 2 * h * held * air.leanX) * fade;
     air.swingZ = (air.swingZ + push(z) - SWAY ** 2 * h * held * air.leanZ) * fade;
@@ -131,7 +131,7 @@ function floatBall(pocket: Pocket, { at, speed, shape, swing }: Ball, { change, 
   ]);
   for (let k = 0; k < 6; k++) {
     swing[k] = (swing[k]! + WOBBLE ** 2 * (goal[k]! - shape[k]!) * h) * fade;
-    shape[k] = THREE.MathUtils.clamp(shape[k]! + swing[k]! * h, -STRETCH, STRETCH);
+    shape[k] = clamp(shape[k]! + swing[k]! * h, -STRETCH, STRETCH);
   }
 }
 
@@ -157,9 +157,9 @@ function exchange(air: Air, gravity: number): void {
 }
 
 /** How far a point at rest is from the wall of the pocket, negative outside, and the way back in, in the world. */
-function wallAt({ mould }: Pocket, { x, y, z }: THREE.Vector3, { back }: Pose): { depth: number; inward: THREE.Vector3 } {
+function wallAt({ mould }: Pocket, { x, y, z }: Vector3, { back }: Pose): { depth: number; inward: Vector3 } {
   const field = coreField(CORES[mould]), e = 0.01, here = field(x, y, z);
-  const inward = new THREE.Vector3(here - field(x + e, y, z), here - field(x, y + e, z), here - field(x, y, z + e));
+  const inward = new Vector3(here - field(x + e, y, z), here - field(x, y + e, z), here - field(x, y, z + e));
   return { depth: -here, inward: inward.applyMatrix3(back.clone().transpose()).normalize() };
 }
 
@@ -194,13 +194,13 @@ function overLevel({ points, volume, air }: Pocket, { turn, middle }: Pose, sort
 function aroundBall(pocket: Pocket, { at, shape }: Ball, pose: Pose, sorted: Float32Array): Surface {
   const { points, volume, sides } = pocket, { turn, middle } = pose;
   // Far away it has to be a sphere, as the bend of a level can be nothing else.
-  const own = 1 - THREE.MathUtils.smoothstep(at.length(), 0.6 * FAR, FAR);
+  const own = 1 - smoothstep(at.length(), 0.6 * FAR, FAR);
   const metric = shape.map((s, k) => own * s + (k < 3 ? 1 : 0)) as Six, [xx, yy, zz, xy, yz, zx] = metric;
   const free = freeRadius(pocket) * Math.cbrt(Math.sqrt(xx * (yy * zz - yz * yz) - xy * (xy * zz - yz * zx) + zx * (xy * yz - yy * zx)));
   const rest = toRest(pose, pose.place.x + at.x, pose.place.y + at.y, pose.place.z + at.z);
   const room = sides.reduce((least, { normal, reach }) => Math.min(least, reach - normal.dot(rest)), -coreField(CORES[pocket.mould])(rest.x, rest.y, rest.z));
   // A whole ball has a known radius. That of a part of one is counted.
-  const whole = THREE.MathUtils.smoothstep(room, 1.15 * free, 1.35 * free);
+  const whole = smoothstep(room, 1.15 * free, 1.35 * free);
   let radius = free;
   if (whole < 1) {
     const [a, b, c, d, e, f, g, h, i] = turn.elements as [number, number, number, number, number, number, number, number, number];
@@ -211,7 +211,7 @@ function aroundBall(pocket: Pocket, { at, shape }: Ball, pose: Pose, sorted: Flo
     radius = Math.max(0.01, -fillUp(sorted, volume) * (1 - whole) + free * whole);
   }
   const half = 0.5 / radius, { x, y, z } = at;
-  const slope = new THREE.Vector3(xx * x + xy * y + zx * z, xy * x + yy * y + yz * z, zx * x + yz * y + zz * z).divideScalar(radius);
+  const slope = new Vector3(xx * x + xy * y + zx * z, xy * x + yy * y + yz * z, zx * x + yz * y + zz * z).divideScalar(radius);
   return { slope, height: half * (times(metric, x, y, z) - radius ** 2), curve: metric.map((m) => m * half) as Six };
 }
 

@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Vector3, smoothstep } from "../core/vector";
 import type { BodyShape, BodyState, MouldId, Vec3 } from "../core/types";
 import { CORES, coreField } from "../geometry/core";
 import { aboveSurface, copyAir, findSurface, levelAir, moveAir, type Surface } from "./air";
@@ -94,7 +94,7 @@ export interface Portion {
   /** Of the liquid that is not loose. */
   readonly share: number;
   /** From the middle of the part to that of the whole. */
-  readonly shift: THREE.Vector3;
+  readonly shift: Vector3;
 }
 
 export interface HeldShot {
@@ -117,7 +117,7 @@ export interface Held extends Solid {
   /** Room to sort the points in. */
   readonly sorted: Float32Array;
   /** Velocity of the piece in the last step. */
-  speed: THREE.Vector3 | null;
+  speed: Vector3 | null;
   still: boolean;
   /** The volume that the view is of. */
   shown: number;
@@ -130,15 +130,15 @@ export interface Held extends Solid {
   mix: number;
   /** The volume of the particles in it and their middle, now and as a running mean, and for how long both have hardly changed. */
   within: number;
-  readonly middle: THREE.Vector3;
-  readonly mean: { within: number; readonly middle: THREE.Vector3 };
+  readonly middle: Vector3;
+  readonly mean: { within: number; readonly middle: Vector3 };
   calm: number;
   /** A blow has thrown all of it out. */
   emptied: boolean;
 }
 
 /** Tells that liquid has begun to run out. `strength` is 0 to 1. */
-export type Gush = (at: THREE.Vector3, strength: number) => void;
+export type Gush = (at: Vector3, strength: number) => void;
 
 /**
  * All liquid: what is in pockets, what is on its way and what stands on the table. None is ever lost on the way.
@@ -265,7 +265,7 @@ export class Liquids {
 
   private portionsOf(whole: Held, pose: Pose, parts: readonly BodyState[], cuts: readonly Side[]): Portion[] {
     const { pocket } = whole, { points, openings, mould } = pocket;
-    const surface = findSurface(pocket, pose, whole.sorted), spot = new THREE.Vector3();
+    const surface = findSurface(pocket, pose, whole.sorted), spot = new Vector3();
     const { normal: across, reach } = cuts[0]!;
     const key = ++this.cuts, fresh = pointsOn(mould, across.clone().multiplyScalar(reach), across);
     const size = parts[0]!.shape.lattice.cellSize;
@@ -337,7 +337,7 @@ export class Liquids {
     if (volume <= 0) return;
     pocket.volume -= volume;
     const count = Math.min(Math.ceil(volume / particle), MOST_SPLASH), kind = this.names.indexOf(pocket.liquid);
-    const p = new THREE.Vector3(), way = new THREE.Vector3(), rest = new THREE.Vector3();
+    const p = new Vector3(), way = new Vector3(), rest = new Vector3();
     for (let i = 0; i < count; i++) {
       const pick = 3 * Math.floor((this.random() * pocket.points.length) / 3), angle = 2 * Math.PI * this.random();
       toWorld(pose, pocket.points[pick]!, pocket.points[pick + 1]!, pocket.points[pick + 2]!, p);
@@ -352,7 +352,7 @@ export class Liquids {
   }
 
   /** Makes liquid loose. Without room for more particles it goes down at once. */
-  private release(kind: number, volume: number, { x, y, z }: THREE.Vector3, speed: THREE.Vector3): void {
+  private release(kind: number, volume: number, { x, y, z }: Vector3, speed: Vector3): void {
     if (!this.loose.add(kind, volume, x, y, z, speed.x, speed.y, speed.z)) this.puddle.add(kind, x, z, volume, 4 * this.loose.gap);
   }
 
@@ -437,11 +437,11 @@ export class Liquids {
     const turn = last.turn.clone();
     for (let k = 0; k < 9; k++) turn.elements[k]! += part * (pose.turn.elements[k]! - turn.elements[k]!);
     const on: Pose = { place: last.place.clone().lerp(pose.place, part), turn, back: turn.clone().invert(), middle: pose.middle };
-    const field = coreField(CORES[mould]), p = new THREE.Vector3();
+    const field = coreField(CORES[mould]), p = new Vector3();
     for (let i = 0; i < 3 * count; i += 3) {
       toRest(last, place[i]!, place[i + 1]!, place[i + 2]!, p);
       if (field(p.x, p.y, p.z) > gap / 2 || sides.some(({ normal, reach: end }) => normal.dot(p) > end)) continue;
-      toWorld(on, p.x, p.y, p.z, p).toArray(place, i);
+      toWorld(on, p.x, p.y, p.z, p).writeTo(place, i);
     }
     one.last = on;
   }
@@ -508,7 +508,7 @@ export class Liquids {
     const sorted = new Float32Array(pocket.points.length / 3), view = this.look(pocket, pose, sorted);
     const one: Held = {
       pocket, sorted, view, seen: view, pose, last: pose, took: 1, reach, speed: null, still: false, shown: pocket.volume, takes,
-      due: 0, inside: null, mix: takes ? 0 : 1, within: 0, middle: new THREE.Vector3(), mean: { within: 0, middle: new THREE.Vector3() }, calm: 0, emptied: false,
+      due: 0, inside: null, mix: takes ? 0 : 1, within: 0, middle: new Vector3(), mean: { within: 0, middle: new Vector3() }, calm: 0, emptied: false,
     };
     this.held.set(id, one);
     this.version++;
@@ -555,7 +555,7 @@ export class Liquids {
 
   /** How far the other side of a cut is away from this one, and which piece it is. */
   private across(id: number, { key, middle }: Opening, pose: Pose): { gap: number; other: Held | null } {
-    const here = toWorld(pose, ...middle), there = new THREE.Vector3();
+    const here = toWorld(pose, ...middle), there = new Vector3();
     let gap = Infinity, other: Held | null = null;
     for (const [otherId, one] of this.held) {
       if (otherId === id || !one.pocket.openings.some((opening) => opening.key === key)) continue;
@@ -566,8 +566,8 @@ export class Liquids {
   }
 
   /** How far the surface stands above each point of an opening, all of it together, and where that is most. */
-  private pressAt({ view: { surface, pose } }: Held, { points }: Opening): { press: number; deepest: number; at: THREE.Vector3 } {
-    const p = new THREE.Vector3(), at = new THREE.Vector3();
+  private pressAt({ view: { surface, pose } }: Held, { points }: Opening): { press: number; deepest: number; at: Vector3 } {
+    const p = new Vector3(), at = new Vector3();
     let press = 0, most = 0;
     for (let i = 0; i < points.length; i += 3) {
       const deep = -aboveSurface(surface, toWorld(pose, points[i]!, points[i + 1]!, points[i + 2]!, p).sub(pose.place)) - COAT;
@@ -581,7 +581,7 @@ export class Liquids {
   /** Lets liquid from one half into the other while they touch, and lets all of it loose once it can get out. */
   private leak(id: number, one: Held, dt: number, gravity: number): void {
     const { pocket } = one, { pour } = thicknessOf(pocket.liquid);
-    let rate = 0, from: THREE.Vector3 | null = null, twin: Held | null = null, most = 0, deep = 0;
+    let rate = 0, from: Vector3 | null = null, twin: Held | null = null, most = 0, deep = 0;
     for (const opening of pocket.openings) {
       const { press, deepest, at } = this.pressAt(one, opening);
       if (press === 0) continue;
@@ -595,7 +595,7 @@ export class Liquids {
           one.still = other.still = false;
         }
       }
-      const open = gravity > 0 ? THREE.MathUtils.smoothstep(gap, SHUT, APART) * flow : gap > PARTS ? SPILL / dt : 0;
+      const open = gravity > 0 ? smoothstep(gap, SHUT, APART) * flow : gap > PARTS ? SPILL / dt : 0;
       if (open === 0) continue;
       rate += open;
       if (open <= most) continue;
@@ -621,7 +621,7 @@ export class Liquids {
 
   /** How much liquid there is in the uppermost layer of a pocket. */
   private standsAbove({ pocket: { points }, view: { surface, pose } }: Held, layer: number): number {
-    const p = new THREE.Vector3();
+    const p = new Vector3();
     let count = 0;
     for (let i = 0; i < points.length; i += 3) {
       const above = aboveSurface(surface, toWorld(pose, points[i]!, points[i + 1]!, points[i + 2]!, p).sub(pose.place));
@@ -632,7 +632,7 @@ export class Liquids {
 
   /** Turns all liquid in a pocket into particles that lie where it is. Returns whether there was room for them. */
   private spill(one: Held, twin: Held | null): boolean {
-    const { pocket, pose, last, view: { surface } } = one, { volume } = pocket, p = new THREE.Vector3();
+    const { pocket, pose, last, view: { surface } } = one, { volume } = pocket, p = new Vector3();
     const { particle, level: { most } } = this.loose, room = most - this.loose.count, wanted = Math.min(volume / (HEAVY * particle), room);
     if (room < 1 || volume / wanted > HEAVIEST * particle) return false;
 
@@ -642,7 +642,7 @@ export class Liquids {
     const count = found.length / 3, kind = this.names.indexOf(pocket.liquid);
     if (volume / count > HEAVIEST * particle && 2 * volume > room * particle) return false;
     // Both halves of a jelly had the same liquid, which goes on as it was while they part.
-    const drift = new THREE.Vector3();
+    const drift = new Vector3();
     if (twin?.speed && one.speed) drift.copy(twin.speed).sub(one.speed).multiplyScalar(0.5);
     for (let i = 0; i < count; i++) {
       toWorld(pose, found[3 * i]!, found[3 * i + 1]!, found[3 * i + 2]!, p);
@@ -709,7 +709,7 @@ export class Liquids {
 }
 
 /** The way out of an opening, of length 1. */
-const outward = ({ side }: Opening, { back }: Pose): THREE.Vector3 => side.normal.clone().applyMatrix3(back.clone().transpose()).normalize();
+const outward = ({ side }: Opening, { back }: Pose): Vector3 => side.normal.clone().applyMatrix3(back.clone().transpose()).normalize();
 
 export function placeOf(state: BodyState): Place {
   const pose = poseOf(state);
@@ -755,5 +755,5 @@ function middleOf(points: ArrayLike<number>): Vec3 {
 }
 
 /** How high above the table the liquid stands over a place, if its level went on that far. */
-const levelAt = ({ view: { surface: { slope, height }, pose: { place } } }: Held, { x, z }: THREE.Vector3): number =>
+const levelAt = ({ view: { surface: { slope, height }, pose: { place } } }: Held, { x, z }: Vector3): number =>
   place.y + (height - slope.x * (x - place.x) - slope.z * (z - place.z)) / Math.max(0.3, slope.y);

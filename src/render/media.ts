@@ -1,6 +1,7 @@
-import * as THREE from "three";
 import type { MouldId } from "../core/types";
+import { Vector3 } from "../core/vector";
 import { BANDS, MEDIA, PATTERNS, type Pattern } from "./flavours";
+import { Block } from "./gl";
 
 type Rgb = readonly [number, number, number];
 type Word = readonly [number, number, number, number];
@@ -8,7 +9,7 @@ type Word = readonly [number, number, number, number];
 /** Vectors per pattern in the block of medium.glsl. */
 const WORDS = 24;
 
-const vectors = (list: readonly Rgb[]) => list.map((v) => new THREE.Vector3(...v));
+const vectors = (list: readonly Rgb[]) => list.map((v) => new Vector3(...v));
 
 export const mediumUniforms = {
   uAbsorb: { value: vectors(MEDIA.map((m) => m.absorb)) },
@@ -42,10 +43,8 @@ function wordsOf({ bands, rounds = [0, 0, 0], soft, spin = 0, swirl = 0, fruit }
   return words;
 }
 
-/** All patterns in one block. As matrices, because three.js sends lists of numbers again with every draw. */
-export const patternBlock = new THREE.UniformsGroup().setName("Patterns");
-const numbers = PATTERNS.flatMap(wordsOf).flat();
-for (let i = 0; i < numbers.length; i += 16) patternBlock.add(new THREE.Uniform(new THREE.Matrix4().fromArray(numbers, i)));
+/** All patterns in one block. */
+export const patternBlock = new Block("Patterns", new Float32Array(PATTERNS.flatMap(wordsOf).flat()));
 
 /** Where the middle of a fruit is in a mould, how far away its rind is, and how much a unit of height adds to that distance. */
 interface Frame {

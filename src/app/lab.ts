@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { type Ray, Vector3 } from "../core/vector";
 import type { Audio } from "../audio";
 import type { BodyShape, BodyState, CutPlane, DeformedSurface, MouldId, TearEvent, Vec3 } from "../core/types";
 import { createFilled, createMould, cutBody, deformSurface } from "../geometry";
@@ -34,7 +34,7 @@ type Traits = Omit<Piece, "state" | "surface">;
 
 /** Welds within a growing sphere let go, so a tear runs through the jelly instead of appearing at once. */
 interface TearFront {
-  readonly point: THREE.Vector3;
+  readonly point: Vector3;
   radius: number;
 }
 
@@ -44,21 +44,21 @@ const MOULDS: readonly MouldId[] = ["pudding", "cube", "ring", "heart", "star", 
 const TEAR_SPEED = 9;
 const TEAR_REACH = 2.6;
 
-export const vec3 = (v: THREE.Vector3): Vec3 => [v.x, v.y, v.z];
+export const vec3 = (v: Vector3): Vec3 => [v.x, v.y, v.z];
 
 function allocateSurface(state: BodyState): DeformedSurface {
   const length = state.shape.surface.rest.length;
   return { position: new Float32Array(length), normal: new Float32Array(length) };
 }
 
-function mean(packed: Float32Array): THREE.Vector3 {
+function mean(packed: Float32Array): Vector3 {
   let x = 0, y = 0, z = 0;
   for (let i = 0; i < packed.length; i += 3) {
     x += packed[i]!;
     y += packed[i + 1]!;
     z += packed[i + 2]!;
   }
-  return new THREE.Vector3(x, y, z).divideScalar(packed.length / 3);
+  return new Vector3(x, y, z).divideScalar(packed.length / 3);
 }
 
 /** Moves the visible surface of jelly without touching its physics. Returns whether it changed anything. */
@@ -260,7 +260,7 @@ export class Lab {
   }
 
   /** Adds one velocity to a whole piece. */
-  push(id: number, velocity: THREE.Vector3): void {
+  push(id: number, velocity: Vector3): void {
     const v = this.pieces.get(id)?.state.velocity;
     if (!v) return;
     for (let i = 0; i < v.length; i += 3) {
@@ -270,17 +270,17 @@ export class Lab {
     }
   }
 
-  centre(id: number): THREE.Vector3 {
+  centre(id: number): Vector3 {
     return mean(this.pieces.get(id)!.state.position);
   }
 
-  velocity(id: number): THREE.Vector3 {
+  velocity(id: number): Vector3 {
     return mean(this.pieces.get(id)!.state.velocity);
   }
 
   /** Where the jelly is on the table, weighted by piece size. */
-  get middle(): THREE.Vector3 {
-    const sum = new THREE.Vector3();
+  get middle(): Vector3 {
+    const sum = new Vector3();
     let total = 0;
     for (const [id, { size }] of this.pieces) {
       sum.addScaledVector(this.centre(id), size);
@@ -289,7 +289,7 @@ export class Lab {
     return total > 0 ? sum.divideScalar(total) : sum;
   }
 
-  hit(ray: THREE.Ray) {
+  hit(ray: Ray) {
     return this.physics.raycast(vec3(ray.origin), vec3(ray.direction));
   }
 
@@ -301,7 +301,7 @@ export class Lab {
     const { torn } = this;
     this.torn = [];
     for (const { tear, plane } of torn) {
-      if (this.cut(tear.bodyId, plane, true).length > 0) this.fronts.push({ point: new THREE.Vector3(...tear.point), radius: 0.1 });
+      if (this.cut(tear.bodyId, plane, true).length > 0) this.fronts.push({ point: new Vector3(...tear.point), radius: 0.1 });
     }
     if (torn.length > 0) this.spreadTears(this.lately);
   }
@@ -317,7 +317,7 @@ export class Lab {
     for (const impact of this.physics.drainImpacts()) {
       const piece = this.pieces.get(impact.bodyId);
       if (!piece || impact.against === "tool") continue;
-      const point = new THREE.Vector3(...impact.point);
+      const point = new Vector3(...impact.point);
       this.audio.impact(impact.speed, piece.size, this.view.pan(point));
       if (impact.speed > 5) this.view.jolt(0.012 * piece.size);
     }
@@ -408,7 +408,7 @@ export class Lab {
       const plane = { origin: tear.point, normal: tear.direction, roughness: 0.07, seed: Math.floor(Math.random() * 1e6) };
       this.expectCut(tear.bodyId, plane);
       this.torn.push({ tear, plane });
-      this.audio.tear(piece.size, this.view.pan(new THREE.Vector3(...tear.point)));
+      this.audio.tear(piece.size, this.view.pan(new Vector3(...tear.point)));
       this.stage.splash(tear.point, [0, 1, 0], 0.35 * Math.sqrt(piece.size), piece.flavour);
     }
     if (this.torn.length === 0) this.spreadTears(dt);

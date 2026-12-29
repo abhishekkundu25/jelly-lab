@@ -57,6 +57,7 @@ The settings have a Graphics choice. Auto starts at High and steps down when the
 | --- | --- |
 | `npm test` | Runs the geometry, physics and audio tests |
 | `npm run build` | Checks types and builds to `dist/` |
+| `node bench/moments.mjs pixels <old> <new>` | Compares two builds on 35 frozen moments, pixel by pixel. Its first lines tell how to make them |
 | `npm run build:site` | Builds what GitHub Pages serves. A push to `main` publishes it. |
 | `npm run play -- all` | Plays every tool in headless Chrome and writes contact sheets and frame times (needs `npm run dev`) |
 | `node scripts/loading.mjs` | Draws the pictures of the loading screen again, after a change to the first jelly, the table or the light |

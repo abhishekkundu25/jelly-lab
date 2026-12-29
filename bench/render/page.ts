@@ -1,5 +1,5 @@
 // The page behind bench/render.mjs. Parameters: scene, quality. Draws only when the driver asks.
-import * as THREE from "three";
+import { smoothstep, Vector3 } from "../../src/core/vector";
 import { GRINDER } from "../../src/core/grinder";
 import type { DeformedSurface } from "../../src/core/types";
 import { createStage, FLAVOURS, type Quality } from "../../src/render";
@@ -14,8 +14,8 @@ const canvas = document.querySelector("canvas")!;
 
 let state = 1;
 /**
- * Crumbs and painted textures take their numbers from Math.random, but so does three.js for its ids. The seed
- * is set again before every use, or one more material would change the grain of the steel.
+ * Crumbs and painted textures take their numbers from Math.random, but so did three.js for its ids in older versions.
+ * The seed is set again before every use, or one more material would change the grain of the steel.
  */
 Math.random = () => {
   state = (Math.imul(state, 48271) >>> 0) % 0x7fffffff;
@@ -40,12 +40,12 @@ stage.resize(innerWidth, innerHeight, devicePixelRatio);
 function look(frame: number): void {
   const { pitch, distance } = scene.camera, yaw = scene.camera.yaw + frame * (scene.turnPerFrame ?? 0);
   const target = scene.camera.target.map((v, i) => v + frame * (scene.slidePerFrame?.[i] ?? 0)) as [number, number, number];
-  stage.camera.position
+  const { camera } = stage;
+  camera.position
     .set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
     .multiplyScalar(distance)
-    .add(new THREE.Vector3(...target));
-  stage.camera.lookAt(...target);
-  stage.camera.updateMatrixWorld();
+    .add(new Vector3(...target));
+  camera.lookAt(...target);
 }
 
 const surfaces = scene.actors.map(({ shape }): DeformedSurface => {
@@ -60,7 +60,7 @@ function warp({ position: p }: DeformedSurface): void {
     const x = p[i]! - cx, y = p[i + 1]! - cy, z = p[i + 2]! - cz;
     const square = x * x + y * y + z * z;
     if (square > 0.36) continue;
-    const s = THREE.MathUtils.smoothstep(Math.sqrt(square), 0.12, 0.6);
+    const s = smoothstep(Math.sqrt(square), 0.12, 0.6);
     p[i] = cx + s * x;
     p[i + 1] = cy + s * y;
     p[i + 2] = cz + s * z;

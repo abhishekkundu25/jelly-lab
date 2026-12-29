@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Vector3 } from "../core/vector";
 import type { CutPlane } from "../core/types";
 import type { ToolVisual } from "../render";
 import { vec3 } from "./lab";
@@ -16,7 +16,7 @@ const SMALLEST = 0.05;
 const BURST = 4;
 
 export function createMallet({ lab, view, audio, stage }: Bench): Tool {
-  const target = new THREE.Vector3();
+  const target = new Vector3();
   let clock = -1;
   let landed = true;
   let learned = false;
@@ -72,10 +72,10 @@ export function createMallet({ lab, view, audio, stage }: Bench): Tool {
     const piece = lab.pieces.get(id);
     if (!piece) return null;
     const angle = Math.random() * Math.PI * 2;
-    const normal = new THREE.Vector3(Math.cos(angle), (Math.random() - 0.5) * 1.3, Math.sin(angle)).normalize();
+    const normal = new Vector3(Math.cos(angle), (Math.random() - 0.5) * 1.3, Math.sin(angle)).normalize();
     const p = piece.surface.position;
     const pick = Math.floor((Math.random() * p.length) / 3) * 3;
-    const origin = new THREE.Vector3(p[pick], p[pick + 1], p[pick + 2]).lerp(lab.centre(id), 0.72);
+    const origin = new Vector3(p[pick], p[pick + 1], p[pick + 2]).lerp(lab.centre(id), 0.72);
     const seed = Math.floor(Math.random() * 1e6);
     return { origin: vec3(origin), normal: vec3(normal), roughness: 0.09, seed };
   }
@@ -83,7 +83,7 @@ export function createMallet({ lab, view, audio, stage }: Bench): Tool {
   function burst(): void {
     const present = shards.filter((id) => lab.pieces.has(id));
     shards = [];
-    const middle = new THREE.Vector3();
+    const middle = new Vector3();
     for (const id of present) middle.addScaledVector(lab.centre(id), 1 / present.length);
     for (const id of present) {
       const out = lab.centre(id).sub(middle).setY(0).normalize().multiplyScalar(BURST * (0.6 + 0.8 * Math.random()));
@@ -139,7 +139,7 @@ export function createMallet({ lab, view, audio, stage }: Bench): Tool {
       if (clock < 0 && at) {
         const ray = view.ray(at.x, at.y);
         const hit = lab.hit(ray);
-        const level = hit ? new THREE.Vector3(...hit.point) : view.onLevel(at.x, at.y, 0);
+        const level = hit ? new Vector3(...hit.point) : view.onLevel(at.x, at.y, 0);
         if (level) target.lerp(level, 1 - Math.exp(-22 * dt));
       }
       const swing = clock < 0 ? 0 : clock < SWING_TIME ? (clock / SWING_TIME) ** 2 : Math.max(0, 1 - (clock - SWING_TIME) / RECOVER_TIME) ** 2;

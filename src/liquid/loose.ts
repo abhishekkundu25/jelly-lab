@@ -1,4 +1,4 @@
-import type * as THREE from "three";
+import type { Matrix3 } from "../core/vector";
 import type { MouldId } from "../core/types";
 import { CORES } from "../geometry/core";
 import { MOULD_FIELDS } from "../geometry/fields";
@@ -146,7 +146,7 @@ export class Loose {
   near: readonly number[] = [];
 
   constructor(private readonly kinds: readonly Thickness[]) {
-    compiled ??= new WebAssembly.Module(Uint8Array.from(atob(MODULE), (c) => c.charCodeAt(0)));
+    compiled ??= new WebAssembly.Module(Uint8Array.from(MODULE, (letter) => letter.charCodeAt(0)));
     const kernel = (this.kernel = new WebAssembly.Instance(compiled).exports as unknown as Kernel);
     const { buffer } = kernel.memory;
     kernel.prepare();
@@ -474,7 +474,7 @@ export class Loose {
   }
 }
 
-const rowsOf = ({ elements: m }: THREE.Matrix3): number[] => [0, 1, 2].flatMap((k) => [m[k]!, m[k + 3]!, m[k + 6]!]);
+const rowsOf = ({ elements: m }: Matrix3): number[] => [0, 1, 2].flatMap((k) => [m[k]!, m[k + 3]!, m[k + 6]!]);
 
 /** Numbers of a `Solid`, and of a `Mould` before its grid. See native/loose/src/walls.rs. */
 const SOLID = 34, HEAD = 29;

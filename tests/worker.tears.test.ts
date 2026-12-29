@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Camera } from "../src/core/camera.ts";
 import { expect, test, vi } from "vitest";
 import { Lab } from "../src/app/lab.ts";
 import { View } from "../src/app/view.ts";
@@ -13,7 +13,7 @@ function pull(mould: MouldId, cutAtOnce: boolean): { pieces: number; surfaces: B
   const random = vi.spyOn(Math, "random").mockImplementation(() => (state = (state * 48271) % 2147483647) / 2147483647);
   const silent = new Proxy({}, { get: () => () => {} }) as never;
   const canvas = { clientWidth: 1440, clientHeight: 900, getBoundingClientRect: () => ({ left: 0, bottom: 900 }) } as HTMLCanvasElement;
-  const lab = new Lab(silent, silent, new View(new THREE.PerspectiveCamera(28, 1.6, 0.1, 100), canvas));
+  const lab = new Lab(silent, silent, new View(new Camera(28, 1.6, 0.1, 100), canvas));
   lab.reset(mould, Object.values(FLAVOURS)[0]!);
   const frames: { pieces: number; surfaces: Buffer }[] = [];
   const step = () => {

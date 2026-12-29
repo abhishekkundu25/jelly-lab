@@ -1,5 +1,5 @@
-import * as THREE from "three";
-import { jellyGeometry } from "./jellyGeometry";
+import type { List } from "./gl";
+import { jellyShape } from "./jellyShape";
 
 /** The buffers of one jelly. Those of the herd are copies. */
 interface Member {
@@ -20,6 +20,8 @@ interface Place {
   gapChanged: boolean;
 }
 
+const floats = (count: number) => new Float32Array(count);
+
 /** Buffers are made this much larger than needed, so that a few cuts fit without new ones. */
 const SPARE = 1.5;
 
@@ -28,14 +30,8 @@ const SPARE = 1.5;
  * time, whatever its size.
  */
 export class Herd {
-  readonly mesh: THREE.Mesh;
+  readonly jelly = jellyShape(floats(0), floats(0), floats(0), floats(0), floats(0), new Uint32Array());
   private readonly places = new Map<number, Place>();
-
-  constructor() {
-    this.mesh = new THREE.Mesh(emptyGeometry(0, 0));
-    this.mesh.frustumCulled = false;
-    this.mesh.visible = false;
-  }
 
   /** Later members are drawn later. */
   add(id: number, member: Member): void {
@@ -59,47 +55,40 @@ export class Herd {
   /** Copies what has changed. Call it before the mesh is drawn. */
   update(): void {
     this.arrange();
-    const { position, normal, gap } = this.mesh.geometry.attributes as Record<string, THREE.BufferAttribute>;
+    const { position, normal, gap } = this.jelly;
     for (const place of this.places.values()) {
       const { member, vertex } = place;
       if (place.moved) {
-        write(position!, member.position, 3 * vertex);
-        write(normal!, member.normal, 3 * vertex);
+        write(position, member.position, 3 * vertex);
+        write(normal, member.normal, 3 * vertex);
       }
-      if (place.gapChanged) write(gap!, member.gap, vertex);
+      if (place.gapChanged) write(gap, member.gap, vertex);
       place.moved = place.gapChanged = false;
     }
-  }
-
-  dispose(): void {
-    this.mesh.geometry.dispose();
   }
 
   /** Closes the gaps of members that have gone, and gives the new ones a place at the end. */
   private arrange(): void {
     let vertices = 0, indices = 0;
     for (const { member } of this.places.values()) vertices += member.code.length, indices += member.indices.length;
-    let { geometry } = this.mesh;
-    if (vertices > geometry.attributes.code!.count || indices > geometry.index!.count) {
-      geometry.dispose();
-      geometry = this.mesh.geometry = emptyGeometry(Math.ceil(vertices * SPARE), Math.ceil(indices * SPARE));
+    const { shape, position, normal, gap, rest, code, index: corners } = this.jelly;
+    if (vertices > code.array.length || indices > corners.array.length) {
+      for (const list of [position, normal, gap, rest, code]) list.array = floats(list.size * Math.ceil(vertices * SPARE));
+      corners.array = new Uint32Array(Math.ceil(indices * SPARE));
       for (const place of this.places.values()) place.vertex = -1;
     }
-    geometry.setDrawRange(0, indices);
-    this.mesh.visible = indices > 0;
+    shape.count = indices;
 
-    const { rest, code } = geometry.attributes as Record<string, THREE.BufferAttribute>;
     let vertex = 0, index = 0;
     for (const place of this.places.values()) {
       const { member } = place;
       if (place.vertex !== vertex || place.index !== index) {
         Object.assign(place, { vertex, index, moved: true, gapChanged: true });
-        write(rest!, member.rest, 3 * vertex);
-        write(code!, member.code, vertex);
-        const all = geometry.index!.array;
+        write(rest, member.rest, 3 * vertex);
+        write(code, member.code, vertex);
+        const all = corners.array;
         for (let i = 0; i < member.indices.length; i++) all[index + i] = member.indices[i]! + vertex;
-        geometry.index!.addUpdateRange(index, member.indices.length);
-        geometry.index!.needsUpdate = true;
+        corners.change(index, member.indices.length);
       }
       vertex += member.code.length;
       index += member.indices.length;
@@ -107,13 +96,7 @@ export class Herd {
   }
 }
 
-function emptyGeometry(vertices: number, indices: number): THREE.BufferGeometry {
-  const floats = (size: number) => new Float32Array(size * vertices);
-  return jellyGeometry(floats(3), floats(3), floats(3), floats(1), floats(1), new Uint32Array(indices));
-}
-
-function write(attribute: THREE.BufferAttribute, from: Float32Array, at: number): void {
-  attribute.array.set(from, at);
-  attribute.addUpdateRange(at, from.length);
-  attribute.needsUpdate = true;
+function write(list: List, from: Float32Array, at: number): void {
+  list.array.set(from, at);
+  list.change(at, from.length);
 }

@@ -63,7 +63,7 @@ export class Mesher {
 
   /** `codes` has the code of a vertex for each kind of liquid. */
   constructor(particles: number, codes: readonly number[]) {
-    const module = new WebAssembly.Module(Uint8Array.from(atob(MODULE), (c) => c.charCodeAt(0)));
+    const module = new WebAssembly.Module(Uint8Array.from(MODULE, (letter) => letter.charCodeAt(0)));
     this.kernel = new WebAssembly.Instance(module).exports as unknown as Kernel;
     const lists = this.kernel.make(particles, MOST_VERTICES, MOST_BLOCKS), { buffer } = this.kernel.memory;
     const [place, volume, kind, wall, position, normal, code, index] = new Uint32Array(buffer, lists, 8) as unknown as number[];

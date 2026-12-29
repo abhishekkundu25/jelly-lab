@@ -1,5 +1,5 @@
 // A blind test: the reference on one side and another solver on the other, both under the same hand.
-import * as THREE from "three";
+import { type Ray, Vector3 } from "../src/core/vector";
 import { createPhysics as createReference } from "../bench/reference/physics/index.ts";
 import { Adaptive } from "../bench/research/renormalise/solver/adaptive.ts";
 import { coarsen } from "../bench/research/renormalise/solver/coarsen.ts";
@@ -28,7 +28,7 @@ const RIVALS: Record<string, Maker> = {
   same: { name: "the original too (a check)", make: original.make, shape: original.shape },
 };
 
-const vec3 = (v: THREE.Vector3): Vec3 => [v.x, v.y, v.z];
+const vec3 = (v: Vector3): Vec3 => [v.x, v.y, v.z];
 const find = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 interface Piece {
@@ -98,7 +98,7 @@ class Side {
   }
 
   /** The jelly under the ray, or the nearest one if the ray just misses it here. */
-  touch(ray: THREE.Ray, fallback: Vec3 | null): { id: number; point: Vec3; normal: Vec3 } | null {
+  touch(ray: Ray, fallback: Vec3 | null): { id: number; point: Vec3; normal: Vec3 } | null {
     const hit = this.physics.raycast(vec3(ray.origin), vec3(ray.direction));
     if (hit) return { id: hit.bodyId, point: hit.point, normal: hit.normal };
     if (!fallback) return null;
@@ -110,7 +110,7 @@ class Side {
     return id ? { id, point: fallback, normal: [0, 1, 0] } : null;
   }
 
-  grab(ray: THREE.Ray, point: Vec3): void {
+  grab(ray: Ray, point: Vec3): void {
     const hit = this.touch(ray, point);
     if (hit) this.grabId = this.physics.grab(hit.id, point, 0.42);
   }
@@ -175,8 +175,8 @@ let frames = 0, waiting = 0;
 const score = JSON.parse(localStorage.getItem("jelly-twins") ?? '{"right":0,"wrong":0}') as { right: number; wrong: number };
 
 /** What the hand is busy with. Both sides get the same points in space. */
-let press: { side: Side; tool: ToolName | "orbit"; x: number; y: number; from: { x: number; y: number }; point: THREE.Vector3; inward: THREE.Vector3; held: number } | null = null;
-const finger = { at: new THREE.Vector3(), radius: 0.15 };
+let press: { side: Side; tool: ToolName | "orbit"; x: number; y: number; from: { x: number; y: number }; point: Vector3; inward: Vector3; held: number } | null = null;
+const finger = { at: new Vector3(), radius: 0.15 };
 /** Things that happen in a later frame of physics, on both sides alike. */
 const later: { frame: number; run: (side: Side) => void }[] = [];
 
@@ -230,7 +230,7 @@ function dropAnother(): void {
 }
 
 function smash(point: Vec3): void {
-  const { x, z } = new THREE.Vector3(...point);
+  const { x, z } = new Vector3(...point);
   later.push({ frame: frames, run: ({ physics }) => physics.impulse([x, 1.1, z], 1.3, [0, -9, 0]) });
   for (let round = 0; round < 4; round++) {
     const angle = 2 * Math.PI * Math.random(), tilt = 1.3 * (Math.random() - 0.5), length = Math.hypot(1, tilt), seed = Math.floor(1e6 * Math.random());
@@ -249,8 +249,8 @@ function smash(point: Vec3): void {
 }
 
 function slice(view: View, from: { x: number; y: number }, to: { x: number; y: number }): void {
-  const a = view.ray(from.x, from.y).clone(), b = view.ray(to.x, to.y).clone();
-  const normal = new THREE.Vector3().crossVectors(a.direction, b.direction).normalize();
+  const a = view.ray(from.x, from.y), b = view.ray(to.x, to.y);
+  const normal = new Vector3().crossVectors(a.direction, b.direction).normalize();
   if (!Number.isFinite(normal.x) || normal.lengthSq() < 0.5) return;
   const plane: CutPlane = { origin: vec3(a.origin), normal: vec3(normal), roughness: 0, seed: 1 };
   later.push({ frame: frames, run: (side) => {
@@ -269,13 +269,13 @@ for (const side of sides) {
   canvas.addEventListener("pointerdown", (event) => {
     canvas.setPointerCapture(event.pointerId);
     const { clientX: x, clientY: y } = event;
-    const ray = view.ray(x, y).clone(), hit = side.touch(ray, null);
-    const start = { side, x, y, from: { x, y }, held: 0, point: new THREE.Vector3(...(hit?.point ?? [0, 0, 0])), inward: ray.direction.clone() };
+    const ray = view.ray(x, y), hit = side.touch(ray, null);
+    const start = { side, x, y, from: { x, y }, held: 0, point: new Vector3(...(hit?.point ?? [0, 0, 0])), inward: ray.direction.clone() };
     press = { ...start, tool: hit || tool === "knife" ? tool : "orbit" };
     if (!hit) return;
     if (tool === "hand") for (const other of sides) other.grab(ray, hit.point);
     if (tool === "finger") {
-      press.inward.addScaledVector(new THREE.Vector3(...hit.normal), -1.4).normalize();
+      press.inward.addScaledVector(new Vector3(...hit.normal), -1.4).normalize();
       finger.at.copy(press.point).addScaledVector(press.inward, -finger.radius);
     }
     if (tool === "hit") {

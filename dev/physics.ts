@@ -1,33 +1,40 @@
-import * as THREE from "three";
+import { Camera } from "../src/core/camera.ts";
 import type { ToolCollider, Vec3 } from "../src/core/types.ts";
+import { Ray, Vector3 } from "../src/core/vector.ts";
 import { createPhysics } from "../src/physics/index.ts";
+import { ball } from "../src/render/forms.ts";
+import { facing, Viewer, type Solid } from "./viewer.ts";
 import { buildJelly, cylinder, roundedBox, splitJelly, type TestJelly } from "./physics.shapes.ts";
 
 const physics = createPhysics();
 const jellies = new Map<number, TestJelly>();
-const meshes = new Map<number, THREE.Mesh>();
+/** Their surfaces, by the numbers of the bodies. */
+const skins = new Map<number, Solid>();
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true;
-document.body.prepend(renderer.domElement);
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xd9d4cc);
-const camera = new THREE.PerspectiveCamera(32, innerWidth / innerHeight, 0.1, 100);
+const camera = new Camera(32, innerWidth / innerHeight, 0.1, 100);
 camera.position.set(0, 3.2, 8);
 camera.lookAt(0, 0.7, 0);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x998877, 1.6));
-const sun = new THREE.DirectionalLight(0xffffff, 2.5);
-sun.position.set(4, 7, 3);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-scene.add(sun);
-const table = new THREE.Mesh(new THREE.CircleGeometry(7, 64).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xefe9df }));
-table.receiveShadow = true;
-scene.add(table);
-const finger = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.MeshStandardMaterial({ color: 0x4466aa }));
-finger.visible = false;
-scene.add(finger);
+const viewer = new Viewer(camera, new Vector3(0.85, 0.83, 0.8), { gloss: 0.15 });
+const table = Array.from({ length: 64 }, (_, i) => [7 * Math.cos((i / 32) * Math.PI), 0, -7 * Math.sin((i / 32) * Math.PI)]);
+viewer.show("table", {
+  position: new Float32Array([0, 0, 0, ...table.flat()]), normal: Float32Array.from({ length: 195 }, (_, i) => +(i % 3 === 1)), colour: [0.86, 0.81, 0.74],
+  indices: Uint32Array.from({ length: 192 }, (_, i) => (i % 3 === 0 ? 0 : 1 + ((Math.floor(i / 3) + (i % 3) - 1) % 64))),
+});
+
+const round = ball(8);
+/** Shows the finger, or takes it away. */
+function showFinger(tool?: ToolCollider): void {
+  viewer.hide("finger");
+  if (tool?.type !== "sphere") return;
+  const { center, radius } = tool;
+  viewer.show("finger", { position: round.position.map((v, i) => center[i % 3]! + radius * v), normal: round.position, colour: [0.06, 0.13, 0.4], indices: Uint32Array.from(round.index) });
+}
+
+/** A strong colour for each body, all around the circle. */
+const colourOf = (id: number): number[] => [0, 2, 4].map((shift) => {
+  const at = (id * 0.13 * 6 + 6 - shift) % 6, near = Math.min(at, 6 - at);
+  return (0.125 + 0.75 * Math.min(1, Math.max(0, 2 - near))) ** 2;
+});
 
 function add(jelly: TestJelly, at: Vec3, velocity?: Vec3): number {
   const { id } = physics.addBody(jelly.shape, at, velocity);
@@ -83,27 +90,18 @@ function load(name: string): void {
 }
 
 function draw(): void {
-  for (const [id, mesh] of meshes) {
+  for (const id of skins.keys()) {
     if (physics.bodies.has(id)) continue;
-    scene.remove(mesh);
-    mesh.geometry.dispose();
-    meshes.delete(id);
+    viewer.hide(id);
+    skins.delete(id);
   }
   for (const [id, body] of physics.bodies) {
     const { surface, lattice, embedding } = body.shape;
-    let mesh = meshes.get(id);
-    if (!mesh) {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(surface.rest.length), 3));
-      geometry.setIndex(new THREE.BufferAttribute(surface.indices, 1));
-      const color = new THREE.Color().setHSL((id * 0.13) % 1, 0.75, 0.5);
-      mesh = new THREE.Mesh(geometry, new THREE.MeshPhysicalMaterial({ color, roughness: 0.15, clearcoat: 1 }));
-      mesh.castShadow = mesh.receiveShadow = true;
-      mesh.frustumCulled = false;
-      meshes.set(id, mesh);
-      scene.add(mesh);
+    let skin = skins.get(id);
+    if (!skin) {
+      skin = { position: new Float32Array(surface.rest.length), normal: new Float32Array(surface.rest.length), colour: colourOf(id), indices: surface.indices };
+      skins.set(id, skin);
     }
-    const out = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
     for (let v = 0; v < embedding.cell.length; v++) {
       const [a, b, c] = embedding.uvw.subarray(v * 3, v * 3 + 3);
       let x = 0, y = 0, z = 0;
@@ -114,12 +112,12 @@ function draw(): void {
         y += w * body.position[n + 1];
         z += w * body.position[n + 2];
       }
-      out.setXYZ(v, x, y, z);
+      skin.position.set([x, y, z], 3 * v);
     }
-    out.needsUpdate = true;
-    mesh.geometry.computeVertexNormals();
+    facing(skin.position, skin.indices, skin.normal);
+    viewer.show(id, skin);
   }
-  renderer.render(scene, camera);
+  viewer.draw();
 }
 
 const panel = document.getElementById("panel")!;
@@ -143,19 +141,21 @@ for (const key of ["firmness", "damping"] as const) {
 }
 
 // Left drag grabs and pulls in the camera plane, right drag pokes with a finger.
-const pointer = new THREE.Vector2();
-const ray = new THREE.Raycaster();
+const pointer = { x: 0, y: 0 };
 let grab = 0;
 let poking = false;
 let depth = 0;
-const aim = () => {
-  ray.setFromCamera(pointer, camera);
-  return ray.ray;
+const aim = (): Ray => {
+  const { position, forward, right, up, tangent, aspect } = camera;
+  return new Ray(position, forward.clone().addScaledVector(right, pointer.x * tangent * aspect).addScaledVector(up, pointer.y * tangent).normalize());
 };
-const along = (distance: number): Vec3 => aim().at(distance, new THREE.Vector3()).toArray();
-const move = (e: PointerEvent) => pointer.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2);
-renderer.domElement.oncontextmenu = (e) => e.preventDefault();
-renderer.domElement.onpointerdown = (e) => {
+const along = (distance: number): Vec3 => {
+  const { origin, direction } = aim();
+  return origin.clone().addScaledVector(direction, distance).toArray();
+};
+const move = (e: PointerEvent) => Object.assign(pointer, { x: (e.clientX / innerWidth) * 2 - 1, y: 1 - (e.clientY / innerHeight) * 2 });
+viewer.canvas.oncontextmenu = (e) => e.preventDefault();
+viewer.canvas.onpointerdown = (e) => {
   move(e);
   const { origin, direction } = aim();
   const hit = physics.raycast(origin.toArray(), direction.toArray());
@@ -211,11 +211,7 @@ Object.assign(window, {
     pause: () => (scripted = true),
     advance: (frames: number, tool?: ToolCollider) => {
       physics.tools = tool ? [tool] : [];
-      finger.visible = tool?.type === "sphere";
-      if (tool?.type === "sphere") {
-        finger.position.set(...tool.center);
-        finger.scale.setScalar(tool.radius);
-      }
+      showFinger(tool);
       advance(frames);
       draw();
     },
@@ -224,7 +220,8 @@ Object.assign(window, {
 
 load("box");
 let last = performance.now();
-renderer.setAnimationLoop((now) => {
+requestAnimationFrame(function next(now) {
+  requestAnimationFrame(next);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (scripted) return;

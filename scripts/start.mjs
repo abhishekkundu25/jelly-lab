@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createServer } from "node:http";
 import { extname, join, resolve } from "node:path";
 import { chromium } from "./silent.mjs";
+import { squeeze } from "./squeeze.ts";
 
 const args = process.argv.slice(2), option = (name, fallback) => (args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : fallback);
 const channel = option("--in", "chrome"), angle = option("--angle", process.platform === "win32" ? "d3d11" : "metal"), port = +option("--port", 5215), patience = +option("--wait", 120), ratio = +option("--ratio", 1);
@@ -116,12 +117,12 @@ function watch(isSync) {
 }
 
 const shaders = join(root, "src/render/shaders"), files = readdirSync(shaders).filter((name) => /\.(frag|vert)\.glsl$/.test(name)).map((name) => [name.replace(".glsl", ""), readFileSync(join(shaders, name), "utf8").replace(/\r/g, "").trim()]);
-/** Which of our files a program is made of. Those of three.js have names of their own. */
+/** Which of our files a program is made of. A build squeezes them, and older ones did not. */
 const nameOf = (sources) => {
   const [vertex, fragment] = sources.map((text) => text.replace(/\r/g, ""));
-  const ours = files.filter(([name, text]) => (name.endsWith("vert") ? vertex : fragment).includes(text)).map(([name]) => name).filter((name) => name !== "fullscreen.vert");
-  const extra = ["PANE", "PUDDLE", "BEHIND", "FRONT", "BEYOND", "JELLY", "PLAIN", "HOLLOW", "SOLID", "PEELED"].filter((name) => new RegExp(`#define ${name} `).test(fragment));
-  return [...(ours.length ? ours : [/#define SHADER_NAME (\S+)/.exec(fragment)?.[1] ?? /#define SHADER_TYPE (\S+)/.exec(fragment)?.[1] ?? "?"]), ...extra].join(" ");
+  const ours = files.filter(([name, text]) => [text, squeeze(text)].some((one) => (name.endsWith("vert") ? vertex : fragment).includes(one))).map(([name]) => name).filter((name) => name !== "fullscreen.vert");
+  const extra = ["PANE", "PUDDLE", "BEHIND", "FRONT", "BEYOND", "JELLY", "PLAIN", "HOLLOW", "SOLID", "PEELED", "EVEN", "PICTURE", "SCRATCHED", "TINTED", "COATED", "BOTH_SIDES", "BLACK"].filter((name) => new RegExp(`#define ${name} `).test(fragment));
+  return [...(ours.length ? ours : ["?"]), ...extra].join(" ");
 };
 
 const flags = [`--use-angle=${angle}`, "--enable-gpu", "--ignore-gpu-blocklist", "--mute-audio", ...(angle === "swiftshader" ? ["--enable-unsafe-swiftshader"] : [])];

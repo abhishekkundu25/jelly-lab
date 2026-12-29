@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Vector3 } from "../core/vector";
 import type { BodyState, MouldId } from "../core/types";
 import { Liquids, placeOf, poseOf, reachOf, type Body, type Figure, type Held, type LiquidShot, type Place, type Portion } from ".";
 import { levelAir } from "./air";
@@ -454,7 +454,7 @@ export class RemoteLiquids extends Liquids {
       const one = this.held.get(id);
       if (grid) {
         const { cell, from, size, at } = grid;
-        this.grids.set(id, { full, grid: { cell, from: new THREE.Vector3(...from), size, share: new Float32Array(shares!.slice(at, at + 4 * size[0] * size[1] * size[2])) } });
+        this.grids.set(id, { full, grid: { cell, from: new Vector3(...from), size, share: new Float32Array(shares!.slice(at, at + 4 * size[0] * size[1] * size[2])) } });
       } else this.grids.delete(id);
       if (!one) continue;
       this.adopt(one, volume, within, takes);
@@ -472,7 +472,7 @@ export class RemoteLiquids extends Liquids {
       this.meshMoment = { ...this.meshMoment, clock: moment.clock };
     }
     if (changed) this.version++;
-    for (const { at, strength } of gushes) this.onGush?.(new THREE.Vector3(...at), strength);
+    for (const { at, strength } of gushes) this.onGush?.(new Vector3(...at), strength);
   }
 
   private adopt(one: Held, volume: number, within: number, takes: boolean): void {
@@ -527,7 +527,7 @@ export class RemoteLiquids extends Liquids {
   }
 
   private movesOf(pieces: readonly number[]): Float32Array {
-    const moves = new Float32Array(12 * pieces.length), { poses } = this.meshMoment, shift = new THREE.Vector3();
+    const moves = new Float32Array(12 * pieces.length), { poses } = this.meshMoment, shift = new Vector3();
     pieces.forEach((id, i) => {
       const then = poses.get(id), now = this.poses.get(id) ?? this.poses.get(this.heirs.get(id) ?? -1);
       if (!then || !now || then === now) return;

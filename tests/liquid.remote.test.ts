@@ -1,4 +1,5 @@
-import * as THREE from "three";
+import { Vector3 } from "../src/core/vector.ts";
+import { Camera } from "../src/core/camera.ts";
 import { describe, expect, test } from "vitest";
 import { createGrinder } from "../src/app/grinder.ts";
 import { createHole } from "../src/app/hole.ts";
@@ -64,7 +65,7 @@ class Scene {
   constructor(mould: MouldId, public speed: () => number, isReady = true) {
     const silent = new Proxy({}, { get: () => () => {} }) as never, audio = new Proxy({}, { get: (_, name) => () => void (this.gushes += +(name === "gush")) }) as never;
     const canvas = { clientWidth: 1440, clientHeight: 900, getBoundingClientRect: () => ({ left: 0, bottom: 900 }) } as HTMLCanvasElement;
-    this.view = new View(new THREE.PerspectiveCamera(28, 1.6, 0.1, 100), canvas);
+    this.view = new View(new Camera(28, 1.6, 0.1, 100), canvas);
     this.lab = new Lab(silent, audio, this.view);
     this.liquids = this.lab.liquids;
     Object.assign(this.liquids, { open: (names: readonly string[]) => (this.line = new SlowLine(names)) });
@@ -98,20 +99,20 @@ class Scene {
     return !this.liquids.moves;
   }
 
-  cut(normal: THREE.Vector3, push: number): number[] {
+  cut(normal: Vector3, push: number): number[] {
     const ids: number[] = [];
     for (const id of [...this.lab.pieces.keys()]) {
       const { x, y, z } = this.lab.centre(id);
       for (const { state } of this.lab.cut(id, { origin: [x, y, z], normal: normal.toArray(), roughness: 0, seed: 1 }, false)) {
         ids.push(state.id);
-        this.lab.push(state.id, normal.clone().multiplyScalar(push * Math.sign(this.lab.centre(state.id).sub(new THREE.Vector3(x, y, z)).dot(normal))));
+        this.lab.push(state.id, normal.clone().multiplyScalar(push * Math.sign(this.lab.centre(state.id).sub(new Vector3(x, y, z)).dot(normal))));
       }
     }
     return ids;
   }
 }
 
-const ACROSS = new THREE.Vector3(1, 0, 0);
+const ACROSS = new Vector3(1, 0, 0);
 
 test("liquid stays here until a jelly is cut, then the worker has it, and a new game brings it back", () => {
   const scene = new Scene("cube", () => 9), { lab, liquids } = scene;
@@ -147,7 +148,7 @@ test.each([["with", DEFAULT_GRAVITY], ["without", 0]])("%s gravity the worker mo
     for (const scene of scenes) {
       // Those of the second cut have never moved when the worker first hears of them.
       if (frame === 0) scene.cut(ACROSS, 3);
-      if (frame === 9) scene.cut(new THREE.Vector3(0, 0, 1), 0);
+      if (frame === 9) scene.cut(new Vector3(0, 0, 1), 0);
       scene.frame();
     }
     const [there, here] = scenes.map(placesOf);
@@ -217,7 +218,7 @@ test.each([["falls silent", false], ["says so", true]])("when the worker dies an
   speed = 0;
   scene.run(0.1);
   // Something happens that it does not learn about.
-  scene.cut(new THREE.Vector3(0, 0, 1), 3);
+  scene.cut(new Vector3(0, 0, 1), 3);
   scene.run(0.2);
   if (says) line!.onEnd!();
   scene.run(says ? 0.1 : 2.2);
@@ -288,7 +289,7 @@ test("liquid that is a frame old is moved to where the jelly is now", () => {
   scene.run(0.4);
   // A jump that the worker cannot have known about.
   const before = lab.centre(cup!);
-  lab.push(cup!, new THREE.Vector3(3, 0, 0));
+  lab.push(cup!, new Vector3(3, 0, 0));
   lab.step(FRAME, false);
   const { mesh: { block, vertices, pieces }, moves, ahead } = liquids.film!, at = pieces.indexOf(cup!);
   expect(ahead).toBeCloseTo(FRAME, 6);
@@ -315,9 +316,9 @@ describe("nothing is lost in random play", () => {
     };
     for (let i = 0; i < 700; i++) {
       const dice = random(), ids = [...lab.pieces.keys()], id = ids[Math.floor(random() * ids.length)]!;
-      if (dice < 0.02 && ids.length < 12) scene.cut(new THREE.Vector3(random() - 0.5, random() - 0.5, random() - 0.5).normalize(), 6 * random());
+      if (dice < 0.02 && ids.length < 12) scene.cut(new Vector3(random() - 0.5, random() - 0.5, random() - 0.5).normalize(), 6 * random());
       else if (dice < 0.035) lab.burst(id, random() < 0.3 ? 1 : 0.4, 1.4);
-      else if (dice < 0.06) lab.push(id, new THREE.Vector3(6 * random() - 3, 4 * random(), 6 * random() - 3));
+      else if (dice < 0.06) lab.push(id, new Vector3(6 * random() - 3, 4 * random(), 6 * random() - 3));
       else if (dice < 0.065) lab.physics.gravity = lab.physics.gravity === 0 ? DEFAULT_GRAVITY : 0;
       else if (dice < 0.07 && ids.length < 12) {
         const before = settled();

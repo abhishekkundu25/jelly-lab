@@ -1,5 +1,6 @@
 import { gzipSync } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
+import { shaders } from "./scripts/squeeze.ts";
 
 /** Tells the loading screen how large the files are that the page waits for, in compressed kilobytes. */
 const sizes: Plugin = {
@@ -21,6 +22,6 @@ const sizes: Plugin = {
 
 export default defineConfig({
   base: "./",
-  plugins: [sizes],
+  plugins: [shaders, sizes],
   build: { target: "es2023", chunkSizeWarningLimit: 1500, rollupOptions: { input: ["index.html", "field.html"] } },
 });

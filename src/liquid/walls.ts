@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Vector3 } from "../core/vector";
 import { MOULD_FIELDS } from "../geometry/fields";
 import { toRest, toWorld, type Pocket, type Pose, type Side } from "./pocket";
 
@@ -16,7 +16,7 @@ export interface Solid {
 }
 
 /** How deep a point at rest is in a piece, negative inside, and the cut that is nearest, if no other wall is nearer. */
-export function depthIn({ mould, sides }: Pocket, { x, y, z }: THREE.Vector3): { depth: number; side: Side | null } {
+export function depthIn({ mould, sides }: Pocket, { x, y, z }: Vector3): { depth: number; side: Side | null } {
   let depth = MOULD_FIELDS[mould].field(x, y, z), side: Side | null = null;
   for (const one of sides) {
     const { normal: n, reach } = one, d = n.x * x + n.y * y + n.z * z - reach;
@@ -26,8 +26,8 @@ export function depthIn({ mould, sides }: Pocket, { x, y, z }: THREE.Vector3): {
 }
 
 /** How a place in a piece moves. */
-export function speedAt({ x, y, z }: THREE.Vector3, { pose, last, took }: Pick<Solid, "pose" | "last" | "took">): THREE.Vector3 {
-  if (pose === last) return new THREE.Vector3();
+export function speedAt({ x, y, z }: Vector3, { pose, last, took }: Pick<Solid, "pose" | "last" | "took">): Vector3 {
+  if (pose === last) return new Vector3();
   const { x: u, y: v, z: w } = toRest(pose, x, y, z);
-  return new THREE.Vector3(x, y, z).sub(toWorld(last, u, v, w)).divideScalar(took).clampLength(0, 20);
+  return new Vector3(x, y, z).sub(toWorld(last, u, v, w)).divideScalar(took).clampLength(0, 20);
 }

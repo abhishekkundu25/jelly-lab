@@ -97,6 +97,24 @@ The black hole, the grinder and zero gravity implement `Gadget` (`src/app/gadget
 
 Physics does not import render. Render does not import physics. The app connects them.
 
+`src/core/vector.ts` has the vectors, matrices and boxes for all of them, and `src/core/camera.ts` the eye. Both hold only what somebody uses.
+
+## Drawing
+
+`src/render/gl.ts` is all that stands between the renderer and WebGL 2. It knows these things:
+
+- A `Texture` or a `Target`, which is what can be drawn into. Some textures have smaller copies, and `shrink` makes them anew after something was drawn.
+- A `List` of numbers, and a `Shape` made of several. `change` tells which of its numbers have to be sent again. A `Block` is a list that many shaders read.
+- A `Shader`: its text, its numbers, and how what it draws comes over what is there. Two with the same text share one `Program`.
+
+`Gpu` makes all of that on the graphics chip when it is first used. If the chip is lost it forgets what it had made, and the next picture makes it again. So nobody else has to know about a loss, apart from what was drawn only once, see below. While `isSending` is set, nothing is drawn, and each program that would be needed goes to the compiler.
+
+`src/render/passes.ts` adds what all our shaders share, and draws over the whole screen. The tools and the machine are solids from `forms.ts`, held in groups by `things.ts`. Their material is `shaders/things.frag.glsl`, and what rough metal mirrors comes from `shaders/rough.frag.glsl`. Both give the same light as the physical material of three.js, which drew them before.
+
+`scripts/squeeze.ts` takes notes and spaces out of the shaders of a build, and `native/embed.mjs` writes the compiled modules as text. [A drawing layer of our own](research/drawing-layer.md) has the reasons and the measurements.
+
+To see whether a change alters a picture or its cost, build both versions and compare them: `node bench/moments.mjs build old main`, `node bench/moments.mjs build new`, `node bench/moments.mjs pixels old new`, `node bench/moments.mjs cost old new`.
+
 ## Frame budget
 
 60 fps with one full-size body, and 60 fps with 12 pieces that came from it, on an Apple M-series laptop. Physics gets 6 ms, surface deformation 2 ms, a frame with a cut 16 ms.

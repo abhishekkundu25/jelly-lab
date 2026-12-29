@@ -113,7 +113,7 @@ export class Puddle {
   private shotVersion = 0;
 
   constructor(private readonly kinds: readonly Thickness[]) {
-    compiled ??= new WebAssembly.Module(Uint8Array.from(atob(MODULE), (c) => c.charCodeAt(0)));
+    compiled ??= new WebAssembly.Module(Uint8Array.from(MODULE, (letter) => letter.charCodeAt(0)));
     const kernel = (this.kernel = new WebAssembly.Instance(compiled).exports as unknown as Kernel);
     const { buffer } = kernel.memory, all = PUDDLE_CELLS ** 2;
     this.depths = kinds.map((_, kind) => new Float32Array(buffer, kernel.cells() + 4 * kind * kernel.stride(), all));

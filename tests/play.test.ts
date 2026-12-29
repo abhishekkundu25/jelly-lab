@@ -1,4 +1,5 @@
-import * as THREE from "three";
+import { Vector3 } from "../src/core/vector.ts";
+import { Camera } from "../src/core/camera.ts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createHand } from "../src/app/hand.ts";
 import { Lab, type Piece } from "../src/app/lab.ts";
@@ -27,7 +28,7 @@ class Play {
   constructor(mould: MouldId) {
     const silent = new Proxy({}, { get: () => () => {} }) as never;
     const canvas = { clientWidth: WIDTH, clientHeight: HEIGHT, getBoundingClientRect: () => ({ left: 0, bottom: HEIGHT }) } as HTMLCanvasElement;
-    this.view = new View(new THREE.PerspectiveCamera(28, WIDTH / HEIGHT, 0.1, 100), canvas);
+    this.view = new View(new Camera(28, WIDTH / HEIGHT, 0.1, 100), canvas);
     this.lab = new Lab(silent, silent, this.view);
     this.bench = { lab: this.lab, view: this.view, stage: silent, audio: silent };
     Object.assign(this.lab.physics.material, { firmness: 0.415, damping: 0.247 });
@@ -73,12 +74,12 @@ function bottom(piece: Piece): number {
 }
 
 /** Mean position of the cut faces, less the parts above `top`. */
-function cutFace({ state, surface }: Piece, top: number): THREE.Vector3 {
-  const sum = new THREE.Vector3();
+function cutFace({ state, surface }: Piece, top: number): Vector3 {
+  const sum = new Vector3();
   let count = 0;
   state.shape.surface.kind.forEach((kind, v) => {
     if (kind !== 1 || surface.position[3 * v + 1]! > top) return;
-    sum.add(new THREE.Vector3().fromArray(surface.position, 3 * v));
+    sum.add(new Vector3().fromArray(surface.position, 3 * v));
     count++;
   });
   return sum.divideScalar(count);

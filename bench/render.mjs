@@ -16,6 +16,7 @@
 //         first of them, instead of the reference.
 // --phone draws on the screen of a phone. Its pictures are not kept, so compare them with --against.
 // --at    draws with the renderer of that revision instead of the one in src. --from takes it from another folder.
+// Versions that drew with three.js, like the reference, need `npm install --no-save three@0.188.0` before.
 import { execFileSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
