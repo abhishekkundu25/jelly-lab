@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Vector3, smoothstep } from "../core/vector";
 import type { CutPlane } from "../core/types";
 import { vec3 } from "./lab";
 import type { Bench, Marks, Pointer, Tool } from "./tool";
@@ -36,9 +36,9 @@ const SEEN = 260, FORGOTTEN = 1000;
 
 /** The straight line of a swipe through the jelly. The cut holds `start`, `sweep` and the direction away from the camera. */
 interface Line {
-  readonly start: THREE.Vector3;
-  readonly sweep: THREE.Vector3;
-  readonly normal: THREE.Vector3;
+  readonly start: Vector3;
+  readonly sweep: Vector3;
+  readonly normal: Vector3;
   /** How far along `sweep` the pointer is. */
   readonly reach: number;
   /** The same line on the page, from where it met the jelly to the pointer. */
@@ -75,14 +75,14 @@ export function createSwipe({ lab, view, audio, stage }: Bench): Tool {
   const marks: Marks = { points: [], cuts: [], pokes: [] };
   /** The pointer now, and where the swipe met the jelly. */
   let at: Pointer | null = null;
-  let met: THREE.Vector3 | null = null;
+  let met: Vector3 | null = null;
   let pressed = false;
   let moved = false;
   /** Pieces that this swipe has cut or made. */
   let done = new Set<number>();
   let due: Due[] = [];
   let waited = 0;
-  let opening: { readonly id: number; readonly from: THREE.Vector3; readonly away: THREE.Vector3; readonly way: THREE.Vector3; readonly line: Line; left: number; fresh: boolean }[] = [];
+  let opening: { readonly id: number; readonly from: Vector3; readonly away: Vector3; readonly way: Vector3; readonly line: Line; left: number; fresh: boolean }[] = [];
   /** Whether the pieces have had their push for the next step already. */
   let pushed = false;
   let speed = 0;
@@ -112,24 +112,24 @@ export function createSwipe({ lab, view, audio, stage }: Bench): Tool {
   function meet(point: Pointer): void {
     const hit = lab.hit(view.ray(point.x, point.y));
     if (!hit) return;
-    met = new THREE.Vector3(...hit.point);
+    met = new Vector3(...hit.point);
     audio.expect("part", lab.pieces.get(hit.bodyId)?.size ?? 1);
   }
 
-  function lineTo(to: Pointer, start: THREE.Vector3): Line | null {
+  function lineTo(to: Pointer, start: Vector3): Line | null {
     const sweep = view.onFacingPlane(to.x, to.y, start).sub(start);
     if (sweep.length() < SHORTEST) return null;
     const away = view.ray(to.x, to.y).direction.clone();
     // Seen from the side, a swipe from left to right cuts level, so that the top stays on. From above it cuts down.
-    away.setY(away.y * THREE.MathUtils.smoothstep(-away.y, 0.5, 0.8)).normalize();
+    away.setY(away.y * smoothstep(-away.y, 0.5, 0.8)).normalize();
     sweep.addScaledVector(away, -sweep.dot(away));
     const reach = sweep.length();
     sweep.divideScalar(reach);
-    return { start: start.clone(), sweep, normal: new THREE.Vector3().crossVectors(away, sweep).normalize(), reach, from: view.pixel(start), to };
+    return { start: start.clone(), sweep, normal: new Vector3().crossVectors(away, sweep).normalize(), reach, from: view.pixel(start), to };
   }
 
   /** Finds the pieces that the swipe has crossed by now. */
-  function cross(to: Pointer, start: THREE.Vector3): void {
+  function cross(to: Pointer, start: Vector3): void {
     const line = lineTo(to, start);
     if (!line) return;
     // Pixels per second, as a distance along the line.
@@ -168,7 +168,7 @@ export function createSwipe({ lab, view, audio, stage }: Bench): Tool {
       const way = away.clone().setY(0).multiplyScalar(OPENING).addScaledVector(line.sweep.clone().setY(0), SLIDE * Math.max(0, away.y) ** 2);
       opening.push({ id: state.id, from, away, way, line, left: OPENING_TIME, fresh: true });
     }
-    const [enter, leave] = [near, far].map((t) => line.start.clone().addScaledVector(line.sweep, t)) as [THREE.Vector3, THREE.Vector3];
+    const [enter, leave] = [near, far].map((t) => line.start.clone().addScaledVector(line.sweep, t)) as [Vector3, Vector3];
     const [from, to] = [near, far].map((t) => ({
       x: line.from.x + ((line.to.x - line.from.x) * t) / line.reach,
       y: line.from.y + ((line.to.y - line.from.y) * t) / line.reach,
@@ -183,7 +183,7 @@ export function createSwipe({ lab, view, audio, stage }: Bench): Tool {
   }
 
   /** The two sides snap away from the cut and follow the swipe a little, which sends a wobble through them. */
-  function snap(id: number, away: THREE.Vector3, { start, sweep, normal }: Line): void {
+  function snap(id: number, away: Vector3, { start, sweep, normal }: Line): void {
     const { position: p, velocity: v } = lab.pieces.get(id)!.state;
     const kick = away.clone().multiplyScalar(SNAP).addScaledVector(sweep, SWEEP);
     kick.y = Math.max(0, kick.y);

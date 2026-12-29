@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Matrix3, Vector3 } from "../src/core/vector.ts";
 import { describe, expect, test } from "vitest";
 import { CORES, coreField } from "../src/geometry/core.ts";
 import type { MouldId } from "../src/core/types.ts";
@@ -43,16 +43,16 @@ class Scene {
     return this.loose.total + this.puddle.volume;
   }
 
-  get middle(): THREE.Vector3 {
-    const { count, place, volume, total } = this.loose, sum = new THREE.Vector3();
-    for (let i = 0; i < count; i++) sum.addScaledVector(new THREE.Vector3().fromArray(place, 3 * i), volume[i]! / total);
+  get middle(): Vector3 {
+    const { count, place, volume, total } = this.loose, sum = new Vector3();
+    for (let i = 0; i < count; i++) sum.addScaledVector(new Vector3().fromArray(place, 3 * i), volume[i]! / total);
     return sum;
   }
 
   /** How fast it goes and how much it spins around its middle, both for a mass of 1. */
-  get motion(): { speed: THREE.Vector3; spin: THREE.Vector3 } {
+  get motion(): { speed: Vector3; spin: Vector3 } {
     const { count, volume, total } = this.loose, shot = this.loose.save(), { middle } = this;
-    const speed = new THREE.Vector3(), spin = new THREE.Vector3(), v = new THREE.Vector3(), from = new THREE.Vector3();
+    const speed = new Vector3(), spin = new Vector3(), v = new Vector3(), from = new Vector3();
     for (let i = 0; i < count; i++) {
       v.fromArray(shot, 8 * i + 3).multiplyScalar((2e-3 * volume[i]!) / total);
       speed.add(v);
@@ -74,8 +74,8 @@ const ball = (radius: number, x = 0, y = 1, z = 0, long = 1): Inside => (a, b, c
 
 /** A cube that stands still, with a hollow pocket, cut open at a height. */
 function cube(cut: number, takes = false): Solid {
-  const middle = new THREE.Vector3(0, 0.7, 0), pose: Pose = { place: middle, turn: new THREE.Matrix3(), back: new THREE.Matrix3(), middle };
-  const side = { normal: new THREE.Vector3(0, 1, 0), reach: cut };
+  const middle = new Vector3(0, 0.7, 0), pose: Pose = { place: middle, turn: new Matrix3(), back: new Matrix3(), middle };
+  const side = { normal: new Vector3(0, 1, 0), reach: cut };
   const openings = [{ key: 1, points: new Float32Array(3), middle: [0, cut, 0] as const, side }];
   const pocket = { mould: "cube" as const, liquid: "honey", points: new Float32Array(3), openings, sides: [side], volume: 0, air: levelAir() };
   return { pocket, pose, last: pose, took: FRAME, reach: 1.5, takes };
@@ -87,7 +87,7 @@ describe("without weight", () => {
     const scene = new Scene(0).fill(ball(0.2, 0, 1, 0, 1.4), 1, [0.3, 0.1, 0]), before = scene.middle, all = scene.volume;
     scene.run(1);
     expect(scene.volume).toBeCloseTo(all, 7);
-    expect(scene.middle.sub(before).distanceTo(new THREE.Vector3(0.3, 0.1, 0))).toBeLessThan(0.01);
+    expect(scene.middle.sub(before).distanceTo(new Vector3(0.3, 0.1, 0))).toBeLessThan(0.01);
   });
 
   test.each(EACH)("a long drop of %s becomes a ball", (_, kind) => {
@@ -129,7 +129,7 @@ describe("under weight", () => {
       const before = scene.motion, after = scene.run(0.2).motion;
       expect(before.spin.length()).toBeGreaterThan(0.2);
       expect(after.spin.distanceTo(before.spin)).toBeLessThan(0.002);
-      expect(after.speed.sub(before.speed).distanceTo(new THREE.Vector3(0, -0.2 * WEIGHT, 0))).toBeLessThan(0.005);
+      expect(after.speed.sub(before.speed).distanceTo(new Vector3(0, -0.2 * WEIGHT, 0))).toBeLessThan(0.005);
     }
   });
 
@@ -178,10 +178,10 @@ test("spreads its volume over a grid", () => {
 });
 
 test.each(Object.keys(CORES) as MouldId[])("places for the liquid of a %s are in its pocket, below the level, and nearly as many as wanted", (mould) => {
-  const loose = new Loose(KINDS), points = pointsIn(mould), middle = new THREE.Vector3(0.1, 0.5, 0), sides = [{ normal: new THREE.Vector3(1, 0, 0), reach: 0.3 }];
+  const loose = new Loose(KINDS), points = pointsIn(mould), middle = new Vector3(0.1, 0.5, 0), sides = [{ normal: new Vector3(1, 0, 0), reach: 0.3 }];
   const mine = Float32Array.from([...points].flatMap((x, i) => (i % 3 === 0 && x < 0.3 ? [x, points[i + 1]!, points[i + 2]!] : [])));
   const pocket = { mould, liquid: "honey", points: mine, openings: [], sides, volume: 0.6 * SPECK * (mine.length / 3), air: levelAir() };
-  const turn = new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationX(0.4)), pose: Pose = { place: new THREE.Vector3(1, 1, 1), turn, back: turn.clone().invert(), middle };
+  const turn = new Matrix3().set(1, 0, 0, 0, Math.cos(0.4), -Math.sin(0.4), 0, Math.sin(0.4), Math.cos(0.4)), pose: Pose = { place: new Vector3(1, 1, 1), turn, back: turn.clone().invert(), middle };
   const surface = findSurface(pocket, pose, new Float32Array(mine.length / 3));
   for (const level of [LEVELS[0]!, LEVELS[2]!]) {
     loose.refine(level);

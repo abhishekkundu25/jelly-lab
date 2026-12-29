@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Box3, Quaternion, Vector3, clamp, smoothstep } from "../core/vector";
 import { GRINDER } from "../core/grinder";
 import type { BodyShape, CutPlane, ToolCollider, Vec3 } from "../core/types";
 import { createNugget } from "../geometry";
@@ -49,50 +49,50 @@ interface Pulp {
   volume: number;
 }
 
-function slab(center: Vec3, axisX: THREE.Vector3, axisY: THREE.Vector3, halfExtents: Vec3): ToolCollider {
-  const axisZ = new THREE.Vector3().crossVectors(axisX, axisY);
+function slab(center: Vec3, axisX: Vector3, axisY: Vector3, halfExtents: Vec3): ToolCollider {
+  const axisZ = new Vector3().crossVectors(axisX, axisY);
   return { type: "slab", center, velocity: [0, 0, 0], axisX: vec3(axisX), axisY: vec3(axisY), axisZ: vec3(axisZ), halfExtents };
 }
 
 function box(low: Vec3, high: Vec3): ToolCollider {
   const center: Vec3 = [X + (low[0] + high[0]) / 2, (low[1] + high[1]) / 2, Z + (low[2] + high[2]) / 2];
   const half: Vec3 = [(high[0] - low[0]) / 2, (high[1] - low[1]) / 2, (high[2] - low[2]) / 2];
-  return slab(center, new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), half);
+  return slab(center, new Vector3(1, 0, 0), new Vector3(0, 1, 0), half);
 }
 
 function build(): ToolCollider[] {
-  const up = new THREE.Vector3(0, 1, 0);
+  const up = new Vector3(0, 1, 0);
   const thick = 0.16;
-  const slope = new THREE.Vector2(mouth.half - throat.half, mouth.y - throat.y);
+  const slope = new Vector3(mouth.half - throat.half, mouth.y - throat.y, 0);
   const funnel = [0, 1, 2, 3].map((side) => {
-    const outward = new THREE.Vector3(1, 0, 0).applyAxisAngle(up, (side * Math.PI) / 2);
+    const outward = new Vector3(1, 0, 0).applyQuaternion(new Quaternion().setFromAxisAngle(up, (side * Math.PI) / 2));
     const along = outward.clone().multiplyScalar(slope.x).addScaledVector(up, slope.y).normalize();
     const inward = outward.clone().multiplyScalar(-slope.y).addScaledVector(up, slope.x).normalize();
-    const center = outward.clone().multiplyScalar((mouth.half + throat.half) / 2).add(new THREE.Vector3(X, (mouth.y + throat.y) / 2, Z));
+    const center = outward.clone().multiplyScalar((mouth.half + throat.half) / 2).add(new Vector3(X, (mouth.y + throat.y) / 2, Z));
     return slab(vec3(center.addScaledVector(inward, -thick)), along, inward, [slope.length() / 2, thick, mouth.half]);
   });
   const inner = throat.half, outer = body.half;
   const lintel = chute.y + chute.halfHeight;
-  const fall = new THREE.Vector3(0, -0.3, 1).normalize();
+  const fall = new Vector3(0, -0.3, 1).normalize();
   return [
     ...funnel,
     box([-outer, 0, -outer], [-inner, throat.y, outer]),
     box([inner, 0, -outer], [outer, throat.y, outer]),
     box([-outer, 0, -outer], [outer, throat.y, -inner]),
     box([-outer, lintel, inner], [outer, throat.y, outer]),
-    slab([X, 0.06, Z + 0.5], new THREE.Vector3(1, 0, 0), new THREE.Vector3().crossVectors(fall, new THREE.Vector3(1, 0, 0)), [inner, 0.06, 0.5]),
+    slab([X, 0.06, Z + 0.5], new Vector3(1, 0, 0), new Vector3().crossVectors(fall, new Vector3(1, 0, 0)), [inner, 0.06, 0.5]),
   ];
 }
 
 /** Between the rollers. */
 const SLICE: CutPlane = { origin: [X, LINE, Z], normal: [0, 1, 0], roughness: 0, seed: 1 };
 
-const goesWhole = (volume: number, { min, max }: THREE.Box3) => max.y < LINE + 0.1 || (volume < CRUMB && min.y < LINE - 0.05);
+const goesWhole = (volume: number, { min, max }: Box3) => max.y < LINE + 0.1 || (volume < CRUMB && min.y < LINE - 0.05);
 
 /** Half the inner width of the machine at a height. */
 function halfWidth(y: number): number {
-  const width = THREE.MathUtils.mapLinear(y, throat.y, mouth.y, throat.half, mouth.half);
-  return THREE.MathUtils.clamp(width, throat.half, mouth.half);
+  const width = throat.half + ((y - throat.y) * (mouth.half - throat.half)) / (mouth.y - throat.y);
+  return clamp(width, throat.half, mouth.half);
 }
 
 /** A machine that grinds the jelly in its funnel and drops it out at the front in little cubes. */
@@ -117,8 +117,8 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
   let colliders: readonly ToolCollider[] = [];
   let resets = lab.resets;
 
-  function bounds({ state: { position } }: Piece): THREE.Box3 {
-    return new THREE.Box3().setFromArray(position);
+  function bounds({ state: { position } }: Piece): Box3 {
+    return new Box3().setFromArray(position);
   }
 
   /** The jelly in the funnel or above it. */
@@ -136,7 +136,7 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
     for (let i = 0; i < x.length; i += 3) {
       const dx = x[i]! - X, y = x[i + 1]!, dz = x[i + 2]! - Z;
       if (y > mouth.y + 0.2 || Math.max(Math.abs(dx), Math.abs(dz)) > mouth.half) continue;
-      const near = 1 - THREE.MathUtils.smoothstep(y, LINE, LINE + 0.6);
+      const near = 1 - smoothstep(y, LINE, LINE + 0.6);
       const tooth = near * TREMBLE * dt;
       v[i]! += tooth * Math.sin(TEETH * turn + 5 * dz) * Math.sign(dx);
       v[i + 1]! += tooth * Math.sin(TEETH * turn + 5 * dz + 2 * dx) - weight;
@@ -177,8 +177,8 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
     for (let i = 0; i < x.length; i += 3) {
       x[i + 1]! -= SINK * dt;
       const room = halfWidth(x[i + 1]!);
-      x[i] = X + THREE.MathUtils.clamp(flat * (x[i]! - X), -room, room);
-      x[i + 2] = Z + THREE.MathUtils.clamp(x[i + 2]! - Z, -room, room);
+      x[i] = X + clamp(flat * (x[i]! - X), -room, room);
+      x[i + 2] = Z + clamp(x[i + 2]! - Z, -room, room);
       high = Math.max(high, x[i + 1]!);
     }
     return high > DEPTH;
@@ -195,14 +195,14 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
   /** Of the next rip. */
   let seed = drawSeed();
 
-  function ripPlane(box: THREE.Box3): CutPlane {
-    const { x, z } = box.getSize(new THREE.Vector3());
-    return { origin: vec3(box.getCenter(new THREE.Vector3())), normal: x > z ? [1, 0, 0] : [0, 0, 1], roughness: 0.06, seed };
+  function ripPlane(box: Box3): CutPlane {
+    const { x, z } = box.getSize(new Vector3());
+    return { origin: vec3(box.getCenter(new Vector3())), normal: x > z ? [1, 0, 0] : [0, 0, 1], roughness: 0.06, seed };
   }
 
   /** Rips a large piece in two, from top to bottom. */
-  function rip(piece: Piece, box: THREE.Box3): boolean {
-    const origin = box.getCenter(new THREE.Vector3());
+  function rip(piece: Piece, box: Box3): boolean {
+    const origin = box.getCenter(new Vector3());
     const parts = lab.cut(piece.state.id, ripPlane(box), false);
     seed = drawSeed();
     if (parts.length === 0) return false;
@@ -233,7 +233,7 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
       first.volume -= used;
       if (first.volume === 0) pulp.shift();
     }
-    const out = new THREE.Vector3(X, chute.y, Z + chute.z);
+    const out = new Vector3(X, chute.y, Z + chute.z);
     stage.splash(vec3(out), [0, 0.2, 1], 0.12, from.flavour);
     const room = Math.max(0, lab.maxPieces - SPARE - others);
     credit += Math.min(1, (room * cube) / (ground + waiting));
@@ -242,20 +242,20 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
     const some = (most: number) => most * (Math.random() - 0.5);
     const made = lab.add(nugget, { ...from, size: from.size * cube }, at, [some(SCATTER), 1, SPIT_SPEED + some(SCATTER)]);
     if (!made) return;
-    tumble(made, new THREE.Vector3(TUMBLE * Math.random(), some(TUMBLE), some(TUMBLE)));
+    tumble(made, new Vector3(TUMBLE * Math.random(), some(TUMBLE), some(TUMBLE)));
     audio.plop(view.pan(out));
   }
 
-  function tumble({ state: { id, position, velocity } }: Piece, spin: THREE.Vector3): void {
-    const middle = lab.centre(id), arm = new THREE.Vector3(), speed = new THREE.Vector3();
+  function tumble({ state: { id, position, velocity } }: Piece, spin: Vector3): void {
+    const middle = lab.centre(id), arm = new Vector3(), speed = new Vector3();
     for (let i = 0; i < position.length; i += 3) {
       arm.fromArray(position, i).sub(middle);
-      speed.fromArray(velocity, i).add(arm.cross(spin).negate()).toArray(velocity, i);
+      speed.fromArray(velocity, i).add(arm.cross(spin).negate()).writeTo(velocity, i);
     }
   }
 
   function isClear([x, y, z]: Vec3): boolean {
-    const spot = new THREE.Vector3(x, y + NUGGET / 2, z);
+    const spot = new Vector3(x, y + NUGGET / 2, z);
     return [...lab.pieces.values()].every((p) => p.state.shape !== nugget || lab.centre(p.state.id).distanceTo(spot) > 0.9 * NUGGET);
   }
 
@@ -266,16 +266,16 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
       const { x, y, z } = lab.centre(state.id);
       if (Math.abs(x - X) > throat.half || y > 1 || Math.abs(z - Z) > 1) continue;
       const missing = SPIT_SPEED - lab.velocity(state.id).z;
-      if (missing > 0) lab.push(state.id, new THREE.Vector3(0, 0, missing * (1 - Math.exp(-25 * dt))));
+      if (missing > 0) lab.push(state.id, new Vector3(0, 0, missing * (1 - Math.exp(-25 * dt))));
     }
   }
 
   /** Lifts jelly aside that lies where the machine is about to stand. Returns whether the place is free. */
   function makeRoom(dt: number): boolean {
-    const site = new THREE.Box3(new THREE.Vector3(X - body.half, 0, Z - body.half), new THREE.Vector3(X + body.half, throat.y, Z + body.half));
+    const site = new Box3(new Vector3(X - body.half, 0, Z - body.half), new Vector3(X + body.half, throat.y, Z + body.half));
     const inTheWay = (piece: Piece) => {
       const x = piece.state.position;
-      const node = new THREE.Vector3();
+      const node = new Vector3();
       for (let i = 0; i < x.length; i += 3) if (site.containsPoint(node.fromArray(x, i))) return true;
       return false;
     };
@@ -283,7 +283,7 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
       const piece = lab.pieces.get(hold.id);
       if (piece && inTheWay(piece)) {
         hold.at[0] += CLEAR_SPEED * dt;
-        hold.at[1] = Math.min(hold.at[1] + CLEAR_SPEED * dt, 0.7 + bounds(piece).getSize(new THREE.Vector3()).y / 2);
+        hold.at[1] = Math.min(hold.at[1] + CLEAR_SPEED * dt, 0.7 + bounds(piece).getSize(new Vector3()).y / 2);
         lab.physics.moveGrab(hold.grab, hold.at);
         return false;
       }
@@ -315,7 +315,7 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
     lift() {},
     update(dt, real) {
       if (presence === 0 && !on) return;
-      presence = THREE.MathUtils.clamp(presence + (on ? real : -real) / ARRIVE_TIME, 0, 1);
+      presence = clamp(presence + (on ? real : -real) / ARRIVE_TIME, 0, 1);
       if (lab.rewinding || !on || resets !== lab.resets) {
         resets = lab.resets;
         if (!lab.rewinding) for (const id of sinking) lab.remove(id);
@@ -343,7 +343,7 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
         else grind(slab);
       }
       let lowest: Piece | null = null;
-      let box = new THREE.Box3();
+      let box = new Box3();
       box.min.y = REACH;
       const queue = fed();
       for (const piece of queue) {
@@ -381,7 +381,7 @@ export function createGrinder({ lab, view, stage, audio }: Bench): Gadget {
     expect() {
       if (colliders.length === 0 || nextCut > SOON) return;
       let next: Piece | null = null;
-      let box = new THREE.Box3();
+      let box = new Box3();
       box.min.y = REACH;
       for (const piece of fed()) {
         const around = bounds(piece);

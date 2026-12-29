@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Vector3, clamp } from "../core/vector";
 import { vec3 } from "./lab";
 import type { Bench, Tool } from "./tool";
 
@@ -17,7 +17,7 @@ const CLOSER = 1.5;
 
 /** Turns back time while it is held. */
 export function createStone({ lab, view, audio }: Bench): Stone {
-  const position = new THREE.Vector3(0, 1.2, 2);
+  const position = new Vector3(0, 1.2, 2);
   let held: { from: number; x: number; time: number } | null = null;
   let shown = false;
   let learned = false;
@@ -57,7 +57,7 @@ export function createStone({ lab, view, audio }: Bench): Stone {
       if (held && dt > 0) {
         held.time += dt;
         const steady = SPEED + (TOP_SPEED - SPEED) * Math.min(1, held.time / SPEED_UP);
-        const speed = THREE.MathUtils.clamp(steady - (held.x - held.from) / DRAG, -TOP_SPEED, 2 * TOP_SPEED);
+        const speed = clamp(steady - (held.x - held.from) / DRAG, -TOP_SPEED, 2 * TOP_SPEED);
         moved = lab.rewind(speed * stone.power * dt) / dt;
         if (moved > 0.2 && held.time > 0.6) learned = true;
       }

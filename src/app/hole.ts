@@ -1,10 +1,10 @@
-import * as THREE from "three";
+import { Vector3, clamp, smoothstep } from "../core/vector";
 import type { DeformedSurface } from "../core/types";
 import type { Gadget } from "./gadget";
 import { type Piece, vec3 } from "./lab";
 import type { Bench, Pointer } from "./tool";
 
-const HOME = new THREE.Vector3(1.9, 1.75, 0);
+const HOME = new Vector3(1.9, 1.75, 0);
 const OPEN_TIME = 0.6;
 const RADIUS = 0.3;
 /** How far from the middle a pointer still takes hold of it. */
@@ -47,20 +47,20 @@ const YIELD_TIME = 0.15;
 /** Morsels fall this much faster while the hole closes, to be gone in time. */
 const LAST_CALL = 4;
 /** The axis that falling jelly circles. */
-const AXIS = new THREE.Vector3(0.25, 0.92, 0.3).normalize();
+const AXIS = new Vector3(0.25, 0.92, 0.3).normalize();
 /** A morsel is gone when all of it is this close to the middle. */
 const GONE = 0.05;
 
 /** Visible jelly shrinks to nothing between these distances from the middle. */
 const HORIZON = 0.12, BEND = 0.6;
 
-const smooth = THREE.MathUtils.smoothstep;
+const smooth = smoothstep;
 
 /** Jelly on its way from a piece into the hole. */
 interface Strand {
   readonly id: number;
   readonly grab: number;
-  readonly at: THREE.Vector3;
+  readonly at: Vector3;
   age: number;
 }
 
@@ -106,7 +106,7 @@ export function createHole({ lab, view, stage, audio }: Bench): Gadget {
   function pinch(): void {
     let nearest = (TIDE + appetite) * strength;
     let id = -1;
-    const at = new THREE.Vector3(), point = new THREE.Vector3();
+    const at = new Vector3(), point = new Vector3();
     for (const [other, { surface: { position: p }, state }] of lab.pieces) {
       if (falling.has(other)) continue;
       if (state.shape.volume <= MORSEL && lab.velocity(other).length() > STUCK_SPEED) continue;
@@ -141,7 +141,7 @@ export function createHole({ lab, view, stage, audio }: Bench): Gadget {
   /** Moves a captured morsel, which is out of physics by now. Returns whether any of it is left. */
   function fall({ state: { position: x } }: Piece, age: number, dt: number): boolean {
     const step = dt * Math.min(1, age / YIELD_TIME);
-    const from = new THREE.Vector3(), spin = new THREE.Vector3();
+    const from = new Vector3(), spin = new Vector3();
     let farthest = 0;
     for (let i = 0; i < x.length; i += 3) {
       from.fromArray(x, i).sub(centre);
@@ -150,7 +150,7 @@ export function createHole({ lab, view, stage, audio }: Bench): Gadget {
       farthest = Math.max(farthest, left);
       const turn = Math.min(FASTEST_TURN, TURN / (r + 0.05) ** 1.5) * step;
       spin.crossVectors(AXIS, from).multiplyScalar(turn);
-      from.add(spin).setLength(left).add(centre).toArray(x, i);
+      from.add(spin).setLength(left).add(centre).writeTo(x, i);
     }
     return farthest > GONE;
   }
@@ -160,8 +160,8 @@ export function createHole({ lab, view, stage, audio }: Bench): Gadget {
     const { cells, fill, cellSize } = state.shape.lattice;
     const out = lab.centre(state.id).sub(centre).normalize();
     const parts = Array.from(fill, (share, c) => {
-      const middle = new THREE.Vector3();
-      for (let k = 0; k < 8; k++) middle.add(new THREE.Vector3().fromArray(state.position, 3 * cells[8 * c + k]!));
+      const middle = new Vector3();
+      for (let k = 0; k < 8; k++) middle.add(new Vector3().fromArray(state.position, 3 * cells[8 * c + k]!));
       return { at: middle.divideScalar(8).sub(centre).dot(out), volume: share * cellSize ** 3 };
     }).sort((a, b) => a.at - b.at);
     let taken = 0, thinnest = Infinity, depth = 0;
@@ -225,14 +225,13 @@ export function createHole({ lab, view, stage, audio }: Bench): Gadget {
       if (!held) return;
       goal.copy(view.onFacingPlane(at.x, at.y, centre));
       goal.y = Math.max(0.35, goal.y);
-      goal.setX(THREE.MathUtils.clamp(goal.x, -4.5, 4.5)).setZ(THREE.MathUtils.clamp(goal.z, -4.5, 4.5));
-      goal.y = Math.min(4, goal.y);
+      goal.set(clamp(goal.x, -4.5, 4.5), Math.min(4, goal.y), clamp(goal.z, -4.5, 4.5));
     },
     lift() {
       held = false;
     },
     update(dt, real) {
-      open = THREE.MathUtils.clamp(open + (on ? real : -real) / OPEN_TIME, 0, 1);
+      open = clamp(open + (on ? real : -real) / OPEN_TIME, 0, 1);
       strength = open * open * (3 - 2 * open);
       feeding *= Math.exp(-2.2 * real);
       centre.lerp(goal, 1 - Math.exp(-14 * real));

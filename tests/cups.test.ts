@@ -1,4 +1,5 @@
-import * as THREE from "three";
+import { Vector3 } from "../src/core/vector.ts";
+import { Camera } from "../src/core/camera.ts";
 import { describe, expect, test } from "vitest";
 import { Lab } from "../src/app/lab.ts";
 import { View } from "../src/app/view.ts";
@@ -17,7 +18,7 @@ const NAMES = LIQUIDS.map(({ id }) => id);
 function cutLevel(mould: MouldId, liquid: number, height: number) {
   const silent = new Proxy({}, { get: () => () => {} }) as never;
   const canvas = { clientWidth: 1440, clientHeight: 900, getBoundingClientRect: () => ({ left: 0, bottom: 900 }) } as HTMLCanvasElement;
-  const lab = new Lab(silent, silent, new View(new THREE.PerspectiveCamera(28, 1.6, 0.1, 100), canvas));
+  const lab = new Lab(silent, silent, new View(new Camera(28, 1.6, 0.1, 100), canvas));
   Object.assign(lab.physics.material, { firmness: 0.415, damping: 0.247 });
   lab.fill(LIQUIDS[liquid]!);
   lab.reset(mould, FLAVOURS[0]!);
@@ -31,7 +32,7 @@ function cutLevel(mould: MouldId, liquid: number, height: number) {
 
 /** How many particles are in the jelly of a piece, neither in its pocket nor near its surface, and how many are under the table. */
 function lost({ liquids: { loose }, pieces }: Lab, poseOf: (id: number) => Parameters<typeof toRest>[0] | undefined): number {
-  const p = new THREE.Vector3();
+  const p = new Vector3();
   let count = 0;
   for (let i = 0; i < 3 * loose.count; i += 3) {
     const [x, y, z] = loose.place.subarray(i, i + 3) as unknown as [number, number, number];
@@ -79,7 +80,7 @@ describe.each(MOULDS)("a %s cut level", (mould) => {
 test.each(NAMES.map((name, liquid) => [name, liquid] as const))("a cup of %s stays nearly full when its top is pushed off and falls against it", (_, liquid) => {
   const { lab, tops, within } = cutLevel("cube", liquid, 0.75), before = within();
   for (let i = 0; i < 180; i++) {
-    if (i < 14) for (const id of tops) lab.push(id, new THREE.Vector3(0.8, i < 6 ? 1.6 : 0, 0));
+    if (i < 14) for (const id of tops) lab.push(id, new Vector3(0.8, i < 6 ? 1.6 : 0, 0));
     lab.step(FRAME, false);
   }
   expect(within()).toBeGreaterThan(0.94 * before);

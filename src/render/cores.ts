@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { Matrix3, Vector3 } from "../core/vector";
 import type { MouldId } from "../core/types";
 import { CORES, MOST_BLOBS } from "../geometry/core";
 import type { PocketView } from "../liquid";
@@ -97,7 +98,7 @@ export class Cores {
     let used = 0;
     /** Both parts of a new cut show the grid of the whole for a moment. */
     const known = new Map<Grid, number>();
-    const out = new THREE.Vector3(), turn = new THREE.Matrix3();
+    const out = new Vector3(), turn = new Matrix3();
     for (const [id, { slot, form, grain: { middle, scale }, medium }] of this.slots) {
       const view = viewOf(id);
       if (!view) continue;
@@ -110,9 +111,9 @@ export class Cores {
       // From places in the world, seen from the middle of the piece, to those in the space of the pattern: x = turn * p + out.
       out.set(...middle).sub(pose.middle).applyMatrix3(pose.turn);
       turn.copy(pose.turn).multiplyScalar(1 / scale);
-      const [xx, yy, zz, xy, yz, zx] = curve, bent = new THREE.Matrix3().set(xx, xy, zx, xy, yy, yz, zx, yz, zz);
+      const [xx, yy, zz, xy, yz, zx] = curve, bent = new Matrix3().set(xx, xy, zx, xy, yy, yz, zx, yz, zz);
       const pull = out.clone().applyMatrix3(bent), back = turn.clone().transpose();
-      slope.clone().addScaledVector(pull, -2).applyMatrix3(back).toArray(to, 12);
+      [to[12], to[13], to[14]] = slope.clone().addScaledVector(pull, -2).applyMatrix3(back).toArray();
       to[15] = height - slope.dot(out) + pull.dot(out);
       const q = bent.premultiply(back).multiply(turn).elements;
       air[0] = q[0]!, air[1] = q[4]!, air[2] = q[8]!;

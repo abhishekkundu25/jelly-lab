@@ -1,12 +1,12 @@
-import * as THREE from "three";
+import { Vector3 } from "../core/vector";
 import { vec3 } from "./lab";
 import type { Bench, Pointer, Tool } from "./tool";
 
 const PINCH_RADIUS = 0.42;
 
 export function createHand({ lab, view, audio }: Bench): Tool {
-  let grab: { id: number; from: THREE.Vector3; to: THREE.Vector3 } | null = null;
-  const shown = new THREE.Vector3();
+  let grab: { id: number; from: Vector3; to: Vector3 } | null = null;
+  const shown = new Vector3();
   let speed = 0;
   let learned = false;
   return {
@@ -23,7 +23,7 @@ export function createHand({ lab, view, audio }: Bench): Tool {
     press(at) {
       const hit = lab.hit(view.ray(at.x, at.y));
       if (!hit) return false;
-      const from = new THREE.Vector3(...hit.point);
+      const from = new Vector3(...hit.point);
       audio.expect("tear", lab.pieces.get(hit.bodyId)!.size);
       shown.copy(from);
       grab = { id: lab.physics.grab(hit.bodyId, hit.point, PINCH_RADIUS), from, to: from.clone() };

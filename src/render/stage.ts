@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { Camera } from "../core/camera";
 import type { BodyShape, DeformedSurface, MouldId, Vec3 } from "../core/types";
 import { Cores } from "./cores";
 import { Debris } from "./debris";
@@ -68,7 +69,7 @@ export interface Look {
 }
 
 export interface Stage {
-  readonly camera: THREE.PerspectiveCamera;
+  readonly camera: Camera;
   /**
    * Call it once before the first picture. Waits until the browser has compiled what that needs, without holding up the page,
    * and draws it once where nobody sees it. The rest is what may never be needed. Where compiling takes long it is left to `complete`.
@@ -238,7 +239,8 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   /** The grinder rises out of the table. */
   const aboveTable = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.001);
   renderer.clippingPlanes = [aboveTable];
-  const camera = new THREE.PerspectiveCamera(VERTICAL_FOV, 1, 0.2, 60);
+  const camera = new Camera(VERTICAL_FOV, 1, 0.2, 60), seen = new THREE.PerspectiveCamera();
+  seen.matrixAutoUpdate = seen.matrixWorldAutoUpdate = false;
   const gpu = nameOf(renderer.getContext()), isDirect3D = isOnDirect3D(gpu, navigator.userAgent), fewest = isDirect3D ? FEWEST_ON_WINDOWS : FEWEST;
   let strength = strengthOf(gpu), mostPixels = strength.mostPixels;
   const room = new Room(renderer, strength === NONE ? 0.5 : 1);
@@ -495,10 +497,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
     const w = Math.max(1, Math.round(width * pixelRatio));
     const h = Math.max(1, Math.round(height * pixelRatio));
     showOn(width, height, w, h);
-    camera.aspect = w / h;
-    const tangent = Math.max(Math.tan(THREE.MathUtils.degToRad(VERTICAL_FOV / 2)), MIN_HORIZONTAL_TANGENT / camera.aspect);
-    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(tangent));
-    camera.updateProjectionMatrix();
+    camera.frame(Math.max(Math.tan((VERTICAL_FOV * Math.PI) / 360), (MIN_HORIZONTAL_TANGENT * h) / w), w / h);
     shared.uTargetSize.value.set(Math.ceil(w / 2), Math.ceil(h / 2));
     shared.uAspect.value = w / h;
     screenSize.set(w, h);
@@ -518,7 +517,7 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   function draw(scene: THREE.Scene, target: THREE.WebGLRenderTarget, override: THREE.Material | null = null): void {
     renderer.setRenderTarget(target);
     scene.overrideMaterial = override;
-    renderer.render(scene, camera);
+    renderer.render(scene, seen);
     scene.overrideMaterial = null;
   }
 
@@ -559,14 +558,15 @@ export function createStage(canvas: HTMLCanvasElement, isPlain = false): Stage {
   }
 
   function updateCamera(bounds: Bounds): void {
-    camera.updateMatrixWorld();
     const { uEye, uForward, uRayX, uRayY, uViewProjection, uFocusZ, uFocusShift } = shared;
-    uEye.value.setFromMatrixPosition(camera.matrixWorld);
-    camera.getWorldDirection(uForward.value);
-    const tangent = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    uRayX.value.setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(tangent * camera.aspect);
-    uRayY.value.setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(tangent);
-    uViewProjection.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    uEye.value.copy(camera.position);
+    uForward.value.copy(camera.forward);
+    uRayX.value.copy(camera.right).multiplyScalar(camera.tangent * camera.aspect);
+    uRayY.value.copy(camera.up).multiplyScalar(camera.tangent);
+    seen.projectionMatrix.fromArray(camera.projection.elements);
+    seen.matrixWorldInverse.fromArray(camera.view.elements);
+    seen.matrixWorld.copy(seen.matrixWorldInverse).invert();
+    uViewProjection.value.multiplyMatrices(seen.projectionMatrix, seen.matrixWorldInverse);
 
     const centre = bounds.min.clone().add(bounds.max).multiplyScalar(0.5);
     const size = Math.min(bounds.max.clone().sub(bounds.min).length(), 3);

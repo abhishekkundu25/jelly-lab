@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Vector3 } from "../core/vector";
 import type { ToolCollider } from "../core/types";
 import { vec3 } from "./lab";
 import type { Bench, Marks, Tool } from "./tool";
@@ -15,9 +15,9 @@ const JOLT_REACH = 0.8, JOLT = 9;
 
 /** Presses a round dent into the jelly under the pointer. Nothing but the jelly shows it. */
 export function createPoke({ lab, view, audio }: Bench): Tool {
-  const position = new THREE.Vector3();
-  const velocity = new THREE.Vector3();
-  let press: { readonly anchor: THREE.Vector3; readonly inward: THREE.Vector3; held: number; lifted: boolean } | null = null;
+  const position = new Vector3();
+  const velocity = new Vector3();
+  let press: { readonly anchor: Vector3; readonly inward: Vector3; held: number; lifted: boolean } | null = null;
   const marks: Marks = { points: [], cuts: [], pokes: [] };
   let learned = false;
   let colliders: ToolCollider[] = [];
@@ -48,8 +48,8 @@ export function createPoke({ lab, view, audio }: Bench): Tool {
       const ray = view.ray(at.x, at.y);
       const hit = lab.hit(ray);
       if (!hit) return false;
-      const inward = ray.direction.clone().addScaledVector(new THREE.Vector3(...hit.normal), -1.4).normalize();
-      press = { anchor: new THREE.Vector3(...hit.point), inward, held: 0, lifted: false };
+      const inward = ray.direction.clone().addScaledVector(new Vector3(...hit.normal), -1.4).normalize();
+      press = { anchor: new Vector3(...hit.point), inward, held: 0, lifted: false };
       position.copy(press.anchor).addScaledVector(inward, -RADIUS);
       audio.poke(0.7, view.pan(press.anchor));
       lab.physics.impulse(hit.point, JOLT_REACH, vec3(inward.clone().multiplyScalar(JOLT)));

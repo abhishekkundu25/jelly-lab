@@ -1,4 +1,5 @@
-import * as THREE from "three";
+import { Vector3 } from "../src/core/vector.ts";
+import { Camera } from "../src/core/camera.ts";
 import { describe, expect, test } from "vitest";
 import { Lab, type Piece } from "../src/app/lab.ts";
 import { View } from "../src/app/view.ts";
@@ -21,7 +22,7 @@ const [flavour] = FLAVOURS, [liquid] = LIQUIDS;
 function filled(mould: MouldId): Lab {
   const silent = new Proxy({}, { get: () => () => {} }) as never;
   const canvas = { clientWidth: 1440, clientHeight: 900, getBoundingClientRect: () => ({ left: 0, bottom: 900 }) } as HTMLCanvasElement;
-  const lab = new Lab(silent, silent, new View(new THREE.PerspectiveCamera(28, 1.6, 0.1, 100), canvas));
+  const lab = new Lab(silent, silent, new View(new Camera(28, 1.6, 0.1, 100), canvas));
   Object.assign(lab.physics.material, { firmness: 0.415, damping: 0.247 });
   lab.fill(liquid!);
   lab.reset(mould, flavour!);
@@ -49,7 +50,7 @@ function behead(lab: Lab, height: number): number {
 function halve(lab: Lab): number[] {
   const ids = cut(lab, only(lab).state.id, [0, 0.6, 0], [1, 0, 0]);
   for (let i = 0; i < 12; i++) {
-    for (const id of ids) lab.push(id, new THREE.Vector3(0.45 * Math.sign(lab.centre(id).x), 0, 0));
+    for (const id of ids) lab.push(id, new Vector3(0.45 * Math.sign(lab.centre(id).x), 0, 0));
     lab.step(FRAME, false);
   }
   return ids;
@@ -79,7 +80,7 @@ describe.each(MOULDS)("a filled %s", (mould) => {
   });
 
   test("has a round bubble without gravity, and a level again with it", () => {
-    const lab = filled(mould), { id } = only(lab).state, points = pointsIn(mould), p = new THREE.Vector3();
+    const lab = filled(mould), { id } = only(lab).state, points = pointsIn(mould), p = new Vector3();
     /** What the picture shows as liquid. */
     const shown = () => {
       const { surface, pose } = lab.liquids.viewOf(id)!;
@@ -189,7 +190,7 @@ test("a yank never drives liquid through the wall of its pocket", () => {
   const lab = filled("cube"), { liquids } = lab, cup = behead(lab, 0.75), all = liquids.volume;
   const { position } = lab.pieces.get(cup)!.state;
   for (let i = 0; i < 3; i++) {
-    lab.push(cup, new THREE.Vector3(1.5, 0, 0));
+    lab.push(cup, new Vector3(1.5, 0, 0));
     lab.step(FRAME, false);
   }
   run(lab, 0.1);
@@ -214,7 +215,7 @@ test("with no room for more particles nothing is lost either", () => {
 test("a cup that is knocked sloshes, and has the same level again", () => {
   const lab = filled("cube"), { liquids } = lab, cup = behead(lab, 0.75), all = liquids.volume;
   for (let i = 0; i < 3; i++) {
-    lab.push(cup, new THREE.Vector3(1.5, 0, 0));
+    lab.push(cup, new Vector3(1.5, 0, 0));
     lab.step(FRAME, false);
   }
   run(lab, 0.2);

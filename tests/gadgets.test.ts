@@ -1,4 +1,5 @@
-import * as THREE from "three";
+import { Vector3 } from "../src/core/vector.ts";
+import { Camera } from "../src/core/camera.ts";
 import { describe, expect, test } from "vitest";
 import type { Gadget } from "../src/app/gadget.ts";
 import { createGrinder } from "../src/app/grinder.ts";
@@ -24,7 +25,7 @@ class Scene {
   readonly gadget: Gadget;
   readonly calls = new Map<string, number>();
   private readonly view: View;
-  private readonly camera = new THREE.PerspectiveCamera(28, WIDTH / HEIGHT, 0.1, 100);
+  private readonly camera = new Camera(28, WIDTH / HEIGHT, 0.1, 100);
 
   constructor(create: (bench: Bench) => Gadget) {
     const spy = new Proxy({}, { get: (_, name: string) => () => void this.calls.set(name, this.count(name) + 1) }) as never;
@@ -68,8 +69,8 @@ class Scene {
     return this.volumes.reduce((sum, volume) => sum + volume, 0);
   }
 
-  pixel(point: THREE.Vector3): { x: number; y: number } {
-    const { x, y } = point.clone().project(this.camera);
+  pixel(point: Vector3): { x: number; y: number } {
+    const { x, y } = this.camera.project(point);
     return { x: ((x + 1) * WIDTH) / 2, y: ((1 - y) * HEIGHT) / 2 };
   }
 
@@ -108,7 +109,7 @@ describe("black hole", () => {
 
   test("can be moved, and only when it is taken hold of", () => {
     const scene = new Scene(createHole);
-    const home = new THREE.Vector3(1.9, 1.75, 0), left = new THREE.Vector3(-1.9, 1.5, 0);
+    const home = new Vector3(1.9, 1.75, 0), left = new Vector3(-1.9, 1.5, 0);
     expect(scene.gadget.press(scene.pixel(left))).toBe(false);
     expect(scene.gadget.press(scene.pixel(home))).toBe(true);
     scene.gadget.drag(scene.pixel(left));

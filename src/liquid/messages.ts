@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Matrix3, Vector3 } from "../core/vector";
 import type { MouldId } from "../core/types";
 import type { Portion } from ".";
 import { copyAir, type Air } from "./air";
@@ -118,10 +118,10 @@ export function pack(pieces: readonly { readonly id: number; readonly pose: Pose
   const numbers = new Float64Array(NUMBERS * pieces.length);
   pieces.forEach(({ pose: { place, turn, back, middle }, reach, moved = true }, i) => {
     const at = NUMBERS * i;
-    place.toArray(numbers, at);
-    turn.toArray(numbers, at + 3);
-    back.toArray(numbers, at + 12);
-    middle.toArray(numbers, at + 21);
+    place.writeTo(numbers, at);
+    numbers.set(turn.elements, at + 3);
+    numbers.set(back.elements, at + 12);
+    middle.writeTo(numbers, at + 21);
     numbers[at + 24] = reach;
     numbers[at + 25] = +moved;
   });
@@ -130,15 +130,15 @@ export function pack(pieces: readonly { readonly id: number; readonly pose: Pose
 
 export function unpack({ ids, numbers }: Places): { id: number; pose: Pose; reach: number; moved: boolean }[] {
   return ids.map((id, i) => {
-    const at = NUMBERS * i, vector = (k: number) => new THREE.Vector3().fromArray(numbers, at + k), matrix = (k: number) => new THREE.Matrix3().fromArray(numbers, at + k);
+    const at = NUMBERS * i, vector = (k: number) => new Vector3().fromArray(numbers, at + k), matrix = (k: number) => new Matrix3().fromArray(numbers, at + k);
     return { id, pose: { place: vector(0), turn: matrix(3), back: matrix(12), middle: vector(21) }, reach: numbers[at + 24]!, moved: numbers[at + 25] === 1 };
   });
 }
 
 // What was sent has no methods any more, and no longer the same identity.
 
-const vectorOf = ({ x, y, z }: THREE.Vector3): THREE.Vector3 => new THREE.Vector3(x, y, z);
-const matrixOf = ({ elements }: THREE.Matrix3): THREE.Matrix3 => new THREE.Matrix3().fromArray(elements);
+const vectorOf = ({ x, y, z }: Vector3): Vector3 => new Vector3(x, y, z);
+const matrixOf = ({ elements }: Matrix3): Matrix3 => new Matrix3().fromArray(elements);
 export const sideOf = ({ normal, reach }: Side): Side => ({ normal: vectorOf(normal), reach });
 const openingOf = (opening: Opening): Opening => ({ ...opening, side: sideOf(opening.side) });
 export const airOf = ({ ball, ...level }: Air): Air => copyAir({ ...level, ball: ball && { ...ball, at: vectorOf(ball.at), speed: vectorOf(ball.speed) } });

@@ -1,6 +1,6 @@
 // Takes the pictures of the loading screen out of the renderer. scripts/loading.mjs opens this page and writes what
 // `pictures` returns into index.html.
-import { MathUtils, Vector3 } from "three";
+import { clamp, Vector3 } from "../src/core/vector";
 import { View } from "../src/app/view";
 import { FIRST } from "../src/core/first";
 import type { BodyState, DeformedSurface, Vec3 } from "../src/core/types";
@@ -74,8 +74,7 @@ deformSurface(bear.shape, bear.position, skin);
 function look(width: number, height: number, scale: number): void {
   stage.resize(width, height, scale);
   if (canvas.width < width * scale - 1) throw new Error("The renderer does not draw that many pixels");
-  stage.camera.fov = 2 * MathUtils.radToDeg(Math.atan((Math.tan(MathUtils.degToRad(14)) * height) / HIGH));
-  stage.camera.updateProjectionMatrix();
+  stage.camera.frame((Math.tan((14 * Math.PI) / 180) * height) / HIGH, stage.camera.aspect);
 }
 
 function draw(flavour: Flavour | null): void {
@@ -90,7 +89,7 @@ type Spot = [x: number, y: number];
 
 /** Where a point of the world is, in pixels from the middle of the window. */
 function place(x: number, y: number, z: number): Spot {
-  const { x: right, y: up } = new Vector3(x, y, z).project(stage.camera);
+  const { x: right, y: up } = stage.camera.project(new Vector3(x, y, z));
   return [(right * HIGH * stage.camera.aspect) / 2, (-up * HIGH) / 2];
 }
 
@@ -168,7 +167,7 @@ function edgeOf(part: readonly Lobe[], bottom: number, frame: Frame, highest: nu
     const height = (highest * i) / (LEVELS - 1);
     // Where ellipsoids melt into each other the one in front counts. Beyond both ends the edge moves on.
     const fronts = part.map((one) => {
-      const [[, y], [, ry]] = one, inside = MathUtils.clamp(height, y - ry, y + ry), cut = cutAt(one, inside);
+      const [[, y], [, ry]] = one, inside = clamp(height, y - ry, y + ry), cut = cutAt(one, inside);
       return { y: place(cut.x, height, cut.z + cut.deep)[1], off: Math.abs(height - inside) };
     });
     const least = Math.min(...fronts.map(({ off }) => off));

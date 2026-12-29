@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import { Box3, Vector3 } from "../core/vector";
 import { CORES, coreField } from "../geometry/core";
 import type { Loose } from "./loose";
 import type { Pocket, Pose } from "./pocket";
@@ -25,7 +25,7 @@ export interface Grid extends Pick<Inside, "from" | "size" | "share"> {
 export class Inside {
   readonly cell = CELL;
   /** The place of the first corner of the grid, and how many it has along x, y and z. */
-  readonly from: THREE.Vector3;
+  readonly from: Vector3;
   readonly size: readonly [number, number, number];
   /** How much of the room at each corner is liquid: 0 to 1, with the surface at 0.5. */
   readonly share: Float32Array;
@@ -42,8 +42,8 @@ export class Inside {
   /** `scale` is that of the particles, see `Loose`. */
   constructor(pocket: Pocket, scale: number) {
     const wide = (this.wide = Math.min(scale * WIDE, WIDEST));
-    const box = new THREE.Box3().setFromArray(pocket.points as unknown as number[]);
-    this.from = box.min.clone().subScalar(MARGIN * CELL);
+    const box = new Box3().setFromArray(pocket.points as unknown as number[]);
+    this.from = box.min.clone().sub(new Vector3(MARGIN * CELL, MARGIN * CELL, MARGIN * CELL));
     const count = (k: 0 | 1 | 2) => Math.ceil((box.max.getComponent(k) - box.min.getComponent(k)) / CELL + 2 * MARGIN) + 1;
     const [nx, ny, nz] = (this.size = [count(0), count(1), count(2)]);
     this.share = new Float32Array(nx * ny * nz);
@@ -103,7 +103,7 @@ export class Inside {
 
   /** Adds what lies below the surface, and goes on from the pocket into the corners just outside, which the shader blends with those inside. */
   private finish({ middle, turn }: Pose, surface: Surface, part: number): void {
-    const { share, room, borders } = this, p = new THREE.Vector3();
+    const { share, room, borders } = this, p = new Vector3();
     if (part > 0)
       this.corners((n, x, y, z) => {
         if (room[n] !== 0) share[n]! += part * shareWithin(-aboveSurface(surface, p.set(x, y, z).sub(middle).applyMatrix3(turn)) / this.wide);
