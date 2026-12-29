@@ -141,14 +141,16 @@ async function compare() {
             for (let round = 0; round < rounds; round++) for (const i of round % 2 ? [0, 1] : [1, 0]) times[i].push(await sides[i].cost(8));
             return times;
           }, +option("rounds", 21));
-          const says = Object.keys(total).map((kind) => {
+          // Only Chromium tells the time of the chip by itself.
+          const kinds = Object.keys(total).filter((kind) => times[0][0][kind] > 0);
+          const says = kinds.map((kind) => {
             const [a, b] = times.map((list) => quick(list.map((one) => one[kind])));
             total[kind][0] += a, (total[kind][1] += b);
             return `${kind} ${a.toFixed(2)} -> ${b.toFixed(2)} (${percent(a, b)})`;
           });
           console.log(label.padEnd(34), says.join(", "));
         }
-        if (mode === "cost") console.log(`${look} ${size} ${quality}, all together:`, Object.entries(total).map(([kind, [a, b]]) => `${kind} ${a.toFixed(1)} -> ${b.toFixed(1)} ms (${percent(a, b)})`).join(", "));
+        if (mode === "cost") console.log(`${look} ${size} ${quality}, all together:`, Object.entries(total).filter(([, [a]]) => a > 0).map(([kind, [a, b]]) => `${kind} ${a.toFixed(1)} -> ${b.toFixed(1)} ms (${percent(a, b)})`).join(", "));
       }
       await page.context().close();
     }

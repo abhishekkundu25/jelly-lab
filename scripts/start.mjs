@@ -121,7 +121,7 @@ const shaders = join(root, "src/render/shaders"), files = readdirSync(shaders).f
 const nameOf = (sources) => {
   const [vertex, fragment] = sources.map((text) => text.replace(/\r/g, ""));
   const ours = files.filter(([name, text]) => [text, squeeze(text)].some((one) => (name.endsWith("vert") ? vertex : fragment).includes(one))).map(([name]) => name).filter((name) => name !== "fullscreen.vert");
-  const extra = ["PANE", "PUDDLE", "BEHIND", "FRONT", "BEYOND", "JELLY", "PLAIN", "HOLLOW", "SOLID", "PEELED", "EVEN", "PICTURE", "SCRATCHED", "TINTED", "COATED", "BLACK"].filter((name) => new RegExp(`#define ${name} `).test(fragment));
+  const extra = ["PANE", "PUDDLE", "BEHIND", "FRONT", "BEYOND", "JELLY", "PLAIN", "HOLLOW", "SOLID", "PEELED", "EVEN", "PICTURE", "SCRATCHED", "TINTED", "COATED", "BOTH_SIDES", "BLACK"].filter((name) => new RegExp(`#define ${name} `).test(fragment));
   return [...(ours.length ? ours : ["?"]), ...extra].join(" ");
 };
 
